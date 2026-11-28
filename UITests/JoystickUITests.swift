@@ -950,7 +950,13 @@ final class JoystickUITests: XCTestCase {
         let swap = app.buttons["ipadCursorSwapSides"]
         let sheet = app.navigationBars["Cursor Settings"]
         XCTAssertTrue(strip.waitForExistence(timeout: 5))
-        if accessibilityText { XCTAssertTrue(app.buttons["remoteModePicker"].exists) }
+        if accessibilityText {
+            let backBar = app.buttons["lgCursorBack"]
+            XCTAssertTrue(app.buttons["remoteModePicker"].exists)
+            XCTAssertTrue(backBar.isHittable)
+            XCTAssertGreaterThan(backBar.frame.height, app.buttons["Home"].frame.height * 1.1)
+            XCTAssertGreaterThanOrEqual(touchpad.frame.height, 259)
+        }
         XCTAssertTrue(app.buttons["Media Controls"].isHittable)
         XCTAssertFalse(app.staticTexts["ipadPinnedMedia"].exists)
         let stripStartedOnLeft = strip.frame.midX < touchpad.frame.midX

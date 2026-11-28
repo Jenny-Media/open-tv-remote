@@ -97,7 +97,8 @@ private struct CursorControls: View {
             .frame(maxWidth: .infinity, alignment: navigationAlignment ?? .center)
         } controls: {
             if adaptiveBackBar {
-                TrackpadWithBackBar(enabled: inputEnabled, identifier: "lgCursorBack", back: { press(.back) }) {
+                TrackpadWithBackBar(reservedWidth: scrollStripWidth + scrollStripSpacing, enabled: inputEnabled,
+                                   identifier: "lgCursorBack", back: { press(.back) }) {
                     controlSurface
                 }
             } else if surfaceOnly || tabletop {
@@ -176,7 +177,7 @@ private struct CursorControls: View {
     }
 
     private var controlSurface: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: scrollStripSpacing) {
             if scrollStripOnLeading && !tabletop { scrollColumn }
             touchpad
             if !scrollStripOnLeading || tabletop { scrollColumn }
@@ -185,6 +186,7 @@ private struct CursorControls: View {
         .frame(minHeight: compactHeight ? 108 : dynamicTypeSize.isAccessibilitySize ? 220 : 180)
     }
 
+    private let scrollStripSpacing: CGFloat = 12
     private var scrollStripWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 140 : 56 * controlScale }
 
     private var scrollColumn: some View {

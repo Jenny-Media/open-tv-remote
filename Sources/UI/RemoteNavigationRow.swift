@@ -92,6 +92,8 @@ private struct RemoteModePicker: View {
 /// A separate Back action only when it can leave a usable touch surface.
 struct TrackpadWithBackBar<Surface: View>: View {
     @Environment(\.remoteControlScale) private var controlScale
+    @ScaledMetric(relativeTo: .title2) private var baseLabelSize: CGFloat = 22
+    var reservedWidth: CGFloat = 0
     let enabled: Bool
     let identifier: String
     let back: () -> Void
@@ -99,12 +101,14 @@ struct TrackpadWithBackBar<Surface: View>: View {
 
     var body: some View {
         GeometryReader { viewport in
-            let barHeight = 56 * controlScale
+            let labelSize = baseLabelSize * controlScale
+            let barHeight = max(56, baseLabelSize + 34) * controlScale
             let spacing: CGFloat = 12
             VStack(spacing: spacing) {
                 surface()
-                if viewport.size.width >= 320 && viewport.size.height >= 260 + spacing + barHeight {
-                    TrackpadBackButton(height: barHeight, enabled: enabled, identifier: identifier, back: back)
+                if viewport.size.width - reservedWidth >= 320 && viewport.size.height >= 260 + spacing + barHeight {
+                    TrackpadBackButton(height: barHeight, labelSize: labelSize, enabled: enabled,
+                                       identifier: identifier, back: back)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,8 +117,8 @@ struct TrackpadWithBackBar<Surface: View>: View {
 }
 
 struct TrackpadBackButton: View {
-    @Environment(\.remoteControlScale) private var controlScale
     let height: CGFloat
+    var labelSize: CGFloat = 22
     let enabled: Bool
     let identifier: String
     let back: () -> Void
@@ -122,7 +126,7 @@ struct TrackpadBackButton: View {
     var body: some View {
         Button(action: back) {
             Label("Back", systemImage: "arrow.uturn.backward")
-                .font(.system(size: 22 * controlScale, weight: .semibold, design: .rounded))
+                .font(.system(size: labelSize, weight: .semibold, design: .rounded))
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
                 .background(RoundedRectangle(cornerRadius: 24).fill(Theme.keyTop))
