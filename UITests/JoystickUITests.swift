@@ -467,6 +467,24 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["demoPadInputLog"].label, "2:q")
     }
 
+    @MainActor
+    func testPortraitKeyboardPreviewsCharacterWhileUnpaired() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, additionalArguments: ["-padMode", "keyboard", "-demoUnpaired", "YES"])
+
+        XCTAssertTrue(app.buttons["Pair"].waitForExistence(timeout: 5))
+        for key in ["z", "x", "c"] {
+            app.buttons[key].tap()
+        }
+        app.buttons["Shift"].tap()
+        try assertHeldCapitalQ(app.buttons["Q"])
+        XCTAssertEqual(app.staticTexts["demoPadInputLog"].label, "0:None")
+    }
+
     func testNarrowIPhonePortraitKeyboardKeepsClearBelowTheDPad() throws {
         try requireStandardIPhone()
         let device = XCUIDevice.shared
