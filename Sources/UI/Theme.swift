@@ -126,7 +126,7 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
     var holdName = "Hold"
     var repeatAction: ((RemoteInputRequest) async -> Void)? = nil
     var repeatRequiresCurrentConnection = true
-    var showsCharacterPreview = false
+    var characterPreview: (key: String, state: KeyboardPreviewState)? = nil
     var action: () -> Void
     @ViewBuilder var label: () -> Label
 
@@ -199,6 +199,7 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
                 stopRepeating()
                 guard isPressed, enabled, isEnabled else {
                     pressedCharacter = nil
+                    if let characterPreview { characterPreview.state.release(key: characterPreview.key) }
                     return
                 }
                 if let holdAction {
@@ -211,7 +212,10 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
                     }
                     return
                 }
-                if showsCharacterPreview { pressedCharacter = accessibilityLabel }
+                if let characterPreview {
+                    pressedCharacter = accessibilityLabel
+                    characterPreview.state.show(key: characterPreview.key, text: accessibilityLabel)
+                }
                 fire()
                 if let repeatAction { startRepeating(repeatAction) }
             }
@@ -238,10 +242,11 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
             .contentShape(shape)
             .scaleEffect(pressed ? 0.955 : 1)
             .animation(.spring(response: 0.18, dampingFraction: 0.65), value: pressed)
-        if showsCharacterPreview {
+        if let characterPreview {
+            let preview = characterPreview.state.press
             key.anchorPreference(key: PressedKeyboardCharacter.self, value: .bounds) { bounds in
-                guard pressed, enabled, isEnabled, let pressedCharacter else { return nil }
-                return PressedKeyboardCharacter(text: pressedCharacter, bounds: bounds)
+                guard enabled, isEnabled, let preview, preview.key == characterPreview.key else { return nil }
+                return PressedKeyboardCharacter(text: preview.text, bounds: bounds)
             }
         } else {
             key

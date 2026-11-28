@@ -112,6 +112,43 @@ struct PressedKeyboardCharacter: PreferenceKey {
     }
 }
 
+@MainActor @Observable
+final class KeyboardPreviewState {
+    struct Press {
+        let key: String
+        let text: String
+        let visibleUntil: ContinuousClock.Instant
+    }
+
+    private(set) var press: Press?
+    @ObservationIgnored private var dismissal: Task<Void, Never>?
+
+    func show(key: String, text: String) {
+        dismissal?.cancel()
+        dismissal = nil
+        press = Press(key: key, text: text, visibleUntil: .now + .milliseconds(160))
+    }
+
+    func release(key: String) {
+        guard let press, press.key == key else { return }
+        guard press.visibleUntil > .now else {
+            clear()
+            return
+        }
+        dismissal = Task { [weak self] in
+            try? await Task.sleep(until: press.visibleUntil, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.clear()
+        }
+    }
+
+    func clear() {
+        dismissal?.cancel()
+        dismissal = nil
+        press = nil
+    }
+}
+
 private struct KeyboardCharacterPreview: View {
     private static let height: CGFloat = 44
     private static let keyClearance: CGFloat = 8
@@ -176,8 +213,10 @@ struct KeyboardPadView: View {
 
     @Environment(\.adaptiveKeyboardLayout) private var adaptiveKeyboardLayout
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @State private var shifted = false
     @State private var layer: Layer = .letters
+    @State private var preview = KeyboardPreviewState()
     var layout: Layout = .stacked
 
     private static let digits = "1234567890".map(String.init)
@@ -241,7 +280,14 @@ struct KeyboardPadView: View {
             } else {
                 let preferredPadSize = portraitClearFits ? Self.portraitPadSize : 150
                 let minimumNumberRowHeight = Self.minimumKeyHeight + gap
-                let extraHeight = height - minimumHeight
+                let previewSpacing = KeyboardCharacterPreview.requiredSpacing - baseNavigationSpacing
+                let showsPreviews = (isPortrait || posture == .foldedPortrait)
+                    && width >= 10 * Self.minimumPhoneKeyWidth + 9 * gap
+                    && height - minimumHeight >= previewSpacing
+                // Keep the preview clear of the navigation controls before growing the pad or keys.
+                let reservedSpacing = showsPreviews ? previewSpacing : 0
+                let minimumNavigationSpacing = baseNavigationSpacing + reservedSpacing
+                let extraHeight = height - minimumHeight - reservedSpacing
                 let spaceForLargerPad = isPortrait ? preferredPadSize - compactPadSize : 0
                 let showsNumberRow = posture.allowsNumberRow && extraHeight >= minimumNumberRowHeight + spaceForLargerPad
                 let spaceForNumberRow = showsNumberRow ? minimumNumberRowHeight : 0
@@ -254,19 +300,15 @@ struct KeyboardPadView: View {
                 let preferredSpacingHeight = (padSize - compactPadSize) + (portraitGridHeight - minimumGridHeight)
                 let spareHeight = max(0, remainingHeight - preferredSpacingHeight)
                 let bottomInset = isPortrait ? min(24, spareHeight / 3) : 0
-                let navigationSpacing = baseNavigationSpacing + (isPortrait && !stackedNavigation ? min(40, spareHeight / 3) : 0)
-                let spacingWithPreview = max(navigationSpacing, KeyboardCharacterPreview.requiredSpacing)
-                let showsPreviews = (isPortrait || posture == .foldedPortrait)
-                    && width >= 10 * Self.minimumPhoneKeyWidth + 9 * gap
-                    && spareHeight >= bottomInset + spacingWithPreview - baseNavigationSpacing
-                let finalSpacing = showsPreviews ? spacingWithPreview : navigationSpacing
+                let preferredNavigationSpacing = baseNavigationSpacing + (isPortrait && !stackedNavigation ? min(40, spareHeight / 3) : 0)
+                let navigationSpacing = max(minimumNavigationSpacing, preferredNavigationSpacing)
                 // Give the pad only the room left after the keys and preview have been laid out.
-                let extraPadHeight = max(0, spareHeight - bottomInset - (finalSpacing - baseNavigationSpacing))
+                let extraPadHeight = max(0, spareHeight - bottomInset - (navigationSpacing - minimumNavigationSpacing))
                 let responsivePadSize = phoneDirectionPadSize(posture, width: width, height: height,
                                                               baseline: padSize, extraHeight: extraPadHeight,
                                                               sideBySide: sideBySide, stacked: stackedNavigation)
                 phoneKeyboardContent(posture, sideBySide: sideBySide, stackedNavigation: stackedNavigation,
-                                     padSize: responsivePadSize, navigationSpacing: finalSpacing,
+                                     padSize: responsivePadSize, navigationSpacing: navigationSpacing,
                                      showsNumberRow: showsNumberRow, showsPreviews: showsPreviews, portraitGridHeight: portraitGridHeight)
                     .padding(.bottom, bottomInset)
             }
@@ -431,6 +473,11 @@ struct KeyboardPadView: View {
                 grid.overlayPreferenceValue(PressedKeyboardCharacter.self) { key in
                     if let key { KeyboardCharacterPreview(key: key) }
                 }
+                .onChange(of: layer) { _, _ in preview.clear() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active { preview.clear() }
+                }
+                .onDisappear { preview.clear() }
             } else {
                 grid
             }
@@ -534,8 +581,9 @@ struct KeyboardPadView: View {
     private func characters(_ row: [String], width: CGFloat, showsPreviews: Bool) -> some View {
         ForEach(row, id: \.self) { c in
             let text = shifted && layer == .letters ? c.uppercased() : c
+            let characterPreview = showsPreviews ? (key: c, state: preview) : nil
             KeyCap(shape: keyShape, accessibilityLabel: text,
-                   showsCharacterPreview: showsPreviews) {
+                   characterPreview: characterPreview) {
                 typeCharacter(text)
             } label: {
                 Text(text)
