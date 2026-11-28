@@ -8,6 +8,7 @@ import Foundation
 final class DemoDriver: TVDriver {
     let device: TVDevice
     weak var delegate: TVDriverDelegate?
+    private var delayedConnection: Task<Void, Never>?
     private(set) var state: ConnectionState {
         didSet { delegate?.driver(self, didChangeState: state) }
     }
@@ -18,7 +19,16 @@ final class DemoDriver: TVDriver {
     }
 
     func connect() {
-        state = device.hasCredentials ? .connected : .unpaired
+        delayedConnection?.cancel()
+        let next: ConnectionState = device.hasCredentials ? .connected : .unpaired
+        let delay = UserDefaults.standard.integer(forKey: "demoConnectionDelayMS")
+        guard delay > 0 else { state = next; return }
+        state = .connecting
+        delayedConnection = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            self?.delayedConnection = nil
+            self?.state = next
+        }
     }
 
     func pair() { state = .pairing(.enterCode(length: 6, error: nil)) }
@@ -30,7 +40,10 @@ final class DemoDriver: TVDriver {
             state = .pairing(.enterCode(length: 6, error: "Incorrect pairing code."))
         }
     }
-    func disconnect() {}
+    func disconnect() {
+        delayedConnection?.cancel()
+        delayedConnection = nil
+    }
     func supports(_ key: RemoteKey) -> Bool { true }
     var typesLive: Bool { !UserDefaults.standard.bool(forKey: "demoBufferedKeyboard") }
     var supportsCursor: Bool { device.brand == .lg }
