@@ -84,11 +84,6 @@ enum DemoMode {
         let width = UserDefaults.standard.double(forKey: "demoShortTabletopCompanionWidth")
         return showsShortTabletop && width > 0 ? CGFloat(width) : nil
     }
-    static var keyboardTestWidth: CGFloat? {
-        let width = UserDefaults.standard.double(forKey: "demoKeyboardWidth")
-        return isEnabled && width > 0 ? CGFloat(width) : nil
-    }
-
     static var artworkApps: [TVApp]? {
         guard let value = UserDefaults.standard.string(forKey: "demoAppArtworkURL"),
               let iconURL = URL(string: value), iconURL.scheme == "data" else { return nil }

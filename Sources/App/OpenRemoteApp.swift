@@ -332,7 +332,7 @@ private struct DuoRemoteToolbar: ViewModifier {
         .visibilityPriority(.high)
 
         ToolbarItem(placement: .topBarTrailing) {
-            Button("Keyboard", systemImage: "keyboard") { model.showKeyboard() }
+            Button("Keyboard", systemImage: "keyboard", action: model.showKeyboardShortcut)
         }
 
         if model.current != nil {

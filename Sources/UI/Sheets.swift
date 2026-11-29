@@ -147,6 +147,10 @@ struct KeyboardSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var liveKeyboardInput = LiveKeyboardInput()
+    #endif
     @State private var text = ""
     @State private var sendFailed = false
     @FocusState private var focused: Bool
@@ -162,18 +166,17 @@ struct KeyboardSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
             }
-            if continuesPadEditing {
-                ScrollView { fields }
-                    .scrollBounceBehavior(.basedOnSize)
-            } else {
-                fields
-                Spacer(minLength: 0)
-            }
+            entry
         }
         .padding(20)
         .background(Theme.background.ignoresSafeArea())
         .onAppear { focused = true }
         #if os(iOS)
+        .background {
+            if tracksLiveText {
+                RemoteLiveKeyboardInput(input: $liveKeyboardInput, isActive: { liveKeyboardIsActive }) { dismiss() }
+            }
+        }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize && continuesPadEditing
                              ? [.large] : [.height(tracksLiveText ? 260 : 210)])
         .presentationCompactAdaptation(continuesPadEditing ? .fullScreenCover : .automatic)
@@ -181,6 +184,79 @@ struct KeyboardSheet: View {
         .frame(width: 400, height: 180)
         #endif
     }
+
+    @ViewBuilder
+    private var entry: some View {
+        #if os(iOS)
+        if tracksLiveText {
+            ScrollView { liveNavigation }
+                .scrollBounceBehavior(.basedOnSize)
+        } else {
+            draftEntry
+        }
+        #else
+        draftEntry
+        #endif
+    }
+
+    @ViewBuilder
+    private var draftEntry: some View {
+        if continuesPadEditing {
+            ScrollView { fields }
+                .scrollBounceBehavior(.basedOnSize)
+        } else {
+            fields
+            Spacer(minLength: 0)
+        }
+    }
+
+    #if os(iOS)
+    private var liveKeyboardIsActive: Bool {
+        if case .pairing = model.state { return false }
+        return model.showingKeyboard && scenePhase == .active
+    }
+
+    private var liveNavigation: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                keyboardDirection(.left, symbol: "chevron.left")
+                keyboardDirection(.up, symbol: "chevron.up")
+                KeyCap(shape: Circle(), accessibilityLabel: "OK") {
+                    sendLiveKeyboardControl(.press(.select))
+                } label: {
+                    Text("OK").font(.system(size: 16, weight: .bold))
+                }
+                .accessibilityIdentifier("liveKeyboardSheetOK")
+                keyboardDirection(.down, symbol: "chevron.down")
+                keyboardDirection(.right, symbol: "chevron.right")
+            }
+            .frame(height: 44)
+            KeyboardClearButton { sendLiveKeyboardControl(.clear) }
+                .frame(width: 68, height: 44)
+                .accessibilityIdentifier("liveKeyboardSheetClear")
+            if case let .failed(message) = model.state {
+                Text(message).font(.footnote).foregroundStyle(Theme.power)
+            } else if model.state == .connecting {
+                Text(liveKeyboardInput.hasPending ? "Reconnecting to your TV…" : "Connecting to your TV. Typing is paused.")
+                    .font(.footnote).foregroundStyle(Theme.secondary)
+            }
+        }
+        .frame(maxWidth: 340)
+        .frame(maxWidth: .infinity)
+        .environment(\.remoteRepeatIsCurrent, { requiresCurrentConnection in
+            liveKeyboardIsActive && !liveKeyboardInput.hasPending && (!requiresCurrentConnection || !model.isConnectionPaused)
+        })
+    }
+
+    private func keyboardDirection(_ key: RemoteKey, symbol: String) -> some View {
+        RemoteKeyButton(key: key, symbol: symbol, repeats: true) { sendLiveKeyboardControl(.press(key)) }
+    }
+
+    private func sendLiveKeyboardControl(_ command: NativeRemoteKeyboard.Command) {
+        guard liveKeyboardIsActive else { return }
+        liveKeyboardInput.send(command, to: model)
+    }
+    #endif
 
     private var fields: some View {
         @Bindable var model = model
