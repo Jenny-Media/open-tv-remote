@@ -149,6 +149,7 @@ struct KeyboardSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
+    @State private var liveKeyboardInput = LiveKeyboardInput()
     #endif
     @State private var text = ""
     @State private var sendFailed = false
@@ -173,7 +174,7 @@ struct KeyboardSheet: View {
         #if os(iOS)
         .background {
             if tracksLiveText {
-                RemoteLiveKeyboardInput(isActive: { liveKeyboardIsActive }) { dismiss() }
+                RemoteLiveKeyboardInput(input: $liveKeyboardInput, isActive: { liveKeyboardIsActive }) { dismiss() }
             }
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize && continuesPadEditing
@@ -218,25 +219,42 @@ struct KeyboardSheet: View {
     private var liveNavigation: some View {
         VStack(spacing: 8) {
             HStack(spacing: 4) {
-                RemoteKeyButton(key: .left, symbol: "chevron.left", repeats: true)
-                RemoteKeyButton(key: .up, symbol: "chevron.up", repeats: true)
+                keyboardDirection(.left, symbol: "chevron.left")
+                keyboardDirection(.up, symbol: "chevron.up")
                 KeyCap(shape: Circle(), accessibilityLabel: "OK") {
-                    model.press(.select)
+                    sendLiveKeyboardControl(.press(.select))
                 } label: {
                     Text("OK").font(.system(size: 16, weight: .bold))
                 }
                 .accessibilityIdentifier("liveKeyboardSheetOK")
-                RemoteKeyButton(key: .down, symbol: "chevron.down", repeats: true)
-                RemoteKeyButton(key: .right, symbol: "chevron.right", repeats: true)
+                keyboardDirection(.down, symbol: "chevron.down")
+                keyboardDirection(.right, symbol: "chevron.right")
             }
             .frame(height: 44)
-            KeyboardClearButton().frame(width: 68, height: 44)
+            KeyboardClearButton { sendLiveKeyboardControl(.clear) }
+                .frame(width: 68, height: 44)
+                .accessibilityIdentifier("liveKeyboardSheetClear")
+            if case let .failed(message) = model.state {
+                Text(message).font(.footnote).foregroundStyle(Theme.power)
+            } else if model.state == .connecting {
+                Text(liveKeyboardInput.hasPending ? "Reconnecting to your TV…" : "Connecting to your TV. Typing is paused.")
+                    .font(.footnote).foregroundStyle(Theme.secondary)
+            }
         }
         .frame(maxWidth: 340)
         .frame(maxWidth: .infinity)
         .environment(\.remoteRepeatIsCurrent, { requiresCurrentConnection in
-            liveKeyboardIsActive && (!requiresCurrentConnection || !model.isConnectionPaused)
+            liveKeyboardIsActive && !liveKeyboardInput.hasPending && (!requiresCurrentConnection || !model.isConnectionPaused)
         })
+    }
+
+    private func keyboardDirection(_ key: RemoteKey, symbol: String) -> some View {
+        RemoteKeyButton(key: key, symbol: symbol, repeats: true) { sendLiveKeyboardControl(.press(key)) }
+    }
+
+    private func sendLiveKeyboardControl(_ command: NativeRemoteKeyboard.Command) {
+        guard liveKeyboardIsActive else { return }
+        liveKeyboardInput.send(command, to: model)
     }
     #endif
 

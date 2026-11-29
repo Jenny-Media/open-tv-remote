@@ -46,6 +46,7 @@ struct RemoteScreen: View {
     @AppStorage("ipad.remoteOnRight") private var tabletRemoteOnRight = false
     @State private var tabletopKeyboardHeaderHeight: CGFloat = 144
     @State private var hidesNativeKeyboard = false
+    @State private var liveKeyboardInput = LiveKeyboardInput()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -65,7 +66,7 @@ struct RemoteScreen: View {
         }
         .environment(\.remoteRepeatIsCurrent, { requiresCurrentConnection in
             model.remoteControlMode == controlMode && model.currentID == deviceID && pageIsActive() &&
-                model.remoteCommandsAvailable && (!requiresCurrentConnection || !model.isConnectionPaused)
+                model.remoteCommandsAvailable && allowsRemoteRepeat && (!requiresCurrentConnection || !model.isConnectionPaused)
         })
         .background(Theme.background.ignoresSafeArea())
         .focusable()
@@ -83,6 +84,14 @@ struct RemoteScreen: View {
         }
         .onChange(of: focused) { _, _ in heldHardwareKeys.removeAll() }
         .onChange(of: model.remoteCommandsAvailable) { _, _ in heldHardwareKeys.removeAll() }
+    }
+
+    private var allowsRemoteRepeat: Bool {
+        #if os(iOS)
+        !liveKeyboardInput.hasPending
+        #else
+        true
+        #endif
     }
 
     #if os(iOS)
@@ -104,7 +113,7 @@ struct RemoteScreen: View {
                     nativeKeyboardDirectionButton(.left, symbol: "chevron.left", size: compactKeySize)
                     nativeKeyboardDirectionButton(.up, symbol: "chevron.up", size: compactKeySize)
                     KeyCap(shape: Circle(), accessibilityLabel: "OK") {
-                        model.press(.select)
+                        sendNativeKeyboardControl(.press(.select))
                     } label: {
                         Text("OK").font(.system(size: 16, weight: .bold, design: .rounded))
                     }
@@ -121,7 +130,7 @@ struct RemoteScreen: View {
                 let padSpace = geometry.size.width - editingWidth - groupSpacing
                 let size = max(0, min(maximumPadSize, geometry.size.height - 12, padSpace - 12))
                 HStack(spacing: groupSpacing) {
-                    DPadView()
+                    DPadView { sendNativeKeyboardControl(.press($0)) }
                         .frame(width: size, height: size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     HStack(spacing: buttonSpacing) {
@@ -130,7 +139,7 @@ struct RemoteScreen: View {
                 }
             } else {
                 let size = min(maximumPadSize, geometry.size.height, max(0, geometry.size.width - 2 * (buttonWidth + 20)))
-                DPadView()
+                DPadView { sendNativeKeyboardControl(.press($0)) }
                     .frame(width: size, height: size)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .trailing) {
@@ -144,12 +153,12 @@ struct RemoteScreen: View {
     }
 
     private func nativeKeyboardDirectionButton(_ key: RemoteKey, symbol: String, size: CGFloat) -> some View {
-        RemoteKeyButton(key: key, symbol: symbol, repeats: true)
+        RemoteKeyButton(key: key, symbol: symbol, repeats: true) { sendNativeKeyboardControl(.press(key)) }
             .frame(width: size, height: size)
     }
 
     @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat) -> some View {
-        KeyboardClearButton().frame(width: width, height: 44)
+        KeyboardClearButton { sendNativeKeyboardControl(.clear) }.frame(width: width, height: 44)
         Button {
             hidesNativeKeyboard.toggle()
         } label: {
@@ -160,6 +169,11 @@ struct RemoteScreen: View {
         .buttonStyle(.plain)
         .accessibilityLabel(hidesNativeKeyboard ? "Show keyboard" : "Hide keyboard")
         .accessibilityIdentifier("remoteNativeKeyboardToggle")
+    }
+
+    private func sendNativeKeyboardControl(_ command: NativeRemoteKeyboard.Command) {
+        if nativeKeyboardIsActive { liveKeyboardInput.send(command, to: model) }
+        else { command.send(to: model) }
     }
 
     private var adaptiveRemote: some View {
@@ -219,7 +233,7 @@ struct RemoteScreen: View {
             // The keyboard changes the available height. Keep its responder outside the layout's identity.
             .background(alignment: .topLeading) {
                 if showsNativeKeyboard {
-                    RemoteLiveKeyboardInput(isActive: { nativeKeyboardIsActive }) { hidesNativeKeyboard = true }
+                    RemoteLiveKeyboardInput(input: $liveKeyboardInput, isActive: { nativeKeyboardIsActive }) { hidesNativeKeyboard = true }
                 }
             }
             .onChange(of: usesKeyboardSheet && pageIsActive(), initial: true) { _, isActive in
@@ -789,6 +803,12 @@ struct RemoteScreen: View {
     private func sendNavigation(_ key: RemoteKey) {
         guard model.supports(key) else { return }
         Haptics.tap()
+        #if os(iOS)
+        if liveKeyboardInput.hasPending && nativeKeyboardIsActive {
+            liveKeyboardInput.send(.press(key), to: model)
+            return
+        }
+        #endif
         model.press(key)
     }
 

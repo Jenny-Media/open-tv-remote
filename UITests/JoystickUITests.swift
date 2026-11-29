@@ -1067,6 +1067,34 @@ final class JoystickUITests: XCTestCase {
         assertShortTabletopCompanionFits()
     }
 
+    func testLiveKeyboardSheetKeepsOKAndClearInOrderWithReconnectingText() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+
+        for (buttonID, lastCommand) in [("liveKeyboardSheetOK", "OK"), ("liveKeyboardSheetClear", "Delete")] {
+            launch(openMode: false, additionalArguments: [
+                "-padMode", "keyboard", "-demoShortTabletop", "YES",
+                "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "3000",
+            ])
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            tapSystemKey("q", on: keyboard)
+            let reconnecting = app.staticTexts["Reconnecting to your TV…"]
+            XCTAssertTrue(reconnecting.exists)
+            let button = app.buttons[buttonID]
+            XCTAssertTrue(button.isHittable)
+            button.tap()
+            XCTAssertTrue(reconnecting.waitForNonExistence(timeout: 5))
+            app.buttons["Done"].tap()
+            XCTAssertTrue(app.staticTexts["Connected"].waitForExistence(timeout: 5))
+            XCTAssertEqual(keyboardLog.label, "2:\(lastCommand)")
+            app.terminate()
+        }
+    }
+
     func testShortTabletopStacksControlsInANarrowWindow() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Requires an iPhone simulator.")
         let device = XCUIDevice.shared

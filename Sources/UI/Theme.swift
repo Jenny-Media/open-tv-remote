@@ -376,11 +376,13 @@ struct RemoteKeyButton: View {
     let symbol: String
     var repeats = false
     var label: String? = nil
+    var onPress: (() -> Void)?
 
     var body: some View {
         KeyCap(enabled: model.supports(key), accessibilityLabel: label ?? key.accessibilityName,
                repeatAction: repeats ? model.repeatAction(for: key) : nil) {
-            model.press(key)
+            if let onPress { onPress() }
+            else { model.press(key) }
         } label: {
             if let label {
                 VStack(spacing: 2) {
