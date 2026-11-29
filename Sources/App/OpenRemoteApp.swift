@@ -1,8 +1,17 @@
 import SwiftUI
+#if os(iOS)
+import BackgroundTasks
+import UIKit
+#endif
 
 @main
 struct OpenRemoteApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(OpenRemoteAppDelegate.self) private var appDelegate
+    private var model: AppModel { appDelegate.model }
+    #else
     @State private var model = AppModel()
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -11,11 +20,6 @@ struct OpenRemoteApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
         }
-        #if os(iOS)
-        .backgroundTask(.appRefresh(RemoteActivityBackgroundExpiry.identifier)) {
-            await model.expireRemoteActivityInBackground()
-        }
-        #endif
         #if os(macOS)
         .defaultSize(width: 420, height: 900)
         .windowResizability(.contentMinSize)
@@ -31,6 +35,48 @@ struct OpenRemoteApp: App {
         #endif
     }
 }
+
+#if os(iOS)
+@MainActor
+private final class OpenRemoteAppDelegate: NSObject, UIApplicationDelegate {
+    // Use the same model for background wakes and the foreground scene.
+    private(set) lazy var model = AppModel()
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: RemoteActivityBackgroundExpiry.identifier,
+                                        using: .main) { [weak self] task in
+            MainActor.assumeIsolated {
+                guard let self else {
+                    task.setTaskCompleted(success: false)
+                    return
+                }
+                self.handleRemoteActivityExpiry(task)
+            }
+        }
+        return true
+    }
+
+    private func handleRemoteActivityExpiry(_ task: BGTask) {
+        var completed = false
+        @MainActor func complete(success: Bool) {
+            guard !completed else { return }
+            completed = true
+            task.setTaskCompleted(success: success)
+        }
+
+        let cleanup = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            await model.expireRemoteActivityInBackground()
+            complete(success: !Task.isCancelled)
+        }
+        task.expirationHandler = {
+            cleanup.cancel()
+            Task { @MainActor in complete(success: false) }
+        }
+    }
+}
+#endif
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
