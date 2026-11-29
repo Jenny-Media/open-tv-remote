@@ -72,7 +72,8 @@ final class AppModel: TVDriverDelegate {
                                             loadOptions: { options }, saveOptions: { options = $0 })
         }
         #endif
-        return RemoteActivityController(system: ActivityKitRemoteActivitySystem())
+        return RemoteActivityController(system: ActivityKitRemoteActivitySystem(),
+                                        scheduleBackgroundExpiry: RemoteActivityBackgroundExpiry.schedule)
     }
     #endif
 
@@ -284,13 +285,21 @@ final class AppModel: TVDriverDelegate {
     func sceneDidBecomeActive() {
         #if os(iOS)
         isForeground = true
-        remoteActivity.reconcile(selectedID: currentID)
+        remoteActivity.sceneDidBecomeActive(selectedID: currentID)
         remoteActivity.ensureAutomatic(current)
         #endif
         reconnect(explicit: false)
     }
 
     #if os(iOS)
+    func expireRemoteActivityInBackground() async {
+        #if DEBUG
+        if DemoMode.isEnabled { return }
+        #endif
+        guard !isForeground else { return }
+        await remoteActivity.expireInBackground()
+    }
+
     private func handleRemoteActivityAction(_ event: RemoteActivityActionEvent) {
         guard event.deviceID == currentID else { return }
         remoteActivity.reloadOptions()

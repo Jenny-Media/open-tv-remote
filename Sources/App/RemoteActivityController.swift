@@ -33,9 +33,11 @@ final class RemoteActivityController {
     @ObservationIgnored private let saveOptions: (RemoteActivityOptions) -> Void
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let sleep: (TimeInterval) async throws -> Void
+    @ObservationIgnored private let scheduleBackgroundExpiry: (Date?) -> Void
     @ObservationIgnored private var activity: (any RemoteActivityHandle)?
     @ObservationIgnored private var operation: Task<Void, Never>?
     @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var isInBackground = false
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var selectedID: String?
     @ObservationIgnored private var lastPublished = Date.distantPast
@@ -49,6 +51,7 @@ final class RemoteActivityController {
          saveOptions: @escaping (RemoteActivityOptions) -> Void = { RemoteActivityPersistence.save($0) },
          now: @escaping () -> Date = Date.init,
          sleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+         scheduleBackgroundExpiry: @escaping (Date?) -> Void = { _ in },
          appVersion: () -> String? = {
              guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return nil }
@@ -62,6 +65,7 @@ final class RemoteActivityController {
         options = loadOptions()
         self.now = now
         self.sleep = sleep
+        self.scheduleBackgroundExpiry = scheduleBackgroundExpiry
         if let version = appVersion(), options.lastSeenAppVersion != version {
             restoringAfterAppUpdate = true
             options.lastSeenAppVersion = version
@@ -188,6 +192,7 @@ final class RemoteActivityController {
         generation += 1
         operation?.cancel()
         expiry?.cancel()
+        scheduleBackgroundExpiry(nil)
         activity?.onEnded = nil
         session = nil
         activity = nil
@@ -204,8 +209,26 @@ final class RemoteActivityController {
         if now().timeIntervalSince(lastPublished) >= 60 { publish() }
     }
 
-    /// Flush the precise deadline before suspension; no background execution is requested.
-    func sceneDidEnterBackground() { publish() }
+    func sceneDidEnterBackground() {
+        isInBackground = true
+        publish()
+    }
+
+    func sceneDidBecomeActive(selectedID: String?) {
+        isInBackground = false
+        scheduleBackgroundExpiry(nil)
+        reconcile(selectedID: selectedID)
+    }
+
+    func expireInBackground() async {
+        guard !Task.isCancelled else { return }
+        if let session {
+            if now() >= session.expiresAt { unpin() }
+            else { scheduleBackgroundExpiry(session.expiresAt) }
+        }
+        // A background launch can have queued cleanup during reconciliation.
+        await operation?.value
+    }
 
     func accepts(_ url: URL, selectedID: String?) -> Bool {
         guard let session, session.accepts(url, selectedDeviceID: selectedID, at: now()),
@@ -239,6 +262,7 @@ final class RemoteActivityController {
         guard let session else { return }
         let id = session.id
         let delay = max(0, session.expiresAt.timeIntervalSince(now()))
+        if isInBackground { scheduleBackgroundExpiry(session.expiresAt) }
         let sleep = self.sleep
         expiry = Task { @MainActor [weak self] in
             do { try await sleep(delay) } catch { return }

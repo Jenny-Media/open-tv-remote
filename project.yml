@@ -40,6 +40,10 @@ targets:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
             CFBundleURLSchemes: [$(REMOTE_URL_SCHEME)]
         NSSupportsLiveActivities: true
+        BGTaskSchedulerPermittedIdentifiers:
+          - media.jenny.remotelab.expire-remote-activity
+        UIBackgroundModes:
+          - fetch
         LSApplicationCategoryType: public.app-category.utilities
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Just a TV Remote talks to TVs on your Wi-Fi network so it can control them.
