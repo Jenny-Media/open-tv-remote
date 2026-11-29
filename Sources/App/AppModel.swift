@@ -489,6 +489,14 @@ final class AppModel: TVDriverDelegate {
         showingKeyboard = true
     }
 
+    func showKeyboardShortcut() {
+        #if os(iOS)
+        showKeyboard(continuingPadEditing: remoteControlMode == .keyboard || !typesLive)
+        #else
+        showKeyboard()
+        #endif
+    }
+
     /// What's been typed on the keyboard pad since the last Return, for clear and for TVs that don't type live.
     var typed = ""
     @ObservationIgnored private var pendingTypeDelete: RemoteInputRequest?

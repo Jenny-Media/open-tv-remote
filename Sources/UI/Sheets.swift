@@ -147,6 +147,9 @@ struct KeyboardSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    #endif
     @State private var text = ""
     @State private var sendFailed = false
     @FocusState private var focused: Bool
@@ -162,18 +165,17 @@ struct KeyboardSheet: View {
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
             }
-            if continuesPadEditing {
-                ScrollView { fields }
-                    .scrollBounceBehavior(.basedOnSize)
-            } else {
-                fields
-                Spacer(minLength: 0)
-            }
+            entry
         }
         .padding(20)
         .background(Theme.background.ignoresSafeArea())
         .onAppear { focused = true }
         #if os(iOS)
+        .background {
+            if tracksLiveText {
+                RemoteLiveKeyboardInput(isActive: { liveKeyboardIsActive }) { dismiss() }
+            }
+        }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize && continuesPadEditing
                              ? [.large] : [.height(tracksLiveText ? 260 : 210)])
         .presentationCompactAdaptation(continuesPadEditing ? .fullScreenCover : .automatic)
@@ -181,6 +183,62 @@ struct KeyboardSheet: View {
         .frame(width: 400, height: 180)
         #endif
     }
+
+    @ViewBuilder
+    private var entry: some View {
+        #if os(iOS)
+        if tracksLiveText {
+            ScrollView { liveNavigation }
+                .scrollBounceBehavior(.basedOnSize)
+        } else {
+            draftEntry
+        }
+        #else
+        draftEntry
+        #endif
+    }
+
+    @ViewBuilder
+    private var draftEntry: some View {
+        if continuesPadEditing {
+            ScrollView { fields }
+                .scrollBounceBehavior(.basedOnSize)
+        } else {
+            fields
+            Spacer(minLength: 0)
+        }
+    }
+
+    #if os(iOS)
+    private var liveKeyboardIsActive: Bool {
+        if case .pairing = model.state { return false }
+        return model.showingKeyboard && scenePhase == .active
+    }
+
+    private var liveNavigation: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                RemoteKeyButton(key: .left, symbol: "chevron.left", repeats: true)
+                RemoteKeyButton(key: .up, symbol: "chevron.up", repeats: true)
+                KeyCap(shape: Circle(), accessibilityLabel: "OK") {
+                    model.press(.select)
+                } label: {
+                    Text("OK").font(.system(size: 16, weight: .bold))
+                }
+                .accessibilityIdentifier("liveKeyboardSheetOK")
+                RemoteKeyButton(key: .down, symbol: "chevron.down", repeats: true)
+                RemoteKeyButton(key: .right, symbol: "chevron.right", repeats: true)
+            }
+            .frame(height: 44)
+            KeyboardClearButton().frame(width: 68, height: 44)
+        }
+        .frame(maxWidth: 340)
+        .frame(maxWidth: .infinity)
+        .environment(\.remoteRepeatIsCurrent, { requiresCurrentConnection in
+            liveKeyboardIsActive && (!requiresCurrentConnection || !model.isConnectionPaused)
+        })
+    }
+    #endif
 
     private var fields: some View {
         @Bindable var model = model
