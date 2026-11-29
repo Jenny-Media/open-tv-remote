@@ -395,13 +395,22 @@ struct RemoteKeyButton: View {
     let key: RemoteKey
     let symbol: String
     var repeats = false
+    var label: String? = nil
 
     var body: some View {
-        KeyCap(enabled: model.supports(key), accessibilityLabel: key.accessibilityName,
+        KeyCap(enabled: model.supports(key), accessibilityLabel: label ?? key.accessibilityName,
                repeatAction: repeats ? model.repeatAction(for: key) : nil) {
             model.press(key)
         } label: {
-            Image(systemName: symbol).font(.system(size: 19 * controlScale, weight: .semibold))
+            if let label {
+                VStack(spacing: 2) {
+                    Image(systemName: symbol).font(.system(size: 16 * controlScale, weight: .semibold))
+                    Text(label).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
+                }
+                .padding(.horizontal, 2)
+            } else {
+                Image(systemName: symbol).font(.system(size: 19 * controlScale, weight: .semibold))
+            }
         }
     }
 }

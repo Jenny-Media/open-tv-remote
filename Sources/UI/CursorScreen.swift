@@ -12,7 +12,6 @@ struct CursorScreen: View {
     var tabletop = false
     var adaptiveBackBar = false
     var scrollStripOnLeading = false
-    var navigationAlignment: Alignment?
     var swapSides: (() -> Void)?
     var pageIsActive: () -> Bool = { true }
 
@@ -21,7 +20,7 @@ struct CursorScreen: View {
                        sessionID: model.currentID, compactHeight: compactHeight, wide: wide,
                        surfaceOnly: surfaceOnly, tabletop: tabletop, adaptiveBackBar: adaptiveBackBar,
                        scrollStripOnLeading: scrollStripOnLeading,
-                       navigationAlignment: navigationAlignment, swapSides: swapSides,
+                       swapSides: swapSides,
                        mode: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
                        modes: model.availableRemoteModes) { command, request in
             guard pageIsActive() else { return false }
@@ -56,7 +55,6 @@ private struct CursorControls: View {
     let tabletop: Bool
     let adaptiveBackBar: Bool
     let scrollStripOnLeading: Bool
-    let navigationAlignment: Alignment?
     let swapSides: (() -> Void)?
     @Binding var mode: RemoteControlMode
     let modes: [RemoteControlMode]
@@ -66,7 +64,7 @@ private struct CursorControls: View {
     init(enabled: Bool, sessionID: String?, compactHeight: Bool = false,
          wide: Bool = false, surfaceOnly: Bool = false, tabletop: Bool = false, adaptiveBackBar: Bool = false,
          scrollStripOnLeading: Bool = false,
-         navigationAlignment: Alignment? = nil, swapSides: (() -> Void)? = nil,
+         swapSides: (() -> Void)? = nil,
          mode: Binding<RemoteControlMode> = .constant(.cursor), modes: [RemoteControlMode] = RemoteControlMode.allCases,
          send: @escaping (CursorCommand, RemoteInputRequest) async -> Bool) {
         self.enabled = enabled
@@ -77,7 +75,6 @@ private struct CursorControls: View {
         self.tabletop = tabletop
         self.adaptiveBackBar = adaptiveBackBar
         self.scrollStripOnLeading = scrollStripOnLeading
-        self.navigationAlignment = navigationAlignment
         self.swapSides = swapSides
         self._mode = mode
         self.modes = modes
@@ -87,14 +84,12 @@ private struct CursorControls: View {
     }
 
     var body: some View {
-        RemoteModeLayout(spacing: adaptiveBackBar || navigationAlignment != nil ? 16 : 12) {
+        RemoteModeLayout(spacing: adaptiveBackBar ? 16 : 12) {
             HStack(spacing: 8) {
                 RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
                                     back: { press(.back) }, home: { press(.home) })
-                if adaptiveBackBar || (surfaceOnly && !tabletop) { cursorSettingsButton }
+                if surfaceOnly && !tabletop { cursorSettingsButton }
             }
-            .frame(maxWidth: navigationAlignment == nil ? .infinity : 440 * controlScale)
-            .frame(maxWidth: .infinity, alignment: navigationAlignment ?? .center)
         } controls: {
             if adaptiveBackBar {
                 TrackpadWithBackBar(reservedWidth: scrollStripWidth + scrollStripSpacing, enabled: inputEnabled,
@@ -191,7 +186,7 @@ private struct CursorControls: View {
 
     private var scrollColumn: some View {
         VStack(spacing: 8) {
-            if tabletop { cursorSettingsButton }
+            if tabletop || adaptiveBackBar { cursorSettingsButton }
             CursorScrollStrip(enabled: inputEnabled, activity: sender.scrollActivity,
                               scroll: { scroll(0, $0) }, release: { sender.release() })
                 .id(sessionID)
@@ -206,7 +201,7 @@ private struct CursorControls: View {
         } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 18 * controlScale, weight: .semibold))
-                .frame(width: tabletop ? scrollStripWidth : 52 * controlScale,
+                .frame(width: tabletop || adaptiveBackBar ? scrollStripWidth : 52 * controlScale,
                        height: (adaptiveBackBar ? 54 : 56) * controlScale)
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
         }

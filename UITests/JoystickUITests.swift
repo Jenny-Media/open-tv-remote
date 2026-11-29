@@ -153,7 +153,7 @@ final class JoystickUITests: XCTestCase {
         }
         XCTAssertEqual(stick.frame.midX < swap.frame.midX, !remoteStartedOnLeft)
         XCTAssertEqual(log.label, "0:None")
-        XCTAssertTrue(app.staticTexts["Volume"].isHittable)
+        XCTAssertTrue(app.staticTexts["VOL"].isHittable)
         XCTAssertEqual(app.buttons.matching(identifier: "Volume up").count, 1)
         XCTAssertEqual(stick.frame.midX < volume.frame.midX, !remoteStartedOnLeft)
         XCTAssertEqual(stick.frame.midX < tv.frame.midX, !remoteStartedOnLeft)
@@ -249,11 +249,11 @@ final class JoystickUITests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        launch(logInput: false, additionalArguments: ["-ipad.mediaControlsPinned", "NO"])
+        launch(logInput: false)
 
         let initialFrame = app.frame
         let power = app.buttons["Power"]
-        let media = app.buttons["Media Controls"]
+        let media = app.buttons["TV Controls"]
         let back = app.buttons["eyesFreeBack"]
         for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
             device.orientation = orientation
@@ -264,6 +264,10 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(media.isHittable)
             XCTAssertGreaterThan(power.frame.union(media.frame).width, app.frame.width * 0.85)
             XCTAssertGreaterThan(power.frame.height, 48)
+            for label in ["remoteKeyboardShortcut", "TV Apps", "Settings"] {
+                XCTAssertEqual(app.buttons[label].frame.width, media.frame.width, accuracy: 1)
+                XCTAssertEqual(app.buttons[label].frame.height, media.frame.height, accuracy: 1)
+            }
             XCTAssertGreaterThanOrEqual(stick.frame.height, 259)
             XCTAssertGreaterThanOrEqual(back.frame.minY - stick.frame.maxY, 11)
             XCTAssertFalse(app.buttons["ipadSwapSides"].exists)
@@ -285,148 +289,178 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(bottomBack.frame.maxX, stick.frame.maxX, accuracy: 2)
     }
 
-    func testIPadLandscapeControlsSwapAndKeepTVAppsOnDemand() throws {
+    func testIPadLandscapeSharesControlsAcrossPadModes() throws {
         try requireIPad()
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .landscapeRight
-        launch()
+        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
 
+        let home = app.buttons["Home"]
+        let dpad = app.buttons["OK"]
         let swap = app.buttons["ipadSwapSides"]
         let volume = app.buttons["Volume up"]
-        let media = app.buttons["Media Controls"]
-        let pinnedMedia = app.staticTexts["ipadPinnedMedia"]
-        let unpin = app.buttons["Unpin Media Controls"]
-        if unpin.exists { unpin.tap() }
-        XCTAssertTrue(media.waitForExistence(timeout: 5))
-        XCTAssertFalse(pinnedMedia.exists)
-        XCTAssertFalse(volume.exists)
-        XCTAssertFalse(swap.exists)
-        assertIPadJoystickRowsMatchTrackpad()
+        XCTAssertTrue(dpad.waitForExistence(timeout: 5))
+        let row = home.frame
+        let mainWasOnLeft = dpad.frame.midX < volume.frame.midX
+        for label in ["Menu", "Input", "Info", "Search", "Channel up", "Channel down",
+                      "Volume up", "Volume down", "Mute", "Play or pause", "Fast forward"] {
+            XCTAssertTrue(app.buttons[label].isHittable, label)
+        }
+        assertRemoteControlGrid()
+        let gridWidth = app.buttons["Menu"].frame.union(app.buttons["Mute"].frame).width
+        if app.windows.firstMatch.frame.width >= 1000 {
+            XCTAssertGreaterThan(gridWidth, 300)
+        }
+        XCTAssertFalse(app.buttons["Pin on iPad"].exists)
+        volume.tap()
+        XCTAssertEqual(app.staticTexts["demoPadInputLog"].label, "1:Volume up")
+        captureKeyboard("iPad landscape directional pad and TV Controls")
 
-        media.tap()
-        let pin = app.buttons["Pin on iPad"]
-        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        selectMode("keypad", title: "Number pad")
+        let digit = app.buttons["1"]
+        XCTAssertTrue(digit.isHittable)
         XCTAssertTrue(volume.isHittable)
-        pin.tap()
-        defer { if unpin.isHittable { unpin.tap() } }
-        XCTAssertTrue(pinnedMedia.waitForExistence(timeout: 5))
-        XCTAssertTrue(pin.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(swap.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Rewind"].isHittable)
+        XCTAssertEqual(home.frame, row)
+        XCTAssertEqual(digit.frame.midX < volume.frame.midX, mainWasOnLeft)
+        captureKeyboard("iPad landscape number pad and TV Controls")
         XCTAssertTrue(swap.isHittable)
-        assertIPadJoystickRowsMatchTrackpad()
-        XCTAssertTrue(volume.isHittable)
-        XCTAssertEqual(app.buttons.matching(identifier: "Volume up").count, 1)
-        let startedOnLeft = stick.frame.midX < volume.frame.midX
-        XCTAssertGreaterThan(stick.frame.width, app.frame.width * 0.55)
-        XCTAssertGreaterThanOrEqual(stick.frame.minY - app.buttons["Home"].frame.maxY, 15)
-        let playback = app.staticTexts["Playback"]
-        XCTAssertTrue(playback.isHittable)
-        XCTAssertGreaterThanOrEqual(playback.frame.minY - volume.frame.maxY, 16)
-        XCTAssertGreaterThanOrEqual(app.buttons["Input"].frame.minY - app.buttons["Fast forward"].frame.maxY, 16)
-
         swap.tap()
         defer {
-            if swap.isHittable && stick.exists && volume.exists,
-               (stick.frame.midX < volume.frame.midX) != startedOnLeft {
-                swap.tap()
-            }
+            if swap.isHittable && (digit.frame.midX < volume.frame.midX) != mainWasOnLeft { swap.tap() }
         }
-        XCTAssertEqual(stick.frame.midX < volume.frame.midX, !startedOnLeft)
-        assertIPadJoystickRowsMatchTrackpad()
-        XCTAssertEqual(log.label, "0:None")
-        volume.tap()
-        XCTAssertEqual(log.label, "1:Volume up")
+        XCTAssertEqual(digit.frame.midX < volume.frame.midX, !mainWasOnLeft)
+        XCTAssertEqual(home.frame, row)
 
         let apps = app.navigationBars["Apps"]
         XCTAssertFalse(apps.exists)
         app.buttons["TV Apps"].tap()
         XCTAssertTrue(apps.waitForExistence(timeout: 5))
         apps.buttons["Done"].tap()
-        XCTAssertTrue(stick.isHittable)
+        XCTAssertTrue(digit.isHittable)
+    }
 
-        app.terminate()
-        launch(logInput: false)
-        XCTAssertTrue(swap.waitForExistence(timeout: 5))
-        XCTAssertEqual(stick.frame.midX < volume.frame.midX, !startedOnLeft)
-        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screenshot.name = "iPad landscape joystick"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-
-        selectMode("standard", title: "Directional pad")
-        let ok = app.buttons["OK"]
-        XCTAssertTrue(ok.waitForExistence(timeout: 5))
-        XCTAssertTrue(ok.isHittable)
-        XCTAssertEqual(ok.frame.midX < volume.frame.midX, !startedOnLeft)
-        let directional = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        directional.name = "iPad landscape directional pad"
-        directional.lifetime = .keepAlways
-        add(directional)
-
-        let landscapeVolumeX = volume.frame.midX
-        selectMode("keyboard", title: "Keyboard")
-        XCTAssertTrue(app.buttons["a"].waitForExistence(timeout: 5))
-        XCTAssertTrue(pinnedMedia.isHittable)
-        XCTAssertTrue(volume.isHittable)
-        XCTAssertEqual(volume.frame.midX, landscapeVolumeX, accuracy: 1)
-        let firstKey = app.buttons["q"]
-        let keysAreOnLeft = firstKey.frame.midX < ok.frame.midX
-        XCTAssertEqual(firstKey.frame.midX < volume.frame.midX, keysAreOnLeft)
-        assertClearBelowDPad()
-        XCTAssertLessThan(app.buttons["Clear"].frame.maxY, pinnedMedia.frame.minY)
-        let landscapeKeyboard = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        landscapeKeyboard.name = "iPad landscape keyboard with pinned media"
-        landscapeKeyboard.lifetime = .keepAlways
-        add(landscapeKeyboard)
-
-        swap.tap()
-        XCTAssertEqual(firstKey.frame.midX < ok.frame.midX, !keysAreOnLeft)
-        XCTAssertEqual(firstKey.frame.midX < volume.frame.midX, !keysAreOnLeft)
+    func testIPadPortraitTVControlsFitBelowThePad() throws {
+        try requireIPad()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        XCTAssertTrue(swap.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(ok.isHittable)
-        XCTAssertTrue(pinnedMedia.isHittable)
-        XCTAssertTrue(volume.isHittable)
-        XCTAssertEqual(app.buttons.matching(identifier: "Volume up").count, 1)
-        XCTAssertLessThan(volume.frame.maxY, firstKey.frame.minY)
-        XCTAssertLessThan(ok.frame.maxY, firstKey.frame.minY)
-        XCTAssertGreaterThanOrEqual(pinnedMedia.frame.minY - app.buttons["Home"].frame.maxY, 48)
-        let mediaToPad = ok.frame.midY - volume.frame.maxY
-        XCTAssertGreaterThanOrEqual(mediaToPad, 110)
-        if app.frame.height >= 1300 {
-            XCTAssertGreaterThanOrEqual(mediaToPad, 158)
-        } else if app.frame.height >= 1100 {
-            XCTAssertGreaterThanOrEqual(mediaToPad, 130)
+        launch(openMode: false, logInput: false, additionalArguments: ["-padMode", "standard"])
+
+        let menu = app.buttons["Menu"]
+        let mute = app.buttons["Mute"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        assertRemoteControlGrid()
+        XCTAssertLessThan(app.buttons["Down"].frame.maxY, menu.frame.minY)
+        XCTAssertLessThan(mute.frame.maxY, app.buttons["Remote"].frame.minY)
+        captureKeyboard("iPad portrait directional pad and TV Controls")
+
+        selectMode("keypad", title: "Number pad")
+        XCTAssertTrue(app.buttons["0"].isHittable)
+        assertRemoteControlGrid()
+        XCTAssertLessThan(app.buttons["0"].frame.maxY, menu.frame.minY)
+        XCTAssertLessThan(mute.frame.maxY, app.buttons["Remote"].frame.minY)
+        captureKeyboard("iPad portrait number pad and TV Controls")
+    }
+
+    func testIPadCompactWindowKeepsEntireDirectionalPadVisible() throws {
+        try requireIPad()
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        defer { device.orientation = originalOrientation.isValidInterfaceOrientation ? originalOrientation : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, logInput: false, additionalArguments: ["-padMode", "standard"])
+
+        let window = app.windows.firstMatch
+        let home = app.buttons["Home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        let fullFrame = window.frame
+        func dragWindowCorner(to point: CGPoint) {
+            let frame = window.frame
+            let origin = window.coordinate(withNormalizedOffset: .zero)
+            let corner = origin.withOffset(CGVector(dx: frame.width - 7, dy: frame.height - 7))
+            let target = origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY))
+            corner.press(forDuration: 0.06, thenDragTo: target)
         }
-        XCTAssertGreaterThanOrEqual(app.buttons["1"].frame.minY - ok.frame.midY, 90)
-        XCTAssertLessThan(app.buttons["Watch"].frame.minY - app.buttons["Space"].frame.maxY, 44)
-        let portraitKeyboard = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        portraitKeyboard.name = "iPad portrait keyboard with pinned media"
-        portraitKeyboard.lifetime = .keepAlways
-        add(portraitKeyboard)
+        dragWindowCorner(to: CGPoint(x: fullFrame.minX + fullFrame.width * 0.56,
+                                     y: fullFrame.minY + fullFrame.height * 0.37))
+        let compactFrame = window.frame
+        try XCTSkipUnless(compactFrame.width < fullFrame.width - 30 && compactFrame.height < fullFrame.height - 30,
+                          "Requires iPad Windowed Apps with a resizable app window.")
+        defer { dragWindowCorner(to: CGPoint(x: fullFrame.maxX - 2, y: fullFrame.maxY - 2)) }
 
-        unpin.tap()
-        XCTAssertTrue(pinnedMedia.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(media.waitForExistence(timeout: 5))
-        XCTAssertFalse(volume.exists)
+        let footer = app.buttons["Remote"]
+        var padFrame = CGRect.null
+        for label in ["Up", "Down", "Left", "Right", "OK"] {
+            let button = app.buttons[label]
+            XCTAssertTrue(button.isHittable, label)
+            padFrame = padFrame.union(button.frame)
+        }
+        XCTAssertGreaterThanOrEqual(padFrame.minY, home.frame.maxY)
+        XCTAssertLessThanOrEqual(padFrame.maxY, footer.frame.minY)
+        XCTAssertGreaterThanOrEqual(padFrame.height, 150)
+        XCTAssertEqual(padFrame.midX, window.frame.midX, accuracy: 2)
+        for label in ["Volume up", "Volume down", "Mute"] {
+            let button = app.buttons[label]
+            XCTAssertTrue(button.isHittable, label)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, label)
+            XCTAssertFalse(padFrame.intersects(button.frame), label)
+        }
+        print("Compact iPad window: \(window.frame.size), directional pad: \(padFrame.size)")
+        captureKeyboard("iPad compact window larger directional pad")
+    }
 
+    func testIPadNativeKeyboardKeepsDPadAndModeRowInPlace() throws {
+        try requireIPad()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
+
+        let home = app.buttons["Home"]
+        let keyboard = app.keyboards.firstMatch
+        let dpad = app.buttons["OK"]
+        let input = app.staticTexts["demoPadInputLog"]
         let portraitFrame = app.frame
-        device.orientation = .landscapeRight
-        waitForLandscapeIfExpected(portraitFrame)
-        selectMode("eyesFree", title: "Eyes-free")
-        XCTAssertTrue(media.waitForExistence(timeout: 5))
-        XCTAssertFalse(swap.exists)
-        assertIPadJoystickRowsMatchTrackpad()
-        media.tap()
-        XCTAssertTrue(pin.waitForExistence(timeout: 5))
-        XCTAssertTrue(pin.isHittable)
-        let pickerScreenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        pickerScreenshot.name = "iPad media controls popover"
-        pickerScreenshot.lifetime = .keepAlways
-        add(pickerScreenshot)
-        app.buttons["Close Media Controls"].tap()
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
+            device.orientation = orientation
+            if orientation.isLandscape { waitForLandscapeIfExpected(portraitFrame) }
+            let row = home.frame
+            selectMode("keyboard", title: "Keyboard")
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue(dpad.isHittable)
+            XCTAssertTrue(app.buttons["Volume up"].isHittable)
+            XCTAssertFalse(app.textFields.firstMatch.exists)
+            XCTAssertEqual(home.frame.minX, row.minX, accuracy: 2)
+            XCTAssertEqual(home.frame.minY, row.minY, accuracy: 2)
+            XCTAssertLessThanOrEqual(dpad.frame.maxY, keyboard.frame.minY)
+            let toggle = app.buttons["remoteNativeKeyboardToggle"]
+            XCTAssertLessThanOrEqual(app.buttons["Right"].frame.maxX, toggle.frame.minX)
+            XCTAssertLessThanOrEqual(toggle.frame.maxY, app.buttons["Remote"].frame.minY)
+            XCTAssertLessThanOrEqual(app.buttons["Volume up"].frame.maxY, app.buttons["Remote"].frame.minY)
+            if orientation == .portrait {
+                keyboard.keys["z"].tap()
+                XCTAssertEqual(input.label, "1:z")
+            }
+            captureKeyboard(orientation.isLandscape ? "iPad landscape native keyboard" : "iPad portrait native keyboard")
+            toggle.tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(home.frame.minY, row.minY, accuracy: 2)
+            if orientation == .portrait {
+                toggle.tap()
+                XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+                let systemHide = keyboard.buttons["Hide keyboard"]
+                XCTAssertTrue(systemHide.isHittable)
+                systemHide.tap()
+                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+                XCTAssertEqual(toggle.label, "Show keyboard")
+            }
+            selectMode("standard", title: "Directional pad")
+        }
     }
 
     func testIPadKeyboardKeepsNavigationAndKeysTogether() throws {
@@ -435,7 +469,7 @@ final class JoystickUITests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        launch(openMode: false, logInput: false, additionalArguments: ["-padMode", "keyboard", "-ipad.mediaControlsPinned", "NO"])
+        launch(openMode: false, logInput: false, additionalArguments: ["-padMode", "keyboard", "-demoBufferedKeyboard", "YES"])
 
         let home = app.buttons["Home"]
         let ok = app.buttons["OK"]
@@ -853,7 +887,7 @@ final class JoystickUITests: XCTestCase {
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
         launch(openMode: false, logInput: false,
-               additionalArguments: ["-padMode", "keyboard", "-demoKeyboardWidth", "390", "-ipad.mediaControlsPinned", "NO"])
+               additionalArguments: ["-padMode", "keyboard", "-demoKeyboardWidth", "390", "-demoBufferedKeyboard", "YES"])
 
         let letter = app.buttons["a"]
         XCTAssertTrue(letter.waitForExistence(timeout: 5))
@@ -893,7 +927,7 @@ final class JoystickUITests: XCTestCase {
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .landscapeRight
         launch(openMode: false, logInput: false,
-               additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor", "-ipad.mediaControlsPinned", "YES"])
+               additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor"])
 
         let settings = app.buttons["lgCursorSettings"]
         let touchpad = app.descendants(matching: .any).matching(identifier: "lgCursorTouchpad").firstMatch
@@ -903,14 +937,13 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(touchpad.isHittable)
         XCTAssertTrue(back.isHittable)
         XCTAssertGreaterThanOrEqual(back.frame.minY - touchpad.frame.maxY, 11)
-        XCTAssertTrue(volume.isHittable)
-        XCTAssertEqual(app.buttons.matching(identifier: "Volume up").count, 1)
+        XCTAssertFalse(volume.exists)
         XCTAssertGreaterThan(touchpad.frame.height, 240)
         XCTAssertGreaterThan(touchpad.frame.width, app.frame.width * 0.55)
         XCTAssertGreaterThanOrEqual(touchpad.frame.minY - app.buttons["Home"].frame.maxY, 15)
         let strip = app.descendants(matching: .any).matching(identifier: "Scroll strip").firstMatch
         XCTAssertTrue(strip.isHittable)
-        XCTAssertEqual(strip.frame.midX < touchpad.frame.midX, touchpad.frame.midX < volume.frame.midX)
+        XCTAssertEqual(settings.frame.midX, strip.frame.midX, accuracy: 2)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "iPad landscape LG cursor"
         screenshot.lifetime = .keepAlways
@@ -922,9 +955,14 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.sliders["Cursor speed"].isHittable)
         sheet.buttons["Done"].tap()
         XCTAssertTrue(touchpad.isHittable)
+        app.buttons["TV Controls"].tap()
+        XCTAssertTrue(volume.waitForExistence(timeout: 5))
+        XCTAssertTrue(volume.isHittable)
+        app.buttons["Close TV Controls"].tap()
+        XCTAssertTrue(touchpad.isHittable)
     }
 
-    func testIPadLandscapeCursorCanSwapSidesWithMediaUnpinned() throws {
+    func testIPadLandscapeCursorCanSwapSides() throws {
         try assertIPadLandscapeCursorCanSwapSides()
     }
 
@@ -938,7 +976,7 @@ final class JoystickUITests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .landscapeRight
-        var arguments = ["-demoLGCursor", "YES", "-padMode", "cursor", "-ipad.mediaControlsPinned", "NO"]
+        var arguments = ["-demoLGCursor", "YES", "-padMode", "cursor"]
         if accessibilityText {
             arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
         }
@@ -957,8 +995,7 @@ final class JoystickUITests: XCTestCase {
             XCTAssertGreaterThan(backBar.frame.height, app.buttons["Home"].frame.height * 1.1)
             XCTAssertGreaterThanOrEqual(touchpad.frame.height, 259)
         }
-        XCTAssertTrue(app.buttons["Media Controls"].isHittable)
-        XCTAssertFalse(app.staticTexts["ipadPinnedMedia"].exists)
+        XCTAssertTrue(app.buttons["TV Controls"].isHittable)
         let stripStartedOnLeft = strip.frame.midX < touchpad.frame.midX
         defer {
             if strip.isHittable && (strip.frame.midX < touchpad.frame.midX) != stripStartedOnLeft {
@@ -978,7 +1015,6 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, logInput: false, additionalArguments: arguments)
         XCTAssertTrue(strip.waitForExistence(timeout: 5))
         XCTAssertEqual(strip.frame.midX < touchpad.frame.midX, !stripStartedOnLeft)
-        XCTAssertFalse(app.staticTexts["ipadPinnedMedia"].exists)
     }
 
     private func requireIPad() throws {
@@ -1457,6 +1493,40 @@ final class JoystickUITests: XCTestCase {
             device.orientation = orientation
             try assertVolumeControlsInGestureModes(isLandscape: orientation.isLandscape)
         }
+    }
+
+    func testFoldedDuoTVControlsGridFitsBothOrientations() throws {
+        try requireDuoPosture("closed")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { if original.isValidInterfaceOrientation { device.orientation = original } }
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
+            device.orientation = orientation
+            launch(openMode: false, logInput: false, additionalArguments: ["-padMode", "standard"])
+            XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
+            let window = app.windows.firstMatch.frame
+            XCTAssertEqual(window.width > window.height, orientation.isLandscape)
+            assertRemoteControlGrid()
+            XCTAssertTrue(app.buttons["Mute"].isHittable)
+            XCTAssertLessThanOrEqual(app.buttons["Mute"].frame.maxY, app.buttons["Remote"].frame.minY)
+            captureKeyboard(orientation.isLandscape ? "Duo folded landscape TV controls grid" : "Duo folded portrait TV controls grid")
+            app.terminate()
+        }
+    }
+
+    private func assertRemoteControlGrid() {
+        let menu = app.buttons["Menu"]
+        let input = app.buttons["Input"]
+        let info = app.buttons["Info"]
+        let volumeUp = app.buttons["Volume up"]
+        let volumeDown = app.buttons["Volume down"]
+        XCTAssertTrue(app.staticTexts["CH"].isHittable)
+        XCTAssertTrue(app.staticTexts["VOL"].isHittable)
+        XCTAssertEqual(menu.frame.midY, input.frame.midY, accuracy: 1)
+        XCTAssertEqual(menu.frame.midX, info.frame.midX, accuracy: 1)
+        XCTAssertEqual(volumeUp.frame.midX, volumeDown.frame.midX, accuracy: 1)
+        XCTAssertLessThan(volumeUp.frame.midY, volumeDown.frame.midY)
+        XCTAssertEqual(app.buttons["Fast forward"].frame.midY, app.buttons["Mute"].frame.midY, accuracy: 1)
     }
 
     func testFlatLandscapeVolumeControlsInGestureModes() throws {
