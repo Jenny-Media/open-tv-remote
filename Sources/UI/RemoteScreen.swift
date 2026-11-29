@@ -49,6 +49,7 @@ struct RemoteScreen: View {
     @State private var pendingNativeKeyboard: PendingNativeKeyboard?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
+    private let tabletColumnSpacing: CGFloat = 24
 
     private struct PendingNativeKeyboard {
         let deviceID: String
@@ -151,31 +152,73 @@ struct RemoteScreen: View {
 
     private func nativeKeyboardControls(maximumPadSize: CGFloat = 176) -> some View {
         GeometryReader { geometry in
-            let shortTablet = UIDevice.current.userInterfaceIdiom == .pad &&
-                geometry.size.height < 100 && geometry.size.width >= 330
-            let editingLayout = shortTablet ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))
-            let sideClearance: CGFloat = shortTablet ? 156 : 88
-            let size = min(maximumPadSize, geometry.size.height, max(0, geometry.size.width - 2 * sideClearance))
-            DPadView()
-                .frame(width: size, height: size)
+            let buttonWidth: CGFloat = 68
+            let buttonSpacing: CGFloat = 8
+            let compactKeySize: CGFloat = 44
+            let compactSpacing: CGFloat = 4
+            let shortTablet = UIDevice.current.userInterfaceIdiom == .pad && geometry.size.height < 100
+            if shortTablet && geometry.size.height < 88 &&
+                geometry.size.width >= 7 * compactKeySize + 6 * compactSpacing {
+                HStack(spacing: compactSpacing) {
+                    nativeKeyboardDirectionButton(.left, symbol: "chevron.left", size: compactKeySize)
+                    nativeKeyboardDirectionButton(.up, symbol: "chevron.up", size: compactKeySize)
+                    KeyCap(shape: Circle(), accessibilityLabel: "OK") {
+                        model.press(.select)
+                    } label: {
+                        Text("OK").font(.system(size: 16, weight: .bold, design: .rounded))
+                    }
+                    .frame(width: compactKeySize, height: compactKeySize)
+                    nativeKeyboardDirectionButton(.down, symbol: "chevron.down", size: compactKeySize)
+                    nativeKeyboardDirectionButton(.right, symbol: "chevron.right", size: compactKeySize)
+                    nativeKeyboardEditingButtons(width: compactKeySize)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .trailing) {
-                    editingLayout {
-                        KeyboardClearButton().frame(width: 68, height: 44)
-                        Button {
-                            hidesNativeKeyboard.toggle()
-                        } label: {
-                            Image(systemName: hidesNativeKeyboard ? "keyboard" : "keyboard.chevron.compact.down")
-                                .frame(width: 68, height: 44)
-                                .background(KeySurface(shape: RoundedRectangle(cornerRadius: 12)))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(hidesNativeKeyboard ? "Show keyboard" : "Hide keyboard")
-                        .accessibilityIdentifier("remoteNativeKeyboardToggle")
+            } else if shortTablet {
+                let groupSpacing: CGFloat = 12
+                let editingWidth = 2 * buttonWidth + buttonSpacing
+                // The D-pad backing extends six points beyond the controls on each edge.
+                let padSpace = geometry.size.width - editingWidth - groupSpacing
+                let size = max(0, min(maximumPadSize, geometry.size.height - 12, padSpace - 12))
+                HStack(spacing: groupSpacing) {
+                    DPadView()
+                        .frame(width: size, height: size)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    HStack(spacing: buttonSpacing) {
+                        nativeKeyboardEditingButtons(width: buttonWidth)
                     }
                 }
+            } else {
+                let size = min(maximumPadSize, geometry.size.height, max(0, geometry.size.width - 2 * (buttonWidth + 20)))
+                DPadView()
+                    .frame(width: size, height: size)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .trailing) {
+                        VStack(spacing: buttonSpacing) {
+                            nativeKeyboardEditingButtons(width: buttonWidth)
+                        }
+                    }
+            }
         }
         .frame(maxWidth: max(440, maximumPadSize + 176))
+    }
+
+    private func nativeKeyboardDirectionButton(_ key: RemoteKey, symbol: String, size: CGFloat) -> some View {
+        RemoteKeyButton(key: key, symbol: symbol, repeats: true)
+            .frame(width: size, height: size)
+    }
+
+    @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat) -> some View {
+        KeyboardClearButton().frame(width: width, height: 44)
+        Button {
+            hidesNativeKeyboard.toggle()
+        } label: {
+            Image(systemName: hidesNativeKeyboard ? "keyboard" : "keyboard.chevron.compact.down")
+                .frame(width: width, height: 44)
+                .background(KeySurface(shape: RoundedRectangle(cornerRadius: 12)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(hidesNativeKeyboard ? "Show keyboard" : "Hide keyboard")
+        .accessibilityIdentifier("remoteNativeKeyboardToggle")
     }
 
     private var adaptiveRemote: some View {
@@ -345,18 +388,25 @@ struct RemoteScreen: View {
         GeometryReader { viewport in
             let twoColumns = viewport.size.width >= 640 && !dynamicTypeSize.isAccessibilitySize &&
                 (viewport.size.width > viewport.size.height || showsNativeKeyboard)
-            if twoColumns && mode == .keyboard && !showsNativeKeyboard {
-                let companionWidth = min(284, viewport.size.width * 0.32)
-                tabletColumns(companionWidth: companionWidth, primary: {
-                    tabletBufferedKeyboard(stacked: false)
-                }, companion: {
-                    let padSize = min(224, companionWidth - 16, max(TabletKeyboardNavigation.minimumPadSize,
-                                                                      viewport.size.height - 112))
-                    TabletKeyboardNavigation(padSize: padSize)
-                })
+            if mode == .keyboard && !showsNativeKeyboard {
+                let companionWidth = min(284, viewport.size.width * 0.32,
+                                         viewport.size.width - tabletColumnSpacing - KeyboardPadView.minimumTabletKeyGridWidth)
+                if twoColumns && companionWidth >= TabletKeyboardNavigation.minimumPadSize + 16 {
+                    tabletColumns(companionWidth: companionWidth, primary: {
+                        tabletBufferedKeyboard(stacked: false)
+                    }, companion: {
+                        let padSize = min(224, companionWidth - 16, max(TabletKeyboardNavigation.minimumPadSize,
+                                                                          viewport.size.height - 112))
+                        TabletKeyboardNavigation(padSize: padSize)
+                    })
+                } else {
+                    tabletBufferedKeyboard(stacked: true)
+                        .frame(maxWidth: 960)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else if twoColumns && model.current != nil {
                 let companionWidth = min(420, viewport.size.width * 0.35)
-                let primaryWidth = viewport.size.width - companionWidth - 24
+                let primaryWidth = viewport.size.width - companionWidth - tabletColumnSpacing
                 let padSize = min(420, primaryWidth - 16, max(156, viewport.size.height - 16))
                 // Leave room below the grid for Swap Sides and the panel insets.
                 let gridKeyHeight = TVControls.gridKeyHeight(width: companionWidth - 16,
@@ -388,10 +438,6 @@ struct RemoteScreen: View {
                             .padding(.bottom, 8)
                     }
                 }
-            } else if mode == .keyboard {
-                tabletBufferedKeyboard(stacked: true)
-                    .frame(maxWidth: 960)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let padSize = min(410, max(0, viewport.size.width - 16),
                                   max(156, viewport.size.height * 0.62))
@@ -410,7 +456,7 @@ struct RemoteScreen: View {
                         .padding(.vertical, 8)
                         .padding(.horizontal, padSideInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .trailing) {
+                        .overlay(alignment: tabletPadOnLeading ? .trailing : .leading) {
                             TVControls(content: .volumeColumn)
                                 .frame(width: volumeColumnWidth)
                         }
@@ -458,7 +504,7 @@ struct RemoteScreen: View {
                                                                  @ViewBuilder primary: () -> Primary,
                                                                  @ViewBuilder companion: () -> Companion) -> some View {
         let companionContent = companion()
-        return HStack(spacing: 24) {
+        return HStack(spacing: tabletColumnSpacing) {
             primary()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.layoutDirection, layoutDirection)
@@ -740,7 +786,17 @@ struct RemoteScreen: View {
     private func standardMode(compactHeight: Bool, tabletop: Bool, book: Bool, wide: Bool) -> some View {
         let usesCompactPad = compactHeight && mode != .keyboard
         return RemoteModeLayout {
-            navRow
+            HStack(spacing: 8) {
+                navRow
+                if book && model.current != nil {
+                    switch bookPage.wrappedValue {
+                    case .remote:
+                        EmptyView()
+                    case .watch, .apps:
+                        TVControlsButton(prefersPopover: true)
+                    }
+                }
+            }
         } controls: {
             if wide && mode == .dpad {
                 wideDirectionalControls
@@ -928,6 +984,7 @@ struct RemotePaneControlsKey: PreferenceKey {
 private struct TVControlsButton: View {
     @Environment(\.remoteControlScale) private var controlScale
     @State private var showingControls = false
+    var prefersPopover = false
 
     var body: some View {
         KeyCap(shape: Circle(), accessibilityLabel: "TV Controls") {
@@ -962,6 +1019,9 @@ private struct TVControlsButton: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .frame(idealWidth: 340, idealHeight: 420)
+            #if os(iOS)
+            .presentationCompactAdaptation(prefersPopover ? .popover : .automatic)
+            #endif
         }
     }
 }
