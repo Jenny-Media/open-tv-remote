@@ -1,6 +1,22 @@
 #if os(iOS)
 import ActivityKit
+import BackgroundTasks
 import Foundation
+
+@MainActor
+enum RemoteActivityBackgroundExpiry {
+    static let identifier = "media.jenny.remotelab.expire-remote-activity"
+
+    static func schedule(at date: Date?) {
+        guard let date else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+            return
+        }
+        let request = BGAppRefreshTaskRequest(identifier: identifier)
+        request.earliestBeginDate = date
+        try? BGTaskScheduler.shared.submit(request)
+    }
+}
 
 @MainActor
 final class ActivityKitRemoteActivitySystem: RemoteActivitySystem {

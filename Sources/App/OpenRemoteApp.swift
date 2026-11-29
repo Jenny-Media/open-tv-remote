@@ -11,6 +11,11 @@ struct OpenRemoteApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
         }
+        #if os(iOS)
+        .backgroundTask(.appRefresh(RemoteActivityBackgroundExpiry.identifier)) {
+            await model.expireRemoteActivityInBackground()
+        }
+        #endif
         #if os(macOS)
         .defaultSize(width: 420, height: 900)
         .windowResizability(.contentMinSize)

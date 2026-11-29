@@ -44,6 +44,7 @@ private final class FakeRemoteActivitySystem: RemoteActivitySystem {
 @MainActor
 private final class SessionFixture {
     var data: Data?
+    var scheduledExpiry: Date?
     var options = RemoteActivityOptions(lastSeenAppVersion: "1.2.0 (11)")
     var appVersion = "1.2.0 (11)"
     var now = Date(timeIntervalSince1970: 1_000_000)
@@ -54,6 +55,7 @@ private final class SessionFixture {
         RemoteActivityController(system: system, load: { self.data }, save: { self.data = $0 },
                                  loadOptions: { self.options }, saveOptions: { self.options = $0 },
                                  now: { self.now }, sleep: { _ in throw CancellationError() },
+                                 scheduleBackgroundExpiry: { self.scheduledExpiry = $0 },
                                  appVersion: { self.appVersion })
     }
     func restoreFixture() throws -> (RemoteActivitySession, FakeRemoteActivity) {
@@ -324,7 +326,45 @@ struct RemoteActivityControllerTests {
         let stored = try JSONDecoder().decode(RemoteActivitySession.self, from: data)
         #expect(stored.expiresAt == f.now.addingTimeInterval(1800))
         #expect(handle.updates.last == stored)
+        #expect(f.scheduledExpiry == stored.expiresAt)
+        controller.sceneDidBecomeActive(selectedID: f.device.id)
+        #expect(f.scheduledExpiry == nil)
         controller.unpin()
+    }
+
+    @Test func backgroundCleanupWaitsForTheCurrentDeadlineAndEndsTheExpiredActivity() async throws {
+        let f = SessionFixture()
+        let (session, handle) = try f.restoreFixture()
+        let controller = f.controller()
+        controller.reconcile(selectedID: f.device.id)
+        controller.sceneDidEnterBackground()
+        f.now = session.expiresAt.addingTimeInterval(-1)
+        f.scheduledExpiry = nil // The scheduler consumed the delivered request.
+        await controller.expireInBackground()
+        #expect(f.scheduledExpiry == session.expiresAt)
+        #expect(controller.session == session)
+        #expect(handle.isActive)
+
+        f.now = session.expiresAt
+        await controller.expireInBackground()
+        #expect(f.scheduledExpiry == nil)
+        #expect(controller.session == nil)
+        #expect(f.data == nil)
+        #expect(!handle.isActive)
+        #expect(f.options.dismissedDeviceID == nil)
+        #expect(f.system.requests.isEmpty)
+    }
+
+    @Test func backgroundLaunchWaitsForExpiredActivityCleanupQueuedAtStartup() async throws {
+        let f = SessionFixture()
+        let (session, handle) = try f.restoreFixture()
+        f.now = session.expiresAt
+        let controller = f.controller()
+        controller.reconcile(selectedID: f.device.id)
+        await controller.expireInBackground()
+        #expect(!handle.isActive)
+        #expect(f.data == nil)
+        #expect(f.system.requests.isEmpty)
     }
 
     @Test func expiryOnReturnRemovesTheActivityWithoutRestartingIt() async throws {
