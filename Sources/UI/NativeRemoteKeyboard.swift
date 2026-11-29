@@ -19,6 +19,7 @@ struct NativeRemoteKeyboard: UIViewRepresentable {
     }
 
     let isActive: Bool
+    var onDismiss: () -> Void = {}
     let onCommand: (Command) -> Void
 
     func makeUIView(context: Context) -> InputField {
@@ -27,6 +28,7 @@ struct NativeRemoteKeyboard: UIViewRepresentable {
 
     func updateUIView(_ field: InputField, context: Context) {
         field.onCommand = onCommand
+        field.onDismiss = onDismiss
         field.isActive = isActive
     }
 
@@ -36,6 +38,7 @@ struct NativeRemoteKeyboard: UIViewRepresentable {
 
     final class InputField: UITextField, UITextFieldDelegate {
         var onCommand: (Command) -> Void = { _ in }
+        var onDismiss: () -> Void = {}
         var isActive = false {
             didSet {
                 guard isActive != oldValue else { return }
@@ -89,6 +92,11 @@ struct NativeRemoteKeyboard: UIViewRepresentable {
             forwardCommittedText()
             onCommand(.submit)
             return false
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            guard isActive else { return }
+            onDismiss()
         }
 
         @objc private func forwardCommittedText() {

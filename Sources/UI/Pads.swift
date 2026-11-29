@@ -155,8 +155,6 @@ struct KeyboardPadView: View {
         case stacked
         case phone(PhoneLayout)
         case phoneKeys
-        case stackedTablet(controlsSpacing: CGFloat, padSize: CGFloat)
-        case tabletKeys
     }
 
     private static let defaultKeyGap: CGFloat = 6
@@ -170,7 +168,6 @@ struct KeyboardPadView: View {
     private static let phoneClearWidth: CGFloat = 60
     private static let phoneClearSideInset: CGFloat = phoneClearWidth + 12
     static let minimumPhoneKeyGridHeight = 4 * minimumKeyHeight + 3 * defaultKeyGap
-    static let minimumTabletKeyGridWidth: CGFloat = 10 * 44 + 9 * defaultKeyGap
 
     private enum Layer { case letters, numbers, symbols }
 
@@ -199,19 +196,12 @@ struct KeyboardPadView: View {
             case .stacked:
                 VStack(spacing: 10) {
                     controls
-                    keyGrid(tablet: false, inlineEditing: false)
+                    keyGrid(inlineEditing: false)
                 }
             case .phone(let posture):
                 phoneKeyboard(posture)
             case .phoneKeys:
-                keyGrid(tablet: false)
-            case let .stackedTablet(controlsSpacing, padSize):
-                VStack(spacing: controlsSpacing) {
-                    TabletKeyboardNavigation(padSize: padSize)
-                    keyGrid(tablet: true)
-                }
-            case .tabletKeys:
-                keyGrid(tablet: true)
+                keyGrid()
             }
         }
         #if DEBUG
@@ -326,13 +316,13 @@ struct KeyboardPadView: View {
                     DPadView().frame(width: padSize, height: padSize)
                     phoneClearButton
                 }
-                keyGrid(tablet: false)
+                keyGrid()
             }
         } else {
             let isPortrait = posture.usesPortraitSpacing
             VStack(spacing: navigationSpacing) {
                 phoneKeyboardNavigation(posture, stacked: stackedNavigation, padSize: padSize)
-                keyGrid(tablet: false, addsNumberRow: showsNumberRow, showsCharacterPreviews: showsPreviews,
+                keyGrid(addsNumberRow: showsNumberRow, showsCharacterPreviews: showsPreviews,
                         keepsNumberRowSpace: isPortrait && showsNumberRow)
                     .frame(maxHeight: isPortrait ? portraitGridHeight : .infinity)
             }
@@ -373,24 +363,21 @@ struct KeyboardPadView: View {
         }
     }
 
-    private func keyGrid(tablet: Bool, inlineEditing: Bool = true, addsNumberRow: Bool = false,
+    private func keyGrid(inlineEditing: Bool = true, addsNumberRow: Bool = false,
                          showsCharacterPreviews: Bool = false, keepsNumberRowSpace: Bool = false) -> some View {
         GeometryReader { geo in
-            let showsNumberRow = addsNumberRow || !inlineEditing || (tablet && geo.size.width >= Self.minimumTabletKeyGridWidth)
+            let showsNumberRow = addsNumberRow || !inlineEditing
             let rows = self.rows(numberRow: showsNumberRow, inlineEditing: inlineEditing)
-            // Use any extra width for spacing once all ten letter keys have 44-point targets.
-            let extraWidth = max(0, geo.size.width - Self.minimumTabletKeyGridWidth)
-            let keyGap = tablet ? min(9, gap + extraWidth / 9) : gap
-            let keyWidth = (geo.size.width - keyGap * 9) / 10
-            if inlineEditing && adaptiveKeyboardLayout && keyWidth < (tablet ? 28 : Self.minimumPhoneKeyWidth) {
+            let keyWidth = (geo.size.width - gap * 9) / 10
+            if inlineEditing && adaptiveKeyboardLayout && keyWidth < Self.minimumPhoneKeyWidth {
                 narrowKeys(rows)
             } else {
                 // Keep the editing row anchored and size all layers using the letter layer's row count.
                 let letterLayerRowCount = CGFloat(Self.letters.count + 2)
-                let heightForKeys = geo.size.height - (letterLayerRowCount - 1) * keyGap
+                let heightForKeys = geo.size.height - (letterLayerRowCount - 1) * gap
                 let maximumKeyHeight = keepsNumberRowSpace
                     ? max(0, heightForKeys / letterLayerRowCount) : Self.maximumKeyHeight
-                fullKeys(rows, width: keyWidth, gap: keyGap, inlineEditing: inlineEditing,
+                fullKeys(rows, width: keyWidth, gap: gap, inlineEditing: inlineEditing,
                          showsCharacterPreviews: showsCharacterPreviews, maximumKeyHeight: maximumKeyHeight,
                          alignment: keepsNumberRowSpace ? .bottom : .center)
             }
@@ -594,22 +581,6 @@ struct KeyboardClearButton: View {
         } label: {
             Text("Clear").font(.system(size: 15, weight: .semibold, design: .rounded))
         }
-    }
-}
-
-struct TabletKeyboardNavigation: View {
-    static let minimumPadSize: CGFloat = 150
-    private static let spacing: CGFloat = 10
-    private static let clearHeight: CGFloat = 48
-    static let editingHeight = spacing + clearHeight
-    let padSize: CGFloat
-
-    var body: some View {
-        VStack(spacing: Self.spacing) {
-            DPadView().frame(width: padSize, height: padSize)
-            KeyboardClearButton().frame(width: 64, height: Self.clearHeight)
-        }
-        .frame(maxWidth: .infinity)
     }
 }
 

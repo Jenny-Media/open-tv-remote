@@ -177,6 +177,7 @@ struct SettingsView: View {
 /// Opens settings: the Settings window on the Mac, a sheet elsewhere.
 struct SettingsButton: View {
     @Environment(AppModel.self) private var model
+    var diameter: CGFloat = 44
 
     var body: some View {
         #if os(macOS)
@@ -190,9 +191,9 @@ struct SettingsButton: View {
 
     private var icon: some View {
         Image(systemName: "gearshape.fill")
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: max(17, 17 * diameter / 48), weight: .semibold))
             .foregroundStyle(Theme.label)
-            .frame(width: 44, height: 44)
+            .frame(width: diameter, height: diameter)
             .background(KeySurface(shape: Circle()))
             .accessibilityLabel("Settings")
     }
