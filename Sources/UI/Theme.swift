@@ -391,6 +391,7 @@ extension KeyCap where S == RoundedRectangle {
 /// Convenience: a key bound straight to a RemoteKey.
 struct RemoteKeyButton: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.remoteControlScale) private var controlScale
     let key: RemoteKey
     let symbol: String
     var repeats = false
@@ -400,7 +401,7 @@ struct RemoteKeyButton: View {
                repeatAction: repeats ? model.repeatAction(for: key) : nil) {
             model.press(key)
         } label: {
-            Image(systemName: symbol).font(.system(size: 19, weight: .semibold))
+            Image(systemName: symbol).font(.system(size: 19 * controlScale, weight: .semibold))
         }
     }
 }
@@ -409,11 +410,20 @@ private struct AdaptiveKeyboardLayoutKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct RemoteControlScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
 private struct RemoteRepeatIsCurrentKey: EnvironmentKey {
     static let defaultValue: (Bool) -> Bool = { _ in true }
 }
 
 extension EnvironmentValues {
+    var remoteControlScale: CGFloat {
+        get { self[RemoteControlScaleKey.self] }
+        set { self[RemoteControlScaleKey.self] = newValue }
+    }
+
     var adaptiveKeyboardLayout: Bool {
         get { self[AdaptiveKeyboardLayoutKey.self] }
         set { self[AdaptiveKeyboardLayoutKey.self] = newValue }

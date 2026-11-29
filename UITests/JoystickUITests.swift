@@ -243,6 +243,48 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(stick.frame.midX < swap.frame.midX, initialRemoteIsOnLeft)
     }
 
+    func testIPadHeaderAndTrackpadBackUseAvailableSpace() throws {
+        try requireIPad()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(logInput: false, additionalArguments: ["-ipad.mediaControlsPinned", "NO"])
+
+        let initialFrame = app.frame
+        let power = app.buttons["Power"]
+        let media = app.buttons["Media Controls"]
+        let back = app.buttons["eyesFreeBack"]
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
+            device.orientation = orientation
+            if orientation.isLandscape { waitForLandscapeIfExpected(initialFrame) }
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            XCTAssertTrue(back.isHittable)
+            XCTAssertTrue(power.isHittable)
+            XCTAssertTrue(media.isHittable)
+            XCTAssertGreaterThan(power.frame.union(media.frame).width, app.frame.width * 0.85)
+            XCTAssertGreaterThan(power.frame.height, 48)
+            XCTAssertGreaterThanOrEqual(stick.frame.height, 259)
+            XCTAssertGreaterThanOrEqual(back.frame.minY - stick.frame.maxY, 11)
+            XCTAssertFalse(app.buttons["ipadSwapSides"].exists)
+            assertIPadJoystickRowsMatchTrackpad()
+            captureKeyboard(orientation == .portrait ? "iPad portrait joystick with Back" : "iPad landscape joystick with Back")
+        }
+    }
+
+    private func assertIPadJoystickRowsMatchTrackpad() {
+        let topBack = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Back", "eyesFreeBack")).firstMatch
+        let home = app.buttons["Home"]
+        let bottomBack = app.buttons["eyesFreeBack"]
+        XCTAssertTrue(topBack.isHittable)
+        XCTAssertTrue(home.isHittable)
+        XCTAssertTrue(bottomBack.isHittable)
+        XCTAssertEqual(topBack.frame.minX, stick.frame.minX, accuracy: 2)
+        XCTAssertEqual(home.frame.maxX, stick.frame.maxX, accuracy: 2)
+        XCTAssertEqual(bottomBack.frame.minX, stick.frame.minX, accuracy: 2)
+        XCTAssertEqual(bottomBack.frame.maxX, stick.frame.maxX, accuracy: 2)
+    }
+
     func testIPadLandscapeControlsSwapAndKeepTVAppsOnDemand() throws {
         try requireIPad()
         let device = XCUIDevice.shared
@@ -260,14 +302,8 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(media.waitForExistence(timeout: 5))
         XCTAssertFalse(pinnedMedia.exists)
         XCTAssertFalse(volume.exists)
-        XCTAssertTrue(swap.isHittable)
-        let home = app.buttons["Home"]
-        let homeStartedOnLeft = home.frame.midX < stick.frame.midX
-        swap.tap()
-        XCTAssertEqual(home.frame.midX < stick.frame.midX, !homeStartedOnLeft)
-        XCTAssertFalse(pinnedMedia.exists)
-        swap.tap()
-        XCTAssertEqual(home.frame.midX < stick.frame.midX, homeStartedOnLeft)
+        XCTAssertFalse(swap.exists)
+        assertIPadJoystickRowsMatchTrackpad()
 
         media.tap()
         let pin = app.buttons["Pin on iPad"]
@@ -278,6 +314,8 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(pinnedMedia.waitForExistence(timeout: 5))
         XCTAssertTrue(pin.waitForNonExistence(timeout: 5))
         XCTAssertTrue(swap.waitForExistence(timeout: 5))
+        XCTAssertTrue(swap.isHittable)
+        assertIPadJoystickRowsMatchTrackpad()
         XCTAssertTrue(volume.isHittable)
         XCTAssertEqual(app.buttons.matching(identifier: "Volume up").count, 1)
         let startedOnLeft = stick.frame.midX < volume.frame.midX
@@ -290,14 +328,13 @@ final class JoystickUITests: XCTestCase {
 
         swap.tap()
         defer {
-            if swap.isHittable && stick.exists {
-                let sideChanged = volume.exists
-                    ? (stick.frame.midX < volume.frame.midX) != startedOnLeft
-                    : (home.frame.midX < stick.frame.midX) != homeStartedOnLeft
-                if sideChanged { swap.tap() }
+            if swap.isHittable && stick.exists && volume.exists,
+               (stick.frame.midX < volume.frame.midX) != startedOnLeft {
+                swap.tap()
             }
         }
         XCTAssertEqual(stick.frame.midX < volume.frame.midX, !startedOnLeft)
+        assertIPadJoystickRowsMatchTrackpad()
         XCTAssertEqual(log.label, "0:None")
         volume.tap()
         XCTAssertEqual(log.label, "1:Volume up")
@@ -380,6 +417,8 @@ final class JoystickUITests: XCTestCase {
         waitForLandscapeIfExpected(portraitFrame)
         selectMode("eyesFree", title: "Eyes-free")
         XCTAssertTrue(media.waitForExistence(timeout: 5))
+        XCTAssertFalse(swap.exists)
+        assertIPadJoystickRowsMatchTrackpad()
         media.tap()
         XCTAssertTrue(pin.waitForExistence(timeout: 5))
         XCTAssertTrue(pin.isHittable)
@@ -859,8 +898,11 @@ final class JoystickUITests: XCTestCase {
         let settings = app.buttons["lgCursorSettings"]
         let touchpad = app.descendants(matching: .any).matching(identifier: "lgCursorTouchpad").firstMatch
         let volume = app.buttons["Volume up"]
+        let back = app.buttons["lgCursorBack"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         XCTAssertTrue(touchpad.isHittable)
+        XCTAssertTrue(back.isHittable)
+        XCTAssertGreaterThanOrEqual(back.frame.minY - touchpad.frame.maxY, 11)
         XCTAssertTrue(volume.isHittable)
         XCTAssertEqual(app.buttons.matching(identifier: "Volume up").count, 1)
         XCTAssertGreaterThan(touchpad.frame.height, 240)
@@ -908,7 +950,13 @@ final class JoystickUITests: XCTestCase {
         let swap = app.buttons["ipadCursorSwapSides"]
         let sheet = app.navigationBars["Cursor Settings"]
         XCTAssertTrue(strip.waitForExistence(timeout: 5))
-        if accessibilityText { XCTAssertTrue(app.buttons["remoteModePicker"].exists) }
+        if accessibilityText {
+            let backBar = app.buttons["lgCursorBack"]
+            XCTAssertTrue(app.buttons["remoteModePicker"].exists)
+            XCTAssertTrue(backBar.isHittable)
+            XCTAssertGreaterThan(backBar.frame.height, app.buttons["Home"].frame.height * 1.1)
+            XCTAssertGreaterThanOrEqual(touchpad.frame.height, 259)
+        }
         XCTAssertTrue(app.buttons["Media Controls"].isHittable)
         XCTAssertFalse(app.staticTexts["ipadPinnedMedia"].exists)
         let stripStartedOnLeft = strip.frame.midX < touchpad.frame.midX

@@ -175,6 +175,7 @@ struct RemoteScreen: View {
             let tabletop = layout.arrangement == .tabletop
             let book = layout.arrangement == .book
             let tablet = UIDevice.current.userInterfaceIdiom == .pad
+            let controlScale = tablet ? min(1.32, max(1, min(layout.controls.width / 640, layout.controls.height / 570))) : 1
             let tabletopTyping = tabletop && !tablet && mode == .keyboard
             let showsNativeKeyboard = mode == .keyboard && !tablet && !usesSystemToolbar &&
                 layout.arrangement == .compact && model.typesLive
@@ -199,7 +200,7 @@ struct RemoteScreen: View {
             ZStack {
                 HStack(alignment: .top, spacing: 0) {
                     if roomyTablet {
-                        tabletLandscapeRemote(showsMedia: sideMedia, mediaPin: mediaPin)
+                        tabletLandscapeRemote(showsMedia: sideMedia, mediaPin: mediaPin, controlScale: controlScale)
                             .id(tabletRemoteOnRight)
                     } else if tabletopTyping {
                         tabletopKeyboardPane
@@ -209,6 +210,7 @@ struct RemoteScreen: View {
                                    compactHeight: tabletop || layout.usesTrailingShortcuts,
                                    showsShortcuts: !usesSystemToolbar && !tabletop && !book && !layout.usesTrailingShortcuts,
                                    tablet: tablet, tabletLandscape: tablet && layout.controls.width > layout.controls.height,
+                                   controlScale: controlScale,
                                    mediaPin: layout.usesTrailingShortcuts && !usesSystemToolbar ? nil : mediaPin,
                                    mediaAboveKeys: bottomMedia && mode == .keyboard, phoneKeyboardLayout: phoneKeyboardLayout,
                                    showsNativeKeyboard: showsNativeKeyboard)
@@ -251,6 +253,7 @@ struct RemoteScreen: View {
             .background(alignment: .topLeading) {
                 if showsNativeKeyboard { nativeKeyboardInput }
             }
+            .environment(\.remoteControlScale, controlScale)
             .preference(key: RemotePaneControlsKey.self, value: book || tabletop || tablet)
             .onChange(of: layout.controls) { _, _ in heldHardwareKeys.removeAll() }
             .onChange(of: layout.arrangement) { _, _ in heldHardwareKeys.removeAll() }
@@ -318,42 +321,46 @@ struct RemoteScreen: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
-    private func tabletLandscapeRemote(showsMedia: Bool, mediaPin: Binding<Bool>?) -> some View {
+    private func tabletLandscapeRemote(showsMedia: Bool, mediaPin: Binding<Bool>?, controlScale: CGFloat) -> some View {
         VStack(spacing: 12) {
             remoteHeader(showTV: true, showsShortcuts: !usesSystemToolbar, mediaPin: mediaPin)
-                .frame(maxWidth: 620)
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity)
             GeometryReader { geo in
                 let keyboard = mode == .keyboard
                 let showsCompanion = showsMedia || keyboard
                 let width = max(0, geo.size.width - 48)
-                let companionWidth = min(248, width * 0.28, max(0, width - 24 - KeyboardPadView.minimumTabletKeyGridWidth))
+                let companionWidth = min(248 * controlScale, width * 0.28,
+                                         max(0, width - 24 - KeyboardPadView.minimumTabletKeyGridWidth))
                 let remoteWidth = showsCompanion ? max(0, width - companionWidth - 24) : width
                 HStack(spacing: 24) {
-                    tabletMainControls(showsMedia: showsMedia)
+                    tabletMainControls(showsMedia: showsMedia, controlScale: controlScale)
                         .environment(\.layoutDirection, layoutDirection)
                         .frame(width: remoteWidth)
                         .id(showsMedia)
                         .accessibilitySortPriority(1)
                     if showsCompanion {
-                        GeometryReader { panel in
-                            ScrollView {
-                                VStack(spacing: 18) {
-                                    if keyboard {
-                                        let padSize = min(224, max(0, panel.size.width - 12),
-                                                          max(TabletKeyboardNavigation.minimumPadSize,
-                                                              panel.size.height - (showsMedia ? 320 : 128)))
-                                        TabletKeyboardNavigation(padSize: padSize)
+                        VStack(spacing: 12) {
+                            GeometryReader { panel in
+                                ScrollView {
+                                    VStack(spacing: 18) {
+                                        if keyboard {
+                                            let padSize = min(224 * controlScale, max(0, panel.size.width - 12),
+                                                              max(TabletKeyboardNavigation.minimumPadSize,
+                                                                  panel.size.height - (showsMedia ? 292 * controlScale : 60)))
+                                            TabletKeyboardNavigation(padSize: padSize)
+                                        }
+                                        if showsMedia {
+                                            tabletMediaPanel(horizontal: false, showsSwap: !keyboard)
+                                        }
                                     }
-                                    if showsMedia {
-                                        tabletMediaPanel(horizontal: false, showsSwap: !keyboard)
-                                    }
-                                    if keyboard {
-                                        swapSidesButton(remoteOnRight: $tabletRemoteOnRight, identifier: "ipadSwapSides")
-                                    }
+                                    .frame(maxWidth: .infinity, minHeight: panel.size.height)
                                 }
-                                .frame(maxWidth: .infinity, minHeight: panel.size.height)
+                                .scrollBounceBehavior(.basedOnSize)
                             }
-                            .scrollBounceBehavior(.basedOnSize)
+                            if keyboard {
+                                swapSidesButton(remoteOnRight: $tabletRemoteOnRight, identifier: "ipadSwapSides")
+                            }
                         }
                         .environment(\.layoutDirection, layoutDirection)
                         .frame(width: companionWidth)
@@ -369,7 +376,7 @@ struct RemoteScreen: View {
         .overlay(alignment: .bottomTrailing) { inputLog }
     }
 
-    @ViewBuilder private func tabletMainControls(showsMedia: Bool) -> some View {
+    @ViewBuilder private func tabletMainControls(showsMedia: Bool, controlScale: CGFloat) -> some View {
         switch model.remoteControlMode {
         case .keyboard:
             tabletKeyboardControls(stacked: false)
@@ -378,42 +385,47 @@ struct RemoteScreen: View {
         case .standard, .keypad:
             RemoteModeLayout {
                 HStack(spacing: 12) {
-                    navRow.frame(maxWidth: 480)
+                    navRow
                     if !showsMedia {
                         swapSidesButton(remoteOnRight: $tabletRemoteOnRight, identifier: "ipadSwapSides")
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             } controls: {
-                ScrollView {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 24) {
-                            pad.frame(width: 320, height: 320)
-                                .environment(\.layoutDirection, layoutDirection)
-                            controls(book: false, tablet: true).frame(width: 192)
-                                .environment(\.layoutDirection, layoutDirection)
-                        }
-                        .environment(\.layoutDirection, tabletControlDirection)
-                        VStack(spacing: 18) {
-                            pad.frame(maxWidth: 320).frame(height: 300)
-                            controls(book: false, tablet: true).frame(maxWidth: 300)
+                GeometryReader { viewport in
+                    let paletteWidth = min(272, max(168, viewport.size.width * 0.26))
+                    let padWidth = min(400, viewport.size.width * 0.57,
+                                       max(0, viewport.size.width - paletteWidth - 40))
+                    let padSize = min(padWidth, max(180, viewport.size.height - 24))
+                    ScrollView {
+                        if padSize >= 180 {
+                            HStack(spacing: 24) {
+                                pad.frame(width: padSize, height: padSize)
+                                    .environment(\.layoutDirection, layoutDirection)
+                                controls(book: false, tablet: true, scale: controlScale).frame(width: paletteWidth)
+                                    .environment(\.layoutDirection, layoutDirection)
+                            }
+                            .environment(\.layoutDirection, tabletControlDirection)
+                            .padding(8)
+                            .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                        } else {
+                            VStack(spacing: 18) {
+                                pad.frame(maxWidth: 320).frame(height: 280)
+                                controls(book: false, tablet: true, scale: controlScale).frame(maxWidth: 300)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity)
                         }
                     }
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
+                    .scrollBounceBehavior(.basedOnSize)
                 }
-                .scrollBounceBehavior(.basedOnSize)
             }
-            .frame(maxHeight: 460)
         case .eyesFree:
-            JoystickScreen(compactHeight: true, navigationAlignment: tabletPadOnLeading ? .leading : .trailing,
-                           swapSides: showsMedia ? nil : { tabletRemoteOnRight.toggle() }, pageIsActive: pageIsActive)
-            .frame(maxHeight: 680)
+            JoystickScreen(compactHeight: true, adaptiveBackBar: true, pageIsActive: pageIsActive)
         case .cursor:
-            CursorScreen(wide: true, surfaceOnly: true, scrollStripOnLeading: tabletPadOnLeading,
-                         navigationAlignment: tabletPadOnLeading ? .leading : .trailing,
+            CursorScreen(wide: true, surfaceOnly: true, adaptiveBackBar: true, scrollStripOnLeading: tabletPadOnLeading,
+                         navigationAlignment: showsMedia ? nil : tabletPadOnLeading ? .leading : .trailing,
                          swapSides: { tabletRemoteOnRight.toggle() }, pageIsActive: pageIsActive)
-            .frame(maxHeight: 680)
         }
     }
 
@@ -624,10 +636,10 @@ struct RemoteScreen: View {
 
     private func remote(showHeader: Bool, tabletop: Bool, book: Bool = false, wide: Bool = false, compactHeight: Bool = false,
                         showsShortcuts: Bool = true, tablet: Bool = false, tabletLandscape: Bool = false,
+                        controlScale: CGFloat = 1,
                         mediaPin: Binding<Bool>? = nil,
                         mediaAboveKeys: Bool = false, phoneKeyboardLayout: KeyboardPadView.PhoneLayout = .adaptive,
                         showsNativeKeyboard: Bool = false) -> some View {
-        let tabletKeyboard = tablet && mode == .keyboard
         #if os(iOS)
         let phoneKeyboard = !tablet && mode == .keyboard
         let inlineTVSelection = phoneKeyboard && compactHeight && !tabletop
@@ -639,11 +651,11 @@ struct RemoteScreen: View {
         return VStack(spacing: compactHeight ? 6 : 12) {
             if !inlineTVSelection {
                 remoteHeader(showTV: showHeader, showsShortcuts: showsShortcuts, mediaPin: mediaPin)
-                    .frame(maxWidth: tabletKeyboard ? 620 : .infinity)
             }
             switch model.remoteControlMode {
             case .keyboard where tablet:
                 tabletKeyboardControls(stacked: true, showsMedia: mediaAboveKeys)
+                    .frame(maxWidth: 960)
             case .keyboard where phoneKeyboard:
                 RemoteModeLayout(spacing: compactHeight ? 8 : 12) {
                     if inlineTVSelection {
@@ -673,12 +685,14 @@ struct RemoteScreen: View {
                     #endif
                 }
             case .standard, .keyboard, .keypad:
-                standardMode(compactHeight: compactHeight, tabletop: tabletop, book: book, wide: wide, tablet: tablet)
+                standardMode(compactHeight: compactHeight, tabletop: tabletop, book: book, wide: wide, tablet: tablet,
+                             controlScale: controlScale)
             case .eyesFree:
-                JoystickScreen(compactHeight: compactHeight, pageIsActive: pageIsActive)
+                JoystickScreen(compactHeight: compactHeight, adaptiveBackBar: tablet, pageIsActive: pageIsActive)
             case .cursor:
                 #if os(iOS)
                 CursorScreen(compactHeight: compactHeight, wide: wide, surfaceOnly: tabletop, tabletop: tabletop,
+                             adaptiveBackBar: tablet,
                              scrollStripOnLeading: tabletLandscape && tabletPadOnLeading,
                              swapSides: tabletLandscape ? { tabletRemoteOnRight.toggle() } : nil,
                              pageIsActive: pageIsActive)
@@ -689,7 +703,7 @@ struct RemoteScreen: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
-        .frame(maxWidth: tabletKeyboard ? 860 : wide || compactHeight || fullWidthKeyboard ? .infinity : 600)
+        .frame(maxWidth: tablet || wide || compactHeight || fullWidthKeyboard ? .infinity : 600)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.adaptiveKeyboardLayout, book || tabletop || wide || tablet || phoneKeyboard)
         .overlay(alignment: .bottomTrailing) { inputLog }
@@ -747,7 +761,8 @@ struct RemoteScreen: View {
         #endif
     }
 
-    private func standardMode(compactHeight: Bool, tabletop: Bool, book: Bool, wide: Bool, tablet: Bool) -> some View {
+    private func standardMode(compactHeight: Bool, tabletop: Bool, book: Bool, wide: Bool, tablet: Bool,
+                              controlScale: CGFloat) -> some View {
         let usesCompactPad = compactHeight && mode != .keyboard
         return RemoteModeLayout {
             #if os(iOS)
@@ -772,7 +787,7 @@ struct RemoteScreen: View {
                     HStack(alignment: .top, spacing: 16) {
                         pad.frame(height: 192)
                             .environment(\.layoutDirection, layoutDirection)
-                        controls(book: book, tabletop: tabletop, tablet: tablet)
+                        controls(book: book, tabletop: tabletop, tablet: tablet, scale: controlScale)
                             .environment(\.layoutDirection, layoutDirection)
                     }
                     #if os(iOS)
@@ -783,7 +798,7 @@ struct RemoteScreen: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
-                standardControls(book: book, wide: wide, tablet: tablet)
+                standardControls(book: book, wide: wide, tablet: tablet, controlScale: controlScale)
             }
         }
     }
@@ -800,7 +815,7 @@ struct RemoteScreen: View {
             let controlsSpacing = 12 + 18 * spacingScale
             let minimumPadSize = TabletKeyboardNavigation.minimumPadSize
             let typingAreaOffset = stacked ? minimumPadSize + TabletKeyboardNavigation.editingHeight + controlsSpacing : 0
-            let padLimit = stacked ? min(240, max(minimumPadSize, width * 0.33)) : minimumPadSize
+            let padLimit = stacked ? min(272, max(minimumPadSize, width * 0.33)) : minimumPadSize
             let rowCount: CGFloat = width >= KeyboardPadView.minimumTabletKeyGridWidth ? 5 : 4
             let rowSpacing = (rowCount - 1) * 9
             let minimumPadHeight = typingAreaOffset + rowCount * 44 + rowSpacing
@@ -808,7 +823,7 @@ struct RemoteScreen: View {
             // Leave the D-pad and keyboard anchored as the pinned media group moves up.
             let mediaLift = hasPortraitRoom && showsMedia ? min(56, max(0, (viewport.size.height - 860) / 6)) : 0
             VStack(spacing: 12 + 30 * spacingScale) {
-                navRow.frame(maxWidth: 480)
+                navRow
                 #if os(iOS)
                 if showsMedia {
                     tabletMediaPanel(horizontal: true)
@@ -850,22 +865,22 @@ struct RemoteScreen: View {
         }
     }
 
-    private func standardControls(book: Bool, wide: Bool, tablet: Bool) -> some View {
+    private func standardControls(book: Bool, wide: Bool, tablet: Bool, controlScale: CGFloat) -> some View {
         GeometryReader { geo in
             let spacing: CGFloat = geo.size.height < 620 ? 10 : 18
-            let fixed: CGFloat = 192 + spacing * 2 + 28
+            let fixed: CGFloat = 192 * controlScale + spacing * 2 + 28
             let padHeight = mode == .keyboard
                 ? max(300, geo.size.height - (fixed - 192 - spacing))
-                : min(340, max(170, geo.size.height - fixed))
+                : min(340 * controlScale, max(170, geo.size.height - fixed))
             ScrollView {
                 VStack(spacing: spacing) {
                     pad
                         .frame(height: padHeight)
                         .padding(.vertical, 4)
-                    if mode != .keyboard { controls(book: book, tablet: tablet) }
+                    if mode != .keyboard { controls(book: book, tablet: tablet, scale: controlScale) }
                 }
                 .padding(.bottom, 20)
-                .frame(maxWidth: wide ? geo.size.width * 0.88 : tablet ? 500 : 440)
+                .frame(maxWidth: wide ? geo.size.width * 0.88 : tablet ? 500 * controlScale : 440)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: tablet ? .top : .center)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -892,7 +907,7 @@ struct RemoteScreen: View {
         }
     }
 
-    private func controls(book: Bool, tabletop: Bool = false, tablet: Bool = false) -> some View {
+    private func controls(book: Bool, tabletop: Bool = false, tablet: Bool = false, scale: CGFloat = 1) -> some View {
         let showsMedia = !book && !tabletop && !tablet
         return VStack(spacing: 12) {
             HStack(spacing: 12) {
@@ -911,7 +926,7 @@ struct RemoteScreen: View {
                 Rocker(label: "CH", up: .channelUp, down: .channelDown, upSymbol: "chevron.up", downSymbol: "chevron.down")
                 if showsMedia { volume }
             }
-            .frame(height: 124)
+            .frame(height: 124 * scale)
 
             if showsMedia {
                 HStack(spacing: 12) {
@@ -1067,6 +1082,7 @@ private struct TabletMediaButton: View {
 
 struct DuoQuickControls: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.remoteControlScale) private var controlScale
     var showsInput = false
     var groupsSideBySide = false
     var groupSpacing: CGFloat = 12
@@ -1091,7 +1107,7 @@ struct DuoQuickControls: View {
                         Label(title, systemImage: "rectangle.portrait.and.arrow.right")
                             .font(.subheadline.weight(.semibold))
                     }
-                    .frame(height: 48)
+                    .frame(height: 48 * controlScale)
                     .padding(.top, groupsSideBySide ? 24 : 0)
                     .disabled(!model.remoteCommandsAvailable)
                 }
@@ -1113,7 +1129,7 @@ struct DuoQuickControls: View {
                         RemoteKeyButton(key: item.key, symbol: item.symbol, repeats: item.repeats)
                     }
                 }
-                .frame(height: 48)
+                .frame(height: 48 * controlScale)
                 .disabled(!model.remoteCommandsAvailable)
             }
         }
@@ -1124,14 +1140,16 @@ struct DuoQuickControls: View {
 
 private struct TopBar: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.remoteControlScale) private var controlScale
     var showsTVSelection = true
     var vertical = false
     var openApps: (() -> Void)?
 
     var body: some View {
+        let buttonSize = 48 * controlScale
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
-            RemotePowerButton().frame(width: 48, height: 48)
+            RemotePowerButton().frame(width: buttonSize, height: buttonSize)
 
             if showsTVSelection {
                 TVSelectionButton()
@@ -1142,9 +1160,9 @@ private struct TopBar: View {
             KeyCap(shape: Circle(), accessibilityLabel: "Keyboard") {
                 model.showKeyboard()
             } label: {
-                Image(systemName: "keyboard").font(.system(size: 16, weight: .semibold))
+                Image(systemName: "keyboard").font(.system(size: 16 * controlScale, weight: .semibold))
             }
-            .frame(width: 48, height: 48)
+            .frame(width: buttonSize, height: buttonSize)
 
             #if os(iOS)
             if model.current != nil {
@@ -1152,18 +1170,19 @@ private struct TopBar: View {
                     if let openApps { openApps() }
                     else { model.showingApps = true }
                 } label: {
-                    Image(systemName: "square.grid.2x2.fill").font(.system(size: 16, weight: .semibold))
+                    Image(systemName: "square.grid.2x2.fill").font(.system(size: 16 * controlScale, weight: .semibold))
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: buttonSize, height: buttonSize)
             }
             #endif
-            SettingsButton().frame(width: 48, height: 48)
+            SettingsButton().frame(width: buttonSize, height: buttonSize)
         }
     }
 }
 
 struct RemotePowerButton: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.remoteControlScale) private var controlScale
 
     var body: some View {
         // Samsung TVs can use a separate full power-off command.
@@ -1172,13 +1191,14 @@ struct RemotePowerButton: View {
                holdName: "Turn off TV") {
             model.press(.power)
         } label: {
-            Image(systemName: "power").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.power)
+            Image(systemName: "power").font(.system(size: 18 * controlScale, weight: .bold)).foregroundStyle(Theme.power)
         }
     }
 }
 
 private struct TVSelectionButton: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.remoteControlScale) private var controlScale
     var prominent = false
 
     var body: some View {
@@ -1193,7 +1213,7 @@ private struct TVSelectionButton: View {
                 }
                 HStack(spacing: 5) {
                     Text(model.current?.name ?? "Choose a TV")
-                        .font(prominent ? .title2.weight(.semibold) : .system(size: 17, weight: .semibold, design: .rounded))
+                        .font(prominent ? .title2.weight(.semibold) : .system(size: 17 * controlScale, weight: .semibold, design: .rounded))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
@@ -1212,6 +1232,7 @@ private struct TVSelectionButton: View {
 
 private struct StatusLine: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.remoteControlScale) private var controlScale
     var prominent = false
 
     var body: some View {
@@ -1225,7 +1246,7 @@ private struct StatusLine: View {
         }
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(prominent ? .headline : .system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
+            Text(text).font(prominent ? .headline : .system(size: 12 * controlScale, weight: .medium)).foregroundStyle(Theme.secondary)
         }
     }
 }

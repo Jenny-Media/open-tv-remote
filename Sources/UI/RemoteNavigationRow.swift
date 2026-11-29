@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RemoteNavigationRow: View {
+    @Environment(\.remoteControlScale) private var controlScale
     @Binding var selection: RemoteControlMode
     var modes: [RemoteControlMode]
     let enabled: Bool
@@ -13,15 +14,15 @@ struct RemoteNavigationRow: View {
             RemoteModePicker(selection: $selection, modes: modes)
             navigationButton("Home", symbol: "house.fill", action: home)
         }
-        .frame(height: 54)
+        .frame(height: 54 * controlScale)
     }
 
     private func navigationButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 19, weight: .semibold))
+                .font(.system(size: 19 * controlScale, weight: .semibold))
                 .foregroundStyle(Theme.label)
-                .frame(width: 48, height: 54)
+                .frame(width: 48 * controlScale, height: 54 * controlScale)
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
         }
         .buttonStyle(.plain)
@@ -32,6 +33,7 @@ struct RemoteNavigationRow: View {
 
 private struct RemoteModePicker: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.remoteControlScale) private var controlScale
     @Binding var selection: RemoteControlMode
     let modes: [RemoteControlMode]
 
@@ -44,7 +46,7 @@ private struct RemoteModePicker: View {
                             select(mode)
                         } label: {
                             Image(systemName: mode.symbol)
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.system(size: 17 * controlScale, weight: .semibold))
                                 .foregroundStyle(selection == mode ? Color.black : Theme.secondary)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(Capsule().fill(selection == mode ? Theme.accent : .clear))
@@ -84,6 +86,54 @@ private struct RemoteModePicker: View {
         guard selection != mode else { return }
         selection = mode
         Haptics.selection()
+    }
+}
+
+/// A separate Back action only when it can leave a usable touch surface.
+struct TrackpadWithBackBar<Surface: View>: View {
+    @Environment(\.remoteControlScale) private var controlScale
+    @ScaledMetric(relativeTo: .title2) private var baseLabelSize: CGFloat = 22
+    var reservedWidth: CGFloat = 0
+    let enabled: Bool
+    let identifier: String
+    let back: () -> Void
+    @ViewBuilder let surface: () -> Surface
+
+    var body: some View {
+        GeometryReader { viewport in
+            let labelSize = baseLabelSize * controlScale
+            let barHeight = max(56, baseLabelSize + 34) * controlScale
+            let spacing: CGFloat = 12
+            VStack(spacing: spacing) {
+                surface()
+                if viewport.size.width - reservedWidth >= 320 && viewport.size.height >= 260 + spacing + barHeight {
+                    TrackpadBackButton(height: barHeight, labelSize: labelSize, enabled: enabled,
+                                       identifier: identifier, back: back)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct TrackpadBackButton: View {
+    let height: CGFloat
+    var labelSize: CGFloat = 22
+    let enabled: Bool
+    let identifier: String
+    let back: () -> Void
+
+    var body: some View {
+        Button(action: back) {
+            Label("Back", systemImage: "arrow.uturn.backward")
+                .font(.system(size: labelSize, weight: .semibold, design: .rounded))
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+                .background(RoundedRectangle(cornerRadius: 24).fill(Theme.keyTop))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityIdentifier(identifier)
     }
 }
 

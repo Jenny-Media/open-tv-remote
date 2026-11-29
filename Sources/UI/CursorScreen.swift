@@ -10,6 +10,7 @@ struct CursorScreen: View {
     var wide = false
     var surfaceOnly = false
     var tabletop = false
+    var adaptiveBackBar = false
     var scrollStripOnLeading = false
     var navigationAlignment: Alignment?
     var swapSides: (() -> Void)?
@@ -18,7 +19,8 @@ struct CursorScreen: View {
     var body: some View {
         CursorControls(enabled: model.supportsCursor && model.remoteInputAvailable && pageIsActive(),
                        sessionID: model.currentID, compactHeight: compactHeight, wide: wide,
-                       surfaceOnly: surfaceOnly, tabletop: tabletop, scrollStripOnLeading: scrollStripOnLeading,
+                       surfaceOnly: surfaceOnly, tabletop: tabletop, adaptiveBackBar: adaptiveBackBar,
+                       scrollStripOnLeading: scrollStripOnLeading,
                        navigationAlignment: navigationAlignment, swapSides: swapSides,
                        mode: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
                        modes: model.availableRemoteModes) { command, request in
@@ -42,6 +44,7 @@ struct CursorScreen: View {
 private struct CursorControls: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.remoteControlScale) private var controlScale
     @AppStorage("cursor.reverseScroll.v1") private var reverseScroll = false
     @State private var sender: CursorSender
     @State private var showingCursorSettings = false
@@ -51,6 +54,7 @@ private struct CursorControls: View {
     let wide: Bool
     let surfaceOnly: Bool
     let tabletop: Bool
+    let adaptiveBackBar: Bool
     let scrollStripOnLeading: Bool
     let navigationAlignment: Alignment?
     let swapSides: (() -> Void)?
@@ -60,7 +64,8 @@ private struct CursorControls: View {
     private var inputEnabled: Bool { enabled && scenePhase == .active && !showingCursorSettings }
 
     init(enabled: Bool, sessionID: String?, compactHeight: Bool = false,
-         wide: Bool = false, surfaceOnly: Bool = false, tabletop: Bool = false, scrollStripOnLeading: Bool = false,
+         wide: Bool = false, surfaceOnly: Bool = false, tabletop: Bool = false, adaptiveBackBar: Bool = false,
+         scrollStripOnLeading: Bool = false,
          navigationAlignment: Alignment? = nil, swapSides: (() -> Void)? = nil,
          mode: Binding<RemoteControlMode> = .constant(.cursor), modes: [RemoteControlMode] = RemoteControlMode.allCases,
          send: @escaping (CursorCommand, RemoteInputRequest) async -> Bool) {
@@ -70,6 +75,7 @@ private struct CursorControls: View {
         self.wide = wide
         self.surfaceOnly = surfaceOnly
         self.tabletop = tabletop
+        self.adaptiveBackBar = adaptiveBackBar
         self.scrollStripOnLeading = scrollStripOnLeading
         self.navigationAlignment = navigationAlignment
         self.swapSides = swapSides
@@ -81,16 +87,21 @@ private struct CursorControls: View {
     }
 
     var body: some View {
-        RemoteModeLayout(spacing: navigationAlignment == nil ? 12 : 16) {
+        RemoteModeLayout(spacing: adaptiveBackBar || navigationAlignment != nil ? 16 : 12) {
             HStack(spacing: 8) {
                 RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
                                     back: { press(.back) }, home: { press(.home) })
-                if surfaceOnly && !tabletop { cursorSettingsButton }
+                if adaptiveBackBar || (surfaceOnly && !tabletop) { cursorSettingsButton }
             }
-            .frame(maxWidth: navigationAlignment == nil ? .infinity : 440)
+            .frame(maxWidth: navigationAlignment == nil ? .infinity : 440 * controlScale)
             .frame(maxWidth: .infinity, alignment: navigationAlignment ?? .center)
         } controls: {
-            if surfaceOnly || tabletop {
+            if adaptiveBackBar {
+                TrackpadWithBackBar(reservedWidth: scrollStripWidth + scrollStripSpacing, enabled: inputEnabled,
+                                   identifier: "lgCursorBack", back: { press(.back) }) {
+                    controlSurface
+                }
+            } else if surfaceOnly || tabletop {
                 controlSurface
             } else if compactHeight {
                 HStack(spacing: 16) {
@@ -115,7 +126,7 @@ private struct CursorControls: View {
         }
         .foregroundStyle(Theme.label)
         .padding(.bottom, 12)
-        .frame(maxWidth: wide || tabletop ? .infinity : 600, maxHeight: .infinity)
+        .frame(maxWidth: wide || tabletop || adaptiveBackBar ? .infinity : 600, maxHeight: .infinity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background.ignoresSafeArea())
         .onChange(of: enabled) { _, _ in sender.stop() }
@@ -166,7 +177,7 @@ private struct CursorControls: View {
     }
 
     private var controlSurface: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: scrollStripSpacing) {
             if scrollStripOnLeading && !tabletop { scrollColumn }
             touchpad
             if !scrollStripOnLeading || tabletop { scrollColumn }
@@ -175,7 +186,8 @@ private struct CursorControls: View {
         .frame(minHeight: compactHeight ? 108 : dynamicTypeSize.isAccessibilitySize ? 220 : 180)
     }
 
-    private var scrollStripWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 140 : 56 }
+    private let scrollStripSpacing: CGFloat = 12
+    private var scrollStripWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 140 : 56 * controlScale }
 
     private var scrollColumn: some View {
         VStack(spacing: 8) {
@@ -193,8 +205,9 @@ private struct CursorControls: View {
             showingCursorSettings = true
         } label: {
             Image(systemName: "gearshape")
-                .font(.system(size: 18, weight: .semibold))
-                .frame(width: tabletop ? scrollStripWidth : 52, height: 56)
+                .font(.system(size: 18 * controlScale, weight: .semibold))
+                .frame(width: tabletop ? scrollStripWidth : 52 * controlScale,
+                       height: (adaptiveBackBar ? 54 : 56) * controlScale)
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
         }
         .buttonStyle(.plain)
