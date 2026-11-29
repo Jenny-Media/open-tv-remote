@@ -86,11 +86,23 @@ struct RemoteScreen: View {
             if oldMode == .keyboard { focused = true }
             #endif
         }
+        #if os(iOS)
+        .onChange(of: usesBufferedIPadEntry, initial: true) { _, isActive in
+            guard isActive, model.remoteCommandsAvailable else { return }
+            if case .pairing = model.state { return }
+            model.showKeyboard(continuingPadEditing: true)
+        }
+        #endif
         .onChange(of: focused) { _, _ in heldHardwareKeys.removeAll() }
         .onChange(of: model.remoteCommandsAvailable) { _, _ in heldHardwareKeys.removeAll() }
     }
 
     #if os(iOS)
+    private var usesBufferedIPadEntry: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && mode == .keyboard &&
+            !model.typesLive && pageIsActive()
+    }
+
     private var nativeKeyboardIsActive: Bool {
         if case .pairing = model.state { return false }
         return mode == .keyboard && pageIsActive() && scenePhase == .active &&
@@ -356,10 +368,11 @@ struct RemoteScreen: View {
         return VStack(spacing: 12) {
             if width < 380 {
                 TVSelectionButton().frame(minHeight: 44)
-                TopBar(showsTVSelection: false, showsTVControls: model.current != nil)
+                TopBar(showsTVSelection: false, showsTVControls: model.current != nil,
+                       continuesKeyboardDraft: !model.typesLive)
                     .environment(\.remoteControlScale, 44.0 / 48.0)
             } else {
-                TopBar(showsTVControls: model.current != nil)
+                TopBar(showsTVControls: model.current != nil, continuesKeyboardDraft: !model.typesLive)
             }
             StatusBanner()
             switch model.remoteControlMode {
@@ -388,23 +401,7 @@ struct RemoteScreen: View {
         GeometryReader { viewport in
             let twoColumns = viewport.size.width >= 640 && !dynamicTypeSize.isAccessibilitySize &&
                 (viewport.size.width > viewport.size.height || showsNativeKeyboard)
-            if mode == .keyboard && !showsNativeKeyboard {
-                let companionWidth = min(284, viewport.size.width * 0.32,
-                                         viewport.size.width - tabletColumnSpacing - KeyboardPadView.minimumTabletKeyGridWidth)
-                if twoColumns && companionWidth >= TabletKeyboardNavigation.minimumPadSize + 16 {
-                    tabletColumns(companionWidth: companionWidth, primary: {
-                        tabletBufferedKeyboard(stacked: false)
-                    }, companion: {
-                        let padSize = min(224, companionWidth - 16, max(TabletKeyboardNavigation.minimumPadSize,
-                                                                          viewport.size.height - 112))
-                        TabletKeyboardNavigation(padSize: padSize)
-                    })
-                } else {
-                    tabletBufferedKeyboard(stacked: true)
-                        .frame(maxWidth: 960)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else if twoColumns && model.current != nil {
+            if twoColumns && model.current != nil {
                 let companionWidth = min(420, viewport.size.width * 0.35)
                 let primaryWidth = viewport.size.width - companionWidth - tabletColumnSpacing
                 let padSize = min(420, primaryWidth - 16, max(156, viewport.size.height - 16))
@@ -415,8 +412,8 @@ struct RemoteScreen: View {
                 let showsVolumeTitle = viewport.size.height >= 104
                 let volumeKeyHeight = min(64, max(44, viewport.size.height - (showsVolumeTitle ? 32 : 8)))
                 tabletColumns(companionWidth: companionWidth, showsSwap: showsFullControls, primary: {
-                    if showsNativeKeyboard {
-                        nativeKeyboardControls(maximumPadSize: min(320, padSize))
+                    if mode == .keyboard {
+                        tabletKeyboardControls(showsNativeKeyboard: showsNativeKeyboard, maximumPadSize: min(320, padSize))
                     } else {
                         ScrollView {
                             pad.frame(width: padSize, height: padSize)
@@ -429,9 +426,9 @@ struct RemoteScreen: View {
                     TVControls(content: showsFullControls ? .all : .volume, showsSectionTitles: showsVolumeTitle)
                         .environment(\.remoteControlScale, (gridKeyHeight ?? volumeKeyHeight) / 48)
                 })
-            } else if showsNativeKeyboard {
+            } else if mode == .keyboard {
                 VStack(spacing: 12) {
-                    nativeKeyboardControls(maximumPadSize: 300)
+                    tabletKeyboardControls(showsNativeKeyboard: showsNativeKeyboard, maximumPadSize: 300)
                     if viewport.size.height >= 300 {
                         TVControls(content: .volume)
                             .frame(maxWidth: 410)
@@ -818,33 +815,26 @@ struct RemoteScreen: View {
         }
     }
 
-    private func tabletBufferedKeyboard(stacked: Bool) -> some View {
-        GeometryReader { viewport in
-            #if DEBUG
-            let width = min(viewport.size.width, DemoMode.keyboardTestWidth ?? .infinity)
-            #else
-            let width = viewport.size.width
-            #endif
-            let controlsSpacing: CGFloat = stacked ? 20 : 12
-            let minimumPadSize = TabletKeyboardNavigation.minimumPadSize
-            let typingAreaOffset = stacked ? minimumPadSize + TabletKeyboardNavigation.editingHeight + controlsSpacing : 0
-            let padLimit = min(272, max(minimumPadSize, width * 0.33))
-            let rowCount: CGFloat = width >= KeyboardPadView.minimumTabletKeyGridWidth ? 5 : 4
-            let rowSpacing = (rowCount - 1) * 9
-            let minimumHeight = typingAreaOffset + rowCount * 44 + rowSpacing
-            let maximumHeight = typingAreaOffset + rowCount * 64 + rowSpacing + (stacked ? padLimit - minimumPadSize : 0)
-            let spareHeight = max(0, viewport.size.height - typingAreaOffset - rowCount * 56 - rowSpacing)
-            let padSize = min(padLimit, minimumPadSize + spareHeight)
-            ScrollView {
-                KeyboardPadView(layout: stacked ? .stackedTablet(controlsSpacing: controlsSpacing, padSize: padSize) : .tabletKeys)
-                    .frame(height: min(maximumHeight, max(minimumHeight, viewport.size.height)))
+    #if os(iOS)
+    @ViewBuilder
+    private func tabletKeyboardControls(showsNativeKeyboard: Bool, maximumPadSize: CGFloat) -> some View {
+        if showsNativeKeyboard {
+            nativeKeyboardControls(maximumPadSize: maximumPadSize)
+        } else {
+            VStack(spacing: 12) {
+                GeometryReader { viewport in
+                    let size = max(0, min(maximumPadSize, viewport.size.width - 16, viewport.size.height - 16))
+                    DPadView()
+                        .frame(width: size, height: size)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                KeyboardSheetButton()
+                    .accessibilityIdentifier("ipadBufferedKeyboard")
+                    .padding(.bottom, 8)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: maximumHeight)
-            .frame(width: width)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: stacked ? .bottom : .center)
         }
     }
+    #endif
 
     private var wideDirectionalControls: some View {
         GeometryReader { geo in
@@ -1200,6 +1190,7 @@ private struct TopBar: View {
     var showsTVSelection = true
     var vertical = false
     var showsTVControls = false
+    var continuesKeyboardDraft = false
     var openApps: (() -> Void)?
 
     var body: some View {
@@ -1215,7 +1206,7 @@ private struct TopBar: View {
             }
 
             KeyCap(shape: Circle(), accessibilityLabel: "Keyboard") {
-                model.showKeyboard()
+                model.showKeyboard(continuingPadEditing: continuesKeyboardDraft)
             } label: {
                 Image(systemName: "keyboard").font(.system(size: 16 * controlScale, weight: .semibold))
             }

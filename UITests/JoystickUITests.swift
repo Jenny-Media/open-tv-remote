@@ -463,56 +463,57 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
-    func testIPadKeyboardKeepsNavigationAndKeysTogether() throws {
+    func testIPadBufferedKeyboardUsesSystemKeyboardAndSendsDraft() throws {
         try requireIPad()
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        launch(openMode: false, logInput: false, additionalArguments: ["-padMode", "keyboard", "-demoBufferedKeyboard", "YES"])
+        launch(openMode: false, additionalArguments: ["-padMode", "standard", "-demoBufferedKeyboard", "YES"])
 
-        let home = app.buttons["Home"]
-        let ok = app.buttons["OK"]
-        let letter = app.buttons["a"]
-        let space = app.buttons["Space"]
-        let firstKey = app.buttons["q"]
-        let lastKey = app.buttons["p"]
-        let clear = app.buttons["Clear"]
+        let field = app.textFields["Search or type…"]
+        let keyboard = app.keyboards.firstMatch
+        let send = app.buttons["Send text"]
+        let typing = app.buttons["ipadBufferedKeyboard"]
+        let input = app.staticTexts["demoPadInputLog"]
         let portraitFrame = app.frame
-        for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
+        let text = "Nature documentaries"
+        for (index, orientation) in [UIDeviceOrientation.portrait, .landscapeRight].enumerated() {
             device.orientation = orientation
             if orientation.isLandscape { waitForLandscapeIfExpected(portraitFrame) }
-            XCTAssertTrue(letter.waitForExistence(timeout: 5))
-            XCTAssertTrue(home.isHittable)
-            XCTAssertTrue(ok.isHittable)
-            XCTAssertTrue(letter.isHittable)
-            XCTAssertTrue(space.isHittable)
-            assertKeyboardEditingKeys()
-            XCTAssertTrue(app.buttons["1"].isHittable)
-            XCTAssertEqual(clear.frame.width, 64, accuracy: 1)
-            XCTAssertEqual(clear.frame.height, 48, accuracy: 1)
-            assertClearBelowDPad()
-            let keys = firstKey.frame.union(lastKey.frame)
-            XCTAssertGreaterThanOrEqual(firstKey.frame.width, 44)
-            XCTAssertGreaterThanOrEqual(firstKey.frame.height, 43.5)
-            XCTAssertGreaterThanOrEqual(ok.frame.width, 68)
-            XCTAssertGreaterThanOrEqual(app.buttons["w"].frame.minX - firstKey.frame.maxX, 8)
-            XCTAssertGreaterThan(space.frame.midY, app.frame.midY)
-            if orientation.isLandscape {
-                XCTAssertTrue(ok.frame.maxX < keys.minX || ok.frame.minX > keys.maxX)
-                XCTAssertGreaterThan(keys.width, app.frame.width * 0.55)
-                XCTAssertEqual(clear.frame.midX > keys.midX, ok.frame.midX > keys.midX)
-            } else {
-                XCTAssertLessThan(ok.frame.maxY, keys.minY)
-                XCTAssertGreaterThan(keys.width, app.frame.width * 0.73)
-                XCTAssertLessThan(clear.frame.maxY, app.buttons["1"].frame.minY)
-                XCTAssertGreaterThanOrEqual(app.buttons["1"].frame.minY - ok.frame.midY, 90)
-                XCTAssertLessThan(app.buttons["Watch"].frame.minY - space.frame.maxY, 44)
-            }
-            let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            screenshot.name = orientation == .portrait ? "iPad portrait keyboard" : "iPad landscape keyboard"
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
+            let homeFrame = app.buttons["Home"].frame
+            let previousInput = input.label
+            selectMode("keyboard", title: "Keyboard")
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertFalse(send.isEnabled)
+            field.typeText(text)
+            XCTAssertEqual(field.value as? String, text)
+            app.buttons["Done"].tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+
+            XCTAssertTrue(app.buttons["OK"].isHittable)
+            XCTAssertEqual(app.buttons["Home"].frame, homeFrame)
+            XCTAssertEqual(input.label, previousInput, "Editing and closing the draft must not send text.")
+            XCTAssertTrue(typing.isHittable)
+            let reopen = orientation.isLandscape ? typing : app.buttons["remoteKeyboardShortcut"]
+            XCTAssertTrue(reopen.isHittable)
+            reopen.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertEqual(field.value as? String, text)
+            let view = orientation.isLandscape ? "landscape" : "portrait"
+            captureKeyboard("iPad buffered system keyboard \(view)")
+            send.tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(input.label, "\(index + 1):\(text)")
+
+            typing.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertFalse(send.isEnabled)
+            app.buttons["Done"].tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+            selectMode("standard", title: "Directional pad")
         }
     }
 
@@ -880,44 +881,19 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
-    func testIPadNarrowKeyboardKeepsUsableKeys() throws {
+    func testIPadRestoredBufferedKeyboardModeShowsTheSystemKeyboard() throws {
         try requireIPad()
-        let device = XCUIDevice.shared
-        let original = device.orientation
-        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
-        device.orientation = .portrait
         launch(openMode: false, logInput: false,
-               additionalArguments: ["-padMode", "keyboard", "-demoKeyboardWidth", "390", "-demoBufferedKeyboard", "YES"])
+               additionalArguments: ["-padMode", "keyboard", "-demoBufferedKeyboard", "YES"])
 
-        let letter = app.buttons["a"]
-        XCTAssertTrue(letter.waitForExistence(timeout: 5))
-        XCTAssertTrue(letter.isHittable)
-        XCTAssertGreaterThanOrEqual(letter.frame.width, 28)
-        XCTAssertTrue(app.buttons["Home"].isHittable)
-        assertClearBelowDPad()
-        assertKeyboardEditingKeys()
-        let q = app.buttons["q"]
-        let p = app.buttons["p"]
-        let l = app.buttons["l"]
-        XCTAssertTrue(p.isHittable)
-        XCTAssertEqual(q.frame.midY, p.frame.midY, accuracy: 1)
-        XCTAssertEqual(letter.frame.midY, l.frame.midY, accuracy: 1)
-        XCTAssertLessThan(q.frame.maxY, letter.frame.minY)
-        XCTAssertGreaterThanOrEqual(q.frame.minY - app.buttons["Clear"].frame.maxY, 12)
-        for label in ["Shift", "Delete", "Return"] {
-            let key = app.buttons[label]
-            XCTAssertTrue(key.isHittable)
-            XCTAssertGreaterThanOrEqual(key.frame.width, 43.5)
-            XCTAssertGreaterThanOrEqual(key.frame.height, 43.5)
-        }
-        XCTAssertFalse(app.buttons["1"].exists)
-        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screenshot.name = "iPad narrow keyboard fixture"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-        app.buttons["Numbers and symbols"].tap()
-        XCTAssertTrue(app.buttons["1"].isHittable)
-        XCTAssertTrue(app.buttons["Return"].isHittable)
+        let field = app.textFields["Search or type…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["ipadBufferedKeyboard"].isHittable)
+        XCTAssertTrue(app.buttons["OK"].isHittable)
+        XCTAssertFalse(app.buttons["q"].exists)
     }
 
     func testIPadLandscapeCursorKeepsSettingsAndVolumeReachable() throws {
@@ -1069,7 +1045,8 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(padLog.label, "2:Delete")
     }
 
-    func testPausedBufferedKeyboardCanHoldDeleteUntilTheLocalTextIsGone() {
+    func testPausedBufferedKeyboardCanHoldDeleteUntilTheLocalTextIsGone() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "Exercises the custom keyboard on iPhone.")
         launch(openMode: false, additionalArguments: [
             "-padMode", "keyboard", "-demoConnectionPaused", "YES", "-demoBufferedKeyboard", "YES",
         ])
