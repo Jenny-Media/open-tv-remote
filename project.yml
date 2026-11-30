@@ -52,6 +52,7 @@ targets:
           - _androidtvremote2._tcp
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        UIPrefersShowingLanguageSettings: true
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:

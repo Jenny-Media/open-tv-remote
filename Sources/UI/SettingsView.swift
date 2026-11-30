@@ -6,6 +6,11 @@ struct SettingsView: View {
     @State private var showingDevices = false
     #if os(iOS)
     @AppStorage(Haptics.preferenceKey) private var hapticsEnabled = true
+
+    private var appLanguageName: String {
+        let language = Bundle.main.preferredLocalizations.first ?? "en"
+        return Locale(identifier: language).localizedString(forIdentifier: language) ?? language
+    }
     #endif
 
     private var openSourceLicense: String {
@@ -40,6 +45,20 @@ struct SettingsView: View {
                 }
 
                 #if os(iOS)
+                if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
+                    Section {
+                        Link(destination: settingsURL) {
+                            LabeledContent {
+                                Text(appLanguageName)
+                            } label: {
+                                Label("App Language", systemImage: "globe")
+                            }
+                        }
+                        .accessibilityHint("Opens system settings")
+                        .accessibilityIdentifier("appLanguageSettings")
+                    }
+                }
+
                 Section {
                     Toggle("Haptic Feedback", isOn: $hapticsEnabled)
                 } footer: {
