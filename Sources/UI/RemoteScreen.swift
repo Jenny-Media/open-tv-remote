@@ -493,20 +493,19 @@ struct RemoteScreen: View {
     private func tabletopCompanion(keyboard: Bool) -> some View {
         let recovery = StatusBanner.content(for: model)
         return VStack(spacing: 0) {
-            if let recovery {
-                HStack(spacing: 12) {
-                    tabletopTVPicker
-                    if let action = recovery.action {
-                        StatusBanner.actionButton(action, minimumHeight: 44)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
+            HStack(spacing: 12) {
+                tabletopTVPicker
+                if let action = recovery?.action {
+                    StatusBanner.actionButton(action, minimumHeight: 44)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-                .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: 440)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity)
+
             GeometryReader { geometry in
                 ScrollView {
                     VStack(spacing: 8) {
@@ -594,7 +593,6 @@ struct RemoteScreen: View {
 
     private func tabletopTVStatus(recovering: Bool) -> some View {
         VStack(spacing: 12) {
-            if !recovering { tabletopTVPicker }
             if let appName = model.lastReportedAppName {
                 Label("Last reported app · \(appName)", systemImage: "play.tv")
                     .font(.subheadline)
@@ -609,7 +607,7 @@ struct RemoteScreen: View {
         }
         .frame(maxWidth: 440)
         .padding(.horizontal, 16)
-        .padding(.top, recovering ? 4 : 12)
+        .padding(.top, 4)
     }
 
     private var tabletopKeyboardPane: some View {

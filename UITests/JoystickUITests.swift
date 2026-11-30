@@ -1148,6 +1148,53 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
+    func testTabletopKeepsConnectedTVPickerVisibleAtLargerTextSizes() throws {
+        try requireDuoPosture("tabletop")
+        for accessibilityText in [false, true] {
+            var arguments = ["-padMode", "standard"]
+            if accessibilityText {
+                arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+            }
+            launch(openMode: false, logInput: false, additionalArguments: arguments)
+            let picker = app.buttons["tabletopTVSelection"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertTrue(picker.isHittable)
+            XCTAssertTrue(picker.label.contains("Connected"))
+            XCTAssertLessThan(picker.frame.maxY, app.buttons["Home"].frame.minY)
+            let size = accessibilityText ? "Accessibility Medium" : "default text size"
+            captureKeyboard("Duo Tabletop connected picker at \(size)")
+            app.terminate()
+        }
+    }
+
+    func testTabletopKeepsTVPickerVisibleWhileConnecting() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-padMode", "standard", "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "3500",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM",
+        ])
+        let picker = app.buttons["tabletopTVSelection"]
+        let ok = app.buttons["OK"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.isHittable)
+        let initialFrame = picker.frame
+        XCTAssertTrue(ok.isHittable)
+        ok.tap()
+
+        let connecting = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Connecting"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [connecting], timeout: 3), .completed)
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertEqual(picker.frame.minY, initialFrame.minY, accuracy: 1)
+        captureKeyboard("Duo Tabletop connecting picker at Accessibility Medium")
+
+        let connected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Connected"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [connected], timeout: 5), .completed)
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertEqual(picker.frame.minY, initialFrame.minY, accuracy: 1)
+    }
+
     func testTabletopKeyboardFitsRokuControlsInANarrowPane() throws {
         try requireDuoPosture("tabletop")
         launch(openMode: false, logInput: false, additionalArguments: [
