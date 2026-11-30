@@ -74,14 +74,22 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Pairing code"].waitForExistence(timeout: 5))
     }
 
-    func testPairingAndRemoteInEachSupportedLanguage() {
+    func testLocalizedPairingRemoteAndEnglishFallback() {
         let locales = [
-            (language: "es", locale: "es_MX", pair: "Vincular", code: "Código de vinculación", connected: "Conectado"),
-            (language: "ja", locale: "ja_JP", pair: "ペアリング", code: "ペアリングコード", connected: "接続済み"),
-            (language: "ko", locale: "ko_KR", pair: "페어링", code: "페어링 코드", connected: "연결됨"),
-            (language: "de", locale: "de_DE", pair: "Koppeln", code: "Kopplungscode", connected: "Verbunden"),
-            (language: "zh-Hans", locale: "zh_CN", pair: "配对", code: "配对代码", connected: "已连接"),
-            (language: "zh-Hant", locale: "zh_TW", pair: "配對", code: "配對代碼", connected: "已連線"),
+            (language: "es", locale: "es_MX", pair: "Vincular", code: "Código de vinculación",
+             connected: "Conectado", guide: "Cómo usar el control remoto"),
+            (language: "ja", locale: "ja_JP", pair: "ペアリング", code: "ペアリングコード",
+             connected: "接続済み", guide: "リモコンの使い方"),
+            (language: "ko", locale: "ko_KR", pair: "페어링", code: "페어링 코드",
+             connected: "연결됨", guide: "리모컨 사용법"),
+            (language: "de", locale: "de_DE", pair: "Koppeln", code: "Kopplungscode",
+             connected: "Verbunden", guide: "So nutzt du die Fernbedienung"),
+            (language: "zh-Hans", locale: "zh_CN", pair: "配对", code: "配对代码",
+             connected: "已连接", guide: "遥控器使用指南"),
+            (language: "zh-Hant", locale: "zh_TW", pair: "配對", code: "配對代碼",
+             connected: "已連線", guide: "遙控器使用說明"),
+            (language: "fr", locale: "fr_FR", pair: "Pair", code: "Pairing code",
+             connected: "Connected", guide: "How to use the remote"),
         ]
         for entry in locales {
             XCTContext.runActivity(named: entry.language) { _ in
@@ -102,8 +110,11 @@ final class JoystickUITests: XCTestCase {
 
                 let skip = app.buttons["skipRemoteGuide"]
                 XCTAssertTrue(skip.waitForExistence(timeout: 5))
+                XCTAssertEqual(app.buttons["firstRemoteGuide"].label, entry.guide)
+                captureKeyboard("First connection \(entry.language)")
                 skip.tap()
                 XCTAssertTrue(app.staticTexts[entry.connected].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts["Living Room TV"].firstMatch.exists)
                 let ok = app.buttons["OK"]
                 XCTAssertTrue(ok.isHittable)
                 captureKeyboard("Remote \(entry.language)")

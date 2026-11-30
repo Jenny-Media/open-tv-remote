@@ -9808,42 +9808,42 @@
         }
       }
     },
-    "Your Roku is blocking remote apps. On the Roku, go to Settings → System → Advanced system settings → Control by mobile apps and set Network access to Default or Permissive.": {
+    "Your Roku is blocking remote apps. On the Roku, go to Settings → System → Advanced system settings → Control by mobile apps and select Enabled.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne am Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“ → „Steuerung durch mobile Apps“ und ändere den Netzwerkzugriff auf „Standard“ oder „Uneingeschränkt“."
+            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne auf deinem Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“ → „Steuerung durch mobile Apps“ und wähle „Aktiviert“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tu Roku bloquea las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema → Control mediante apps móviles y cambia el acceso a la red a Predeterminado o Permisivo."
+            "value": "Tu Roku bloquea las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema → Control por aplicaciones móviles y selecciona Activado (Enabled)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「設定」→「システム」→「システムの詳細設定」→「モバイルアプリによる操作」を開き、ネットワークアクセスを「デフォルト」または「許可」に変更してください。"
+            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「Settings」→「System」→「Advanced system settings」→「Control by mobile apps」を開き、「Enabled」を選んでください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku의 설정 → 시스템 → 고급 시스템 설정 → 모바일 앱으로 제어에서 네트워크 접근을 기본값 또는 허용으로 설정하세요."
+            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku에서 Settings → System → Advanced system settings → Control by mobile apps로 이동한 다음 Enabled를 선택하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 阻止了遥控 App。请在 Roku 上进入“设置”→“系统”→“高级系统设置”→“通过移动 App 控制”，将网络访问设为“默认”或“允许”。"
+            "value": "Roku 阻止了遥控 App。请在 Roku 上依次打开“Settings”→“System”→“Advanced system settings”→“Control by mobile apps”，然后选择“Enabled”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 封鎖了遙控 App。請在 Roku 上前往「設定」→「系統」→「進階系統設定」→「透過行動 App 控制」，將網路存取設為「預設」或「允許」。"
+            "value": "Roku 封鎖了遙控 App。請在 Roku 上依序開啟「Settings」→「System」→「Advanced system settings」→「Control by mobile apps」，再選擇「Enabled」。"
           }
         }
       }
