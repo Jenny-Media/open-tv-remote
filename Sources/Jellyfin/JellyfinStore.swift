@@ -254,7 +254,7 @@ final class JellyfinStore {
     }
 
     func shuffle(_ series: JellyfinItem, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool) {
-        perform("\(series.name) on shuffle", on: tv, launch: launch, playing: { $0.seriesID == series.id }) { api, session in
+        perform(series.name, on: tv, launch: launch, playing: { $0.seriesID == series.id }) { api, session in
             try await api.play([series.id], on: session, command: .shuffle)
         }
     }

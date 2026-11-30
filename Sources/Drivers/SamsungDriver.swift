@@ -107,7 +107,7 @@ final class SamsungDriver: TVDriver {
             delegate?.driver(self, didUpdateDevice: device)
             socket?.close()
             socket = nil
-            state = .failed(String(localized: "The TV denied access. You can allow it under Settings → General → External Device Manager → Device Connection Manager."))
+            state = .failed(String(localized: "The TV denied access. In TV Settings, look under General or Connection for External Device Manager → Device Connection Manager, then allow access in the device list."))
         case "ms.channel.timeOut":
             socket?.close()
             socket = nil

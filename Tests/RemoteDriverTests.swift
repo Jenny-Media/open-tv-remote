@@ -286,6 +286,8 @@ struct RemoteDriverTests {
         await waitUntil { if case .failed = driver.state { return true }; return false }
         if case .failed(let message) = driver.state {
             #expect(message.contains("blocking remote apps"))
+            #expect(message.contains("Enabled under Control by mobile apps"))
+            #expect(message.contains("Default under External Control → Network access"))
         } else { Issue.record("The current connection failure was hidden by input cancellation") }
         sender.stop()
         driver.disconnect()

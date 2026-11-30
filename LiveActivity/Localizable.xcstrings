@@ -253,7 +253,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "La sesión del control remoto terminó"
+            "value": "La sesión del control remoto caducó"
           }
         },
         "ja": {
@@ -373,7 +373,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "La sesión terminó"
+            "value": "La sesión caducó"
           }
         },
         "ja": {

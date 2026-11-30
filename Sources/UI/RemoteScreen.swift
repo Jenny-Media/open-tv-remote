@@ -1167,7 +1167,8 @@ struct RemotePowerButton: View {
 
     var body: some View {
         // Samsung TVs can use a separate full power-off command.
-        KeyCap(shape: Circle(), tint: Theme.power, accessibilityLabel: String(localized: "Power"),
+        let powerLabel = model.current?.brand == .lg ? String(localized: "Turn off TV") : String(localized: "Power")
+        KeyCap(shape: Circle(), tint: Theme.power, accessibilityLabel: powerLabel,
                holdAction: model.supports(.powerOff) ? { model.press(.powerOff) } : nil,
                holdName: String(localized: "Turn off TV")) {
             model.press(.power)

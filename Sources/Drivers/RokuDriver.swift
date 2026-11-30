@@ -160,7 +160,7 @@ final class RokuDriver: TVDriver {
                 if self.state != .connected { self.state = .connected }
                 self.retryDeviceInfoIfReachable()
             case 403?:
-                self.state = .failed(String(localized: "Your Roku is blocking remote apps. On the Roku, go to Settings → System → Advanced system settings → Control by mobile apps and select Enabled."))
+                self.state = .failed(String(localized: "Your Roku is blocking remote apps. On your Roku, go to Settings → System → Advanced system settings. Choose Enabled under Control by mobile apps, or Default under External Control → Network access."))
             case nil:
                 self.state = .failed(String(localized: "Couldn't reach the Roku."))
             default:

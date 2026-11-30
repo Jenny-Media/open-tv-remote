@@ -619,13 +619,13 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "前のチャンネル"
+            "value": "チャンネルを下げる"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이전 채널"
+            "value": "채널 내리기"
           }
         },
         "zh-Hans": {
@@ -659,13 +659,13 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "次のチャンネル"
+            "value": "チャンネルを上げる"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "다음 채널"
+            "value": "채널 올리기"
           }
         },
         "zh-Hans": {
@@ -773,7 +773,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Toca Vincular y escribe el código que aparece en el televisor."
+            "value": "Selecciona «Vincular» y escribe el código que aparece en tu televisor."
           }
         },
         "ja": {
@@ -813,7 +813,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Toca Vincular y selecciona Permitir en el televisor."
+            "value": "Selecciona «Vincular» y luego «Permitir» en el televisor."
           }
         },
         "ja": {
@@ -853,7 +853,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Toca Vincular y usa el control remoto de tu televisor para aceptar la conexión en pantalla."
+            "value": "Selecciona «Vincular» y usa el control remoto de tu televisor para aceptar la conexión en pantalla."
           }
         },
         "ja": {
@@ -1186,7 +1186,7 @@
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "코드는 0~9와 A~F로 이루어진 6자리예요."
+            "value": "코드는 숫자 0–9와 영문자 A–F로 이루어진 6자리예요."
           }
         },
         "zh-Hans": {
@@ -1226,7 +1226,7 @@
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "코드에는 숫자 0~9와 알파벳 A~F가 사용돼요."
+            "value": "코드에는 숫자 0–9와 영문자 A–F를 사용해요."
           }
         },
         "zh-Hans": {
@@ -2592,13 +2592,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滑动移动 · 轻点确认"
+            "value": "滑动以移动 · 轻点确认"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滑動移動 · 點一下確認"
+            "value": "滑動即可移動 · 輕點確認"
           }
         }
       }
@@ -2718,7 +2718,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "輸入"
+            "value": "Enter 鍵"
           }
         }
       }
@@ -3301,13 +3301,13 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ログイン済みの Jellyfin アプリで、プロフィールから「Quick Connect」を開いてこのコードを入力してください。"
+            "value": "ログイン済みの Jellyfin アプリで、プロフィールから「クイックコネクト（Quick Connect）」を開き、このコードを入力してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이미 로그인한 Jellyfin 앱에서 프로필 → 빠른 연결을 열고 이 코드를 입력하세요."
+            "value": "이미 로그인한 Jellyfin 앱에서 프로필 → 퀵 커넥트(Quick Connect)를 열고 이 코드를 입력하세요."
           }
         },
         "zh-Hans": {
@@ -4326,6 +4326,46 @@
         }
       }
     },
+    "MIT License": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MIT-Lizenz"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Licencia MIT"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MITライセンス"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MIT 라이선스"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MIT 许可证"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MIT 授權條款"
+          }
+        }
+      }
+    },
     "Media servers": {
       "localizations": {
         "de": {
@@ -5326,6 +5366,46 @@
         }
       }
     },
+    "On Watch, press and hold a show, movie or library, then choose to pin it to Watch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Halte im Tab „Ansehen“ eine Serie, einen Film oder eine Mediathek gedrückt. Wähle dann die Option zum Anheften an „Ansehen“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En la pestaña Ver, mantén presionada una serie, película o biblioteca y elige la opción para fijarla en Ver."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「視聴」で番組、映画、ライブラリを長押しし、「視聴」に固定する項目を選びます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "시청 탭에서 시리즈, 영화 또는 라이브러리를 길게 누른 뒤 시청 탭에 고정하는 옵션을 선택하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在“观看”页长按剧集、电影或媒体库，然后选择将其置顶到“观看”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在「觀看」頁面長按影集、電影或媒體庫，再選擇將它釘選到「觀看」。"
+          }
+        }
+      }
+    },
     "On your network": {
       "localizations": {
         "de": {
@@ -6047,46 +6127,6 @@
         }
       }
     },
-    "Pin shows, movies and libraries from the Watch page: long-press one and choose Pin.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Halte im Tab „Ansehen“ eine Serie, einen Film oder eine Mediathek gedrückt und wähle „Anheften“."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "En la pestaña Ver, mantén presionada una serie, película o biblioteca y elige Fijar."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "「視聴」で番組、映画、ライブラリを長押しして「固定」を選ぶと、すぐにアクセスできます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "시청 탭에서 시리즈, 영화 또는 라이브러리를 길게 누른 후 고정을 선택하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "在“观看”页中，长按剧集、电影或媒体库，然后选择“置顶”。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "在「觀看」頁面上，長按影集、電影或媒體庫，然後選擇「釘選」。"
-          }
-        }
-      }
-    },
     "Pin to Watch": {
       "localizations": {
         "de": {
@@ -6464,13 +6504,13 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Quick Connect コード"
+            "value": "クイックコネクトのコード"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "빠른 연결 코드"
+            "value": "퀵 커넥트 코드"
           }
         },
         "zh-Hans": {
@@ -6704,7 +6744,7 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "改行"
+            "value": "Enterキー"
           }
         },
         "ko": {
@@ -6716,13 +6756,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "换行"
+            "value": "回车键"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "換行"
+            "value": "Return 鍵"
           }
         }
       }
@@ -6744,7 +6784,7 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "テレビに改行キーを送信"
+            "value": "テレビにEnterキーを送信"
           }
         },
         "ko": {
@@ -7972,7 +8012,7 @@
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "%@ wird gestartet …"
+            "value": "Wiedergabe von %@ wird gestartet …"
           }
         },
         "es": {
@@ -7996,7 +8036,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "正在启动 %@…"
+            "value": "正在开始播放 %@…"
           }
         },
         "zh-Hant": {
@@ -8528,42 +8568,42 @@
         }
       }
     },
-    "The TV denied access. You can allow it under Settings → General → External Device Manager → Device Connection Manager.": {
+    "The TV denied access. In TV Settings, look under General or Connection for External Device Manager → Device Connection Manager, then allow access in the device list.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Der Fernseher hat den Zugriff verweigert. Du kannst ihn am Fernseher unter „Einstellungen“ → „Allgemein“ → „Externe Geräteverwaltung“ → „Geräteverbindungsmanager“ erlauben."
+            "value": "Der Fernseher hat den Zugriff verweigert. Öffne in den TV-Einstellungen unter „Allgemein“ oder „Verbindung“ die „Externe Geräteverwaltung“ und dann den „Geräteverbindungsmanager“. Erlaube den Zugriff in der Geräteliste."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "El televisor denegó el acceso. Puedes permitirlo en Configuración → General → Administrador de dispositivos externos → Administrador de conexión de dispositivos."
+            "value": "El televisor denegó el acceso. En su configuración, busca Administrador de dispositivos externos → Administrador de conexión de dispositivos, dentro de General o Conexión. Permite el acceso en la lista de dispositivos."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "テレビがアクセスを拒否しました。テレビの「設定」→「一般」→「外部機器マネージャー」→「機器接続マネージャー」で許可できます。"
+            "value": "テレビがアクセスを拒否しました。テレビの「設定」の「一般」または「接続」から「外部機器マネージャー」→「機器接続マネージャー」を開き、機器の一覧でアクセスを許可してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "TV에서 접근을 거부했어요. TV의 설정 → 일반 → 외부기기 관리 → 기기 연결 관리자에서 허용할 수 있어요."
+            "value": "TV에서 접근을 거부했어요. TV 설정의 일반 또는 연결에서 외부기기 관리 → 기기 연결 관리자를 찾아 기기 목록에서 접근을 허용하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "电视拒绝访问。请在电视上进入“设置”→“常规”→“外部设备管理器”→“设备连接管理器”，允许访问。"
+            "value": "电视拒绝了访问请求。请在电视的“设置”中，从“常规”或“连接”进入“外部设备管理器”→“设备连接管理器”，然后在设备列表中允许访问。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "電視拒絕存取。可在電視上前往「設定」→「一般」→「外部裝置管理員」→「裝置連線管理員」，允許存取。"
+            "value": "電視拒絕了存取要求。請在電視的「設定」中，從「一般」或「連線」開啟「外部裝置管理員」→「裝置連線管理員」，再於裝置清單中允許存取。"
           }
         }
       }
@@ -8945,7 +8985,7 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "テレビを探して操作するには、「設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」で、このアプリへのアクセスを許可してください。"
+            "value": "テレビを探して操作するには、「設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」で、このアプリのスイッチをオンにしてください。"
           }
         },
         "ko": {
@@ -9808,42 +9848,42 @@
         }
       }
     },
-    "Your Roku is blocking remote apps. On the Roku, go to Settings → System → Advanced system settings → Control by mobile apps and select Enabled.": {
+    "Your Roku is blocking remote apps. On your Roku, go to Settings → System → Advanced system settings. Choose Enabled under Control by mobile apps, or Default under External Control → Network access.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne auf deinem Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“ → „Steuerung durch mobile Apps“ und wähle „Aktiviert“."
+            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne auf dem Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“. Wähle „Aktiviert“ unter „Steuerung durch mobile Apps“ oder „Standard“ (Default) unter „Externe Steuerung“ → „Netzwerkzugriff“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tu Roku bloquea las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema → Control por aplicaciones móviles y selecciona Activado (Enabled)."
+            "value": "Tu Roku está bloqueando las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema. Selecciona Activado (Enabled) en Control mediante apps móviles o Predeterminado (Default) en Control externo → Acceso a la red."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「Settings」→「System」→「Advanced system settings」→「Control by mobile apps」を開き、「Enabled」を選んでください。"
+            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「Settings」→「System」→「Advanced system settings」を開きます。「Control by mobile apps」で「Enabled」を選んでください。「External Control」がある場合は「Network access」で「Default」を選びます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku에서 Settings → System → Advanced system settings → Control by mobile apps로 이동한 다음 Enabled를 선택하세요."
+            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku에서 Settings → System → Advanced system settings를 여세요. Control by mobile apps에서는 Enabled를 선택하세요. External Control 메뉴가 표시되면 Network access에서 Default를 선택하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 阻止了遥控 App。请在 Roku 上依次打开“Settings”→“System”→“Advanced system settings”→“Control by mobile apps”，然后选择“Enabled”。"
+            "value": "Roku 阻止了遥控 App。请在 Roku 上打开“Settings”→“System”→“Advanced system settings”。在“Control by mobile apps”中选择“Enabled”；如果显示的是“External Control”，请进入“Network access”并选择“Default”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 封鎖了遙控 App。請在 Roku 上依序開啟「Settings」→「System」→「Advanced system settings」→「Control by mobile apps」，再選擇「Enabled」。"
+            "value": "Roku 封鎖了遙控 App。請在 Roku 上開啟「Settings」→「System」→「Advanced system settings」。在「Control by mobile apps」中選擇「Enabled」；若看到的是「External Control」，請進入「Network access」並選擇「Default」。"
           }
         }
       }

@@ -80,7 +80,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Pinned")
                     } footer: {
-                        Text("Pin shows, movies and libraries from the Watch page: long-press one and choose Pin.")
+                        Text("On Watch, press and hold a show, movie or library, then choose to pin it to Watch.")
                     }
                 }
 

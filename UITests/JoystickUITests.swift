@@ -105,6 +105,9 @@ final class JoystickUITests: XCTestCase {
                 pair.tap()
                 let code = app.textFields[entry.code]
                 XCTAssertTrue(code.waitForExistence(timeout: 5))
+                if entry.language == "ko" {
+                    XCTAssertTrue(app.staticTexts["코드에는 숫자 0–9와 영문자 A–F를 사용해요."].isHittable)
+                }
                 captureKeyboard("Pairing \(entry.language)")
                 code.typeText("123456")
 

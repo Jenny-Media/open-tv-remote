@@ -199,7 +199,8 @@ struct KeyboardPadView: View {
     }
 
     private var returnButton: some View {
-        KeyCap(shape: keyShape, accessibilityLabel: String(localized: "Return")) { model.typeReturn() } label: {
+        let label = model.typesLive ? String(localized: "Return") : String(localized: "Send text")
+        return KeyCap(shape: keyShape, accessibilityLabel: label) { model.typeReturn() } label: {
             Image(systemName: "return").font(.system(size: 16, weight: .semibold))
         }
     }
