@@ -246,8 +246,7 @@ final class AndroidTVDriver: TVDriver {
     }
 
     func submitPairingCode(_ raw: String) {
-        let code = raw.uppercased().filter { !$0.isWhitespace }
-        guard code.count == 6, code.allSatisfy(\.isHexDigit) else {
+        guard let codeBytes = AndroidTVPairingCode.bytes(from: raw) else {
             state = .pairing(.enterCode(length: 6, error: "Codes are 6 characters: 0–9 and A–F."))
             return
         }
@@ -257,10 +256,6 @@ final class AndroidTVDriver: TVDriver {
               let server = ClientIdentity.rsaComponents(of: serverCert) else {
             state = .failed("Lost the pairing connection. Start pairing again.")
             return
-        }
-        let codeBytes = stride(from: 0, to: 6, by: 2).map { i -> UInt8 in
-            let start = code.index(code.startIndex, offsetBy: i)
-            return UInt8(code[start..<code.index(start, offsetBy: 2)], radix: 16)!
         }
         var hash = SHA256()
         hash.update(data: client.modulus)

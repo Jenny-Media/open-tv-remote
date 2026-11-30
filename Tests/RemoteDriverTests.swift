@@ -3,6 +3,24 @@ import Observation
 import Testing
 @testable import JoystickCore
 
+@Suite("Android TV pairing codes")
+struct AndroidTVPairingCodeTests {
+    @Test(arguments: ["12ABCD", "１２ＡＢＣＤ", "１２ａｂｃｄ", "１2ＡbＣd", " １２ AＢ Cｄ\n"])
+    func inputWidthsDecodeToTheSameBytes(_ code: String) {
+        #expect(AndroidTVPairingCode.bytes(from: code) == [0x12, 0xAB, 0xCD])
+    }
+
+    @Test func leadingZerosAndMaximumDigitsArePreserved() {
+        #expect(AndroidTVPairingCode.bytes(from: "００ｆＦ００") == [0x00, 0xFF, 0x00])
+        #expect(AndroidTVPairingCode.bytes(from: "ＦＦＦＦＦＦ") == [0xFF, 0xFF, 0xFF])
+    }
+
+    @Test(arguments: ["", "12ABC", "012ABCD", "12+BCD", "１２ＡＧＣＤ"])
+    func invalidInputIsRejected(_ code: String) {
+        #expect(AndroidTVPairingCode.bytes(from: code) == nil)
+    }
+}
+
 @MainActor
 private func waitUntil(_ condition: () -> Bool) async {
     let deadline = ContinuousClock.now + .seconds(2)
