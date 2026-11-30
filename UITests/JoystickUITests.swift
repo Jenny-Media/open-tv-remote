@@ -1123,11 +1123,15 @@ final class JoystickUITests: XCTestCase {
 
     func testTabletopKeepsRecoveryActionsAboveTheControls() throws {
         try requireDuoPosture("tabletop")
+        let tvName = "Upstairs Family Room Television"
+        let sizes = [("L", "default text size"), ("AccessibilityM", "Accessibility Medium"),
+                     ("AccessibilityXXXL", "largest accessibility text size")]
         for (flag, title) in [("-demoUnpaired", "Pair"), ("-demoUnreachableTV", "Try again")] {
-            for accessibilityText in [false, true] {
-                var arguments = ["-padMode", "standard", flag, "YES"]
-                if accessibilityText {
-                    arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+            for (category, size) in sizes {
+                var arguments = ["-padMode", "standard", flag, "YES",
+                                 "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(category)"]
+                if category == "AccessibilityXXXL" {
+                    arguments += ["-demoTVName", tvName]
                 }
                 launch(openMode: false, logInput: false, additionalArguments: arguments)
                 let action = app.buttons[title]
@@ -1136,8 +1140,12 @@ final class JoystickUITests: XCTestCase {
                 XCTAssertTrue(action.isHittable)
                 XCTAssertTrue(picker.isHittable, picker.debugDescription)
                 XCTAssertLessThan(action.frame.maxY, app.buttons["Home"].frame.minY)
-                XCTAssertLessThan(action.frame.maxY, app.buttons["Menu"].frame.minY)
-                let size = accessibilityText ? "Accessibility Medium" : "default text size"
+                if category == "AccessibilityXXXL" {
+                    XCTAssertTrue(picker.label.contains(tvName))
+                    XCTAssertLessThan(picker.frame.maxY, action.frame.minY)
+                } else {
+                    XCTAssertLessThan(action.frame.maxY, app.buttons["Menu"].frame.minY)
+                }
                 captureKeyboard("Duo Tabletop \(title) at \(size)")
                 if title == "Pair" {
                     action.tap()
@@ -1148,20 +1156,22 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
-    func testTabletopKeepsConnectedTVPickerVisibleAtLargerTextSizes() throws {
+    func testTabletopScalesConnectedTVPickerAndKeepsItVisible() throws {
         try requireDuoPosture("tabletop")
-        for accessibilityText in [false, true] {
-            var arguments = ["-padMode", "standard"]
-            if accessibilityText {
-                arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
-            }
-            launch(openMode: false, logInput: false, additionalArguments: arguments)
+        let sizes = [("L", "default text size"), ("AccessibilityM", "Accessibility Medium"),
+                     ("AccessibilityXXXL", "largest accessibility text size")]
+        var previousHeight: CGFloat = 0
+        for (category, size) in sizes {
+            launch(openMode: false, logInput: false, additionalArguments: [
+                "-padMode", "standard", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(category)",
+            ])
             let picker = app.buttons["tabletopTVSelection"]
             XCTAssertTrue(picker.waitForExistence(timeout: 5))
             XCTAssertTrue(picker.isHittable)
             XCTAssertTrue(picker.label.contains("Connected"))
             XCTAssertLessThan(picker.frame.maxY, app.buttons["Home"].frame.minY)
-            let size = accessibilityText ? "Accessibility Medium" : "default text size"
+            XCTAssertGreaterThan(picker.frame.height, previousHeight, size)
+            previousHeight = picker.frame.height
             captureKeyboard("Duo Tabletop connected picker at \(size)")
             app.terminate()
         }

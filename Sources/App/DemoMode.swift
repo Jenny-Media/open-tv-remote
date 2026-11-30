@@ -78,7 +78,8 @@ enum DemoMode {
         }
         let primary = UserDefaults.standard.bool(forKey: "demoLGCursor")
             ? TVDevice(name: "Living Room LG", brand: .lg, host: "192.168.1.20", token: "demo")
-            : TVDevice(name: "Living Room TV", brand: .androidTV, host: "192.168.1.20",
+            : TVDevice(name: UserDefaults.standard.string(forKey: "demoTVName") ?? "Living Room TV",
+                       brand: .androidTV, host: "192.168.1.20",
                        isPaired: !UserDefaults.standard.bool(forKey: "demoUnpaired"))
         return [
             primary,

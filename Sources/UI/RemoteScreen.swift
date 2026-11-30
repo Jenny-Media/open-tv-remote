@@ -492,8 +492,11 @@ struct RemoteScreen: View {
 
     private func tabletopCompanion(keyboard: Bool) -> some View {
         let recovery = StatusBanner.content(for: model)
+        let pickerLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
         return VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            pickerLayout {
                 tabletopTVPicker
                 if let action = recovery?.action {
                     StatusBanner.actionButton(action, minimumHeight: 44)
@@ -505,6 +508,7 @@ struct RemoteScreen: View {
             .padding(.top, 8)
             .padding(.bottom, 4)
             .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
 
             GeometryReader { geometry in
                 ScrollView {
@@ -587,7 +591,7 @@ struct RemoteScreen: View {
     }
 
     private var tabletopTVPicker: some View {
-        TVSelectionButton()
+        TVSelectionButton(scalesWithDynamicType: true)
             .accessibilityIdentifier("tabletopTVSelection")
     }
 
@@ -1200,20 +1204,24 @@ struct RemotePowerButton: View {
 
 private struct TVSelectionButton: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.remoteControlScale) private var controlScale
+    @ScaledMetric(relativeTo: .title2) private var scaledNameSize = 17.0
+    var scalesWithDynamicType = false
 
     var body: some View {
         Button { model.showingDevices = true } label: {
             VStack(spacing: 3) {
                 HStack(spacing: 5) {
                     Text(model.current?.name ?? String(localized: "Choose a TV"))
-                        .font(.system(size: 17 * controlScale, weight: .semibold, design: .rounded))
-                        .lineLimit(2)
+                        .font(.system(size: (scalesWithDynamicType ? scaledNameSize : 17) * controlScale,
+                                      weight: .semibold, design: .rounded))
+                        .lineLimit(scalesWithDynamicType && dynamicTypeSize.isAccessibilitySize ? 3 : 2)
                         .multilineTextAlignment(.center)
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Theme.secondary)
                 }
-                StatusLine()
+                StatusLine(scalesWithDynamicType: scalesWithDynamicType)
             }
             .foregroundStyle(Theme.label)
             .frame(maxWidth: .infinity)
@@ -1227,6 +1235,8 @@ private struct TVSelectionButton: View {
 private struct StatusLine: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
+    @ScaledMetric(relativeTo: .headline) private var scaledStatusSize = 12.0
+    var scalesWithDynamicType = false
 
     var body: some View {
         let (text, color): (String, Color) = switch model.state {
@@ -1240,7 +1250,10 @@ private struct StatusLine: View {
         }
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.system(size: 12 * controlScale, weight: .medium)).foregroundStyle(Theme.secondary)
+            Text(text)
+                .font(.system(size: (scalesWithDynamicType ? scaledStatusSize : 12) * controlScale, weight: .medium))
+                .foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
         }
     }
 }
