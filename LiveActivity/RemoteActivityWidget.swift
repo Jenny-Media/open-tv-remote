@@ -75,7 +75,15 @@ struct RemoteActivityWidget: Widget {
                 .accessibilityLabel("Open remote")
                 .accessibilityHint("Resume your current remote view.")
             }
-            if !context.isStale {
+            if context.isStale {
+                Button(intent: DismissRemoteActivityIntent(sessionID: context.attributes.sessionID)) {
+                    Label("Dismiss", systemImage: "xmark")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(.white.opacity(0.14), in: Capsule()).foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss remote shortcut")
+            } else {
                 Button(intent: DisconnectRemoteActivityIntent(sessionID: context.attributes.sessionID)) {
                     Label("Stop", systemImage: "stop.fill")
                         .frame(maxWidth: .infinity, minHeight: 44)
