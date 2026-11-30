@@ -15,10 +15,15 @@ final class DemoDriver: TVDriver {
 
     init(device: TVDevice) {
         self.device = device
-        state = device.hasCredentials ? .connected : .unpaired
+        if DemoMode.showsUnreachableTV {
+            state = .failed("The demo TV is unavailable.")
+        } else {
+            state = device.hasCredentials ? .connected : .unpaired
+        }
     }
 
     func connect() {
+        guard !DemoMode.showsUnreachableTV else { return }
         delayedConnection?.cancel()
         let next: ConnectionState = device.hasCredentials ? .connected : .unpaired
         let delay = UserDefaults.standard.integer(forKey: "demoConnectionDelayMS")
@@ -44,7 +49,12 @@ final class DemoDriver: TVDriver {
         delayedConnection?.cancel()
         delayedConnection = nil
     }
-    func supports(_ key: RemoteKey) -> Bool { device.brand != .lg || key != .powerOff }
+    func supports(_ key: RemoteKey) -> Bool {
+        if DemoMode.showsRokuPlayer {
+            return ![.input, .volumeUp, .volumeDown, .mute, .powerOff].contains(key)
+        }
+        return device.brand != .lg || key != .powerOff
+    }
     var typesLive: Bool { !UserDefaults.standard.bool(forKey: "demoBufferedKeyboard") }
     var supportsCursor: Bool { device.brand == .lg }
     func send(_ key: RemoteKey) {}
@@ -63,6 +73,9 @@ enum DemoMode {
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
     static var devices: [TVDevice] {
+        if showsRokuPlayer {
+            return [TVDevice(name: "Roku Player", brand: .roku, host: "127.0.0.1")]
+        }
         let primary = UserDefaults.standard.bool(forKey: "demoLGCursor")
             ? TVDevice(name: "Living Room LG", brand: .lg, host: "192.168.1.20", token: "demo")
             : TVDevice(name: "Living Room TV", brand: .androidTV, host: "192.168.1.20",
@@ -79,10 +92,12 @@ enum DemoMode {
         return UUID(uuidString: value)
     }
     static var foregroundAppPackage: String? { UserDefaults.standard.string(forKey: "demoForegroundAppPackage") }
+    static var showsUnreachableTV: Bool { UserDefaults.standard.bool(forKey: "demoUnreachableTV") }
+    static var showsRokuPlayer: Bool { UserDefaults.standard.bool(forKey: "demoRokuPlayer") }
     static var showsShortTabletop: Bool { isEnabled && UserDefaults.standard.bool(forKey: "demoShortTabletop") }
     static var shortTabletopCompanionWidth: CGFloat? {
         let width = UserDefaults.standard.double(forKey: "demoShortTabletopCompanionWidth")
-        return showsShortTabletop && width > 0 ? CGFloat(width) : nil
+        return isEnabled && width > 0 ? CGFloat(width) : nil
     }
     static var artworkApps: [TVApp]? {
         guard let value = UserDefaults.standard.string(forKey: "demoAppArtworkURL"),

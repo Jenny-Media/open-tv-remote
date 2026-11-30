@@ -1121,6 +1121,53 @@ final class JoystickUITests: XCTestCase {
         assertTabletopDirectionPadOnRight(minimumGap: 60)
     }
 
+    func testTabletopKeepsRecoveryActionsAboveTheControls() throws {
+        try requireDuoPosture("tabletop")
+        for (flag, title) in [("-demoUnpaired", "Pair"), ("-demoUnreachableTV", "Try again")] {
+            for accessibilityText in [false, true] {
+                var arguments = ["-padMode", "standard", flag, "YES"]
+                if accessibilityText {
+                    arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+                }
+                launch(openMode: false, logInput: false, additionalArguments: arguments)
+                let action = app.buttons[title]
+                let picker = app.buttons["tabletopTVSelection"]
+                XCTAssertTrue(action.waitForExistence(timeout: 5))
+                XCTAssertTrue(action.isHittable)
+                XCTAssertTrue(picker.isHittable, picker.debugDescription)
+                XCTAssertLessThan(action.frame.maxY, app.buttons["Home"].frame.minY)
+                XCTAssertLessThan(action.frame.maxY, app.buttons["Menu"].frame.minY)
+                let size = accessibilityText ? "Accessibility Medium" : "default text size"
+                captureKeyboard("Duo Tabletop \(title) at \(size)")
+                if title == "Pair" {
+                    action.tap()
+                    XCTAssertTrue(app.textFields["Pairing code"].waitForExistence(timeout: 5))
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    func testTabletopKeyboardFitsRokuControlsInANarrowPane() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-padMode", "keyboard", "-demoRokuPlayer", "YES", "-demoShortTabletopCompanionWidth", "375",
+        ])
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tabletopTVSelection"].isHittable)
+        XCTAssertFalse(app.buttons["Volume up"].exists)
+        XCTAssertFalse(app.buttons["TV Tuner"].exists)
+        let fastForward = app.buttons["Fast forward"]
+        XCTAssertTrue(fastForward.isHittable)
+        XCTAssertGreaterThanOrEqual(fastForward.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(app.buttons["Left"].frame.minX - fastForward.frame.maxX, 23.5)
+        assertClearBelowDPad()
+        captureKeyboard("Duo Tabletop Roku keyboard controls at 375 points")
+    }
+
     func testTabletopNavigationStaysBelowTheHingeAcrossModes() throws {
         try requireDuoPosture("tabletop")
         launch(openMode: false, logInput: false, additionalArguments: [
@@ -1256,8 +1303,8 @@ final class JoystickUITests: XCTestCase {
 
     private func assertShortTabletopCompanionFits(width: CGFloat? = nil) {
         let companionWidth = width ?? app.windows.firstMatch.frame.width
-        // The full control grid and compact D-pad need 400 points inside the 20-point margins.
-        if companionWidth >= 440 {
+        // The full control grid and compact D-pad need 386 points inside the 20-point margins.
+        if companionWidth >= 426 {
             assertTabletopDirectionPadOnRight(minimumGap: 23.5)
         } else {
             XCTAssertLessThan(app.buttons["Play or pause"].frame.maxY, app.buttons["Left"].frame.minY)
