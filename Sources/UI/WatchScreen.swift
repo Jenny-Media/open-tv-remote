@@ -42,7 +42,7 @@ struct WatchScreen: View {
     @ViewBuilder private var apps: some View {
         if model.current != nil {
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle("Apps")
+                SectionTitle(String(localized: "Apps"))
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
                     ForEach(model.watchApps, id: \.app.id) { entry in
                         AppTile(app: entry.app, style: entry.style, height: 56) { model.launch(entry.app) }

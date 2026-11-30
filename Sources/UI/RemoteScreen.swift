@@ -120,7 +120,7 @@ struct RemoteScreen: View {
                     .frame(width: compactKeySize, height: compactKeySize)
                     nativeKeyboardDirectionButton(.down, symbol: "chevron.down", size: compactKeySize)
                     nativeKeyboardDirectionButton(.right, symbol: "chevron.right", size: compactKeySize)
-                    nativeKeyboardEditingButtons(width: compactKeySize)
+                    nativeKeyboardEditingButtons(width: compactKeySize, iconOnly: true)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if geometry.size.height < 100 {
@@ -157,8 +157,9 @@ struct RemoteScreen: View {
             .frame(width: size, height: size)
     }
 
-    @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat) -> some View {
-        KeyboardClearButton { sendNativeKeyboardControl(.clear) }.frame(width: width, height: 44)
+    @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat, iconOnly: Bool = false) -> some View {
+        KeyboardClearButton(iconOnly: iconOnly) { sendNativeKeyboardControl(.clear) }
+            .frame(width: width, height: 44)
         Button {
             hidesNativeKeyboard.toggle()
         } label: {
@@ -826,7 +827,7 @@ struct RemoteScreen: View {
     }
 
     private var volume: some View {
-        Rocker(label: "VOL", up: .volumeUp, down: .volumeDown, upSymbol: "plus", downSymbol: "minus")
+        Rocker(label: String(localized: "VOL"), up: .volumeUp, down: .volumeDown, upSymbol: "plus", downSymbol: "minus")
     }
 
     private func handleHardwareKey(_ press: KeyPress) -> KeyPress.Result {
@@ -909,7 +910,7 @@ private struct TVControlsButton: View {
     var prefersPopover = false
 
     var body: some View {
-        KeyCap(shape: Circle(), accessibilityLabel: "TV Controls") {
+        KeyCap(shape: Circle(), accessibilityLabel: String(localized: "TV Controls")) {
             showingControls = true
         } label: {
             Image(systemName: "slider.horizontal.3")
@@ -1027,11 +1028,11 @@ private struct TVControls: View {
                     utilityColumn([menu, info], spacing: gap)
                     utilityColumn([input, search], spacing: gap)
                     if showsChannel {
-                        Rocker(label: "CH", up: .channelUp, down: .channelDown, upSymbol: "chevron.up", downSymbol: "chevron.down")
+                        Rocker(label: String(localized: "CH"), up: .channelUp, down: .channelDown, upSymbol: "chevron.up", downSymbol: "chevron.down")
                             .frame(minWidth: 44, maxWidth: .infinity)
                     }
                     if showsVolume {
-                        Rocker(label: "VOL", up: .volumeUp, down: .volumeDown, upSymbol: "plus", downSymbol: "minus")
+                        Rocker(label: String(localized: "VOL"), up: .volumeUp, down: .volumeDown, upSymbol: "plus", downSymbol: "minus")
                             .frame(minWidth: 44, maxWidth: .infinity)
                     }
                 }
@@ -1084,7 +1085,7 @@ private struct TVControls: View {
         }
     }
 
-    @ViewBuilder private func group(_ title: String, keys: [Control]) -> some View {
+    @ViewBuilder private func group(_ title: LocalizedStringResource, keys: [Control]) -> some View {
         let supportedKeys = supported(keys)
         if !supportedKeys.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
@@ -1107,7 +1108,7 @@ private struct TVControls: View {
     private func buttons(_ controls: [Control], height: CGFloat? = nil) -> some View {
         ForEach(controls, id: \.key) { item in
             RemoteKeyButton(key: item.key, symbol: item.symbol, repeats: item.repeats,
-                            label: item.key == .input && model.current?.brand == .roku ? "TV Tuner" : nil)
+                            label: item.key == .input && model.current?.brand == .roku ? String(localized: "TV Tuner") : nil)
                 .frame(minWidth: 44)
                 .frame(height: height ?? 48 * controlScale)
         }
@@ -1136,7 +1137,7 @@ private struct TopBar: View {
                 Spacer(minLength: 0)
             }
 
-            KeyCap(shape: Circle(), accessibilityLabel: "Keyboard") {
+            KeyCap(shape: Circle(), accessibilityLabel: String(localized: "Keyboard")) {
                 model.showKeyboardShortcut()
             } label: {
                 Image(systemName: "keyboard").font(.system(size: 16 * controlScale, weight: .semibold))
@@ -1146,7 +1147,7 @@ private struct TopBar: View {
 
             #if os(iOS)
             if model.current != nil {
-                KeyCap(shape: Circle(), accessibilityLabel: "TV Apps") {
+                KeyCap(shape: Circle(), accessibilityLabel: String(localized: "TV Apps")) {
                     if let openApps { openApps() }
                     else { model.showingApps = true }
                 } label: {
@@ -1165,11 +1166,15 @@ struct RemotePowerButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
 
+    static func title(for brand: TVBrand?) -> String {
+        brand == .lg ? String(localized: "Turn off TV") : String(localized: "Power")
+    }
+
     var body: some View {
         // Samsung TVs can use a separate full power-off command.
-        KeyCap(shape: Circle(), tint: Theme.power, accessibilityLabel: "Power",
+        KeyCap(shape: Circle(), tint: Theme.power, accessibilityLabel: Self.title(for: model.current?.brand),
                holdAction: model.supports(.powerOff) ? { model.press(.powerOff) } : nil,
-               holdName: "Turn off TV") {
+               holdName: String(localized: "Turn off TV")) {
             model.press(.power)
         } label: {
             Image(systemName: "power").font(.system(size: 18 * controlScale, weight: .bold)).foregroundStyle(Theme.power)
@@ -1193,7 +1198,7 @@ private struct TVSelectionButton: View {
                         .padding(.bottom, 8)
                 }
                 HStack(spacing: 5) {
-                    Text(model.current?.name ?? "Choose a TV")
+                    Text(model.current?.name ?? String(localized: "Choose a TV"))
                         .font(prominent ? .title2.weight(.semibold) : .system(size: 17 * controlScale, weight: .semibold, design: .rounded))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
@@ -1218,12 +1223,13 @@ private struct StatusLine: View {
 
     var body: some View {
         let (text, color): (String, Color) = switch model.state {
-        case .connected: ("Connected", Theme.accent)
-        case .connecting: ("Connecting…", .yellow)
-        case .pairing: ("Pairing…", .yellow)
-        case .unpaired: ("Not paired yet", .orange)
-        case .failed: ("Not connected", Theme.power)
-        case .idle: (model.current == nil ? "No TV selected" : "Ready", Theme.secondary)
+        case .connected: (String(localized: "Connected"), Theme.accent)
+        case .connecting: (String(localized: "Connecting…"), .yellow)
+        case .pairing: (String(localized: "Pairing…"), .yellow)
+        case .unpaired: (String(localized: "Not paired yet"), .orange)
+        case .failed: (String(localized: "Not connected"), Theme.power)
+        case .idle where model.current == nil: (String(localized: "No TV selected"), Theme.secondary)
+        case .idle: (String(localized: "Ready"), Theme.secondary)
         }
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
@@ -1240,7 +1246,7 @@ private struct StatusBanner: View {
     var body: some View {
         if model.current == nil {
             card(symbol: "sparkle.magnifyingglass", title: "Let's find your TV",
-                 message: "Just a TV Remote works with Google TV, Android TV, Roku, Samsung and LG TVs on your Wi-Fi.",
+                 message: String(localized: "Just a TV Remote can control Google TV, Android TV, Roku, Samsung and LG TVs on your local network."),
                  action: "Find TVs") { model.showingDevices = true }
         } else if let device = model.current {
             switch model.state {
@@ -1249,7 +1255,7 @@ private struct StatusBanner: View {
                      message: device.brand.pairingExplanation, action: "Pair") { model.startPairing() }
             case .failed where model.isRelocating:
                 card(symbol: "dot.radiowaves.left.and.right", title: "Looking for \(device.name)…",
-                     message: "It may have moved to a new address on your network.", action: nil) {}
+                     message: String(localized: "It may have moved to a new address on your network."), action: nil) {}
             case .failed(let message):
                 card(symbol: "wifi.exclamationmark", title: "Can't reach \(device.name)",
                      message: message, action: "Try again") { model.reconnect() }
@@ -1259,7 +1265,8 @@ private struct StatusBanner: View {
         }
     }
 
-    private func card(symbol: String, title: String, message: String, action: String?, perform: @escaping () -> Void) -> some View {
+    private func card(symbol: String, title: LocalizedStringResource, message: String,
+                      action: LocalizedStringResource?, perform: @escaping () -> Void) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .semibold))

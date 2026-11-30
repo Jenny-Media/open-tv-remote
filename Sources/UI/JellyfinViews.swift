@@ -111,7 +111,7 @@ struct JellyfinRows: View {
         let jellyfin = model.jellyfin
         VStack(alignment: .leading, spacing: 14) {
             if !jellyfin.resume.isEmpty {
-                row("Continue watching") {
+                row(String(localized: "Continue watching")) {
                     ForEach(jellyfin.resume) { item in
                         Button {
                             Haptics.tap()
@@ -131,7 +131,7 @@ struct JellyfinRows: View {
                 }
             }
             if !jellyfin.libraries.isEmpty {
-                row("Libraries") {
+                row(String(localized: "Libraries")) {
                     ForEach(jellyfin.libraries) { library in
                         NavigationLink(value: JellyfinRoute.library(library)) {
                             Card(item: library, title: library.name, subtitle: nil, progress: nil)
@@ -223,7 +223,7 @@ private struct SessionPicker: View {
                 Button(session.title) { jellyfin.choose(session, for: model.current) }
             }
         } label: {
-            Label("Jellyfin plays on: \(target?.title ?? "choose…")", systemImage: "play.tv")
+            Label("Jellyfin plays on: \(target?.title ?? String(localized: "Choose…"))", systemImage: "play.tv")
                 .font(.footnote.weight(.semibold))
         }
         .menuStyle(.button)
@@ -384,10 +384,10 @@ private struct SeriesView: View {
         List {
             Section {
                 HStack(spacing: 10) {
-                    bigButton("Next episode", systemImage: "play.fill", filled: true) {
+                    bigButton(String(localized: "Next episode"), systemImage: "play.fill", filled: true) {
                         model.jellyfin.playNext(in: series, on: model.current) { model.launch($0) }
                     }
-                    bigButton("Shuffle", systemImage: "shuffle", filled: false) {
+                    bigButton(String(localized: "Shuffle"), systemImage: "shuffle", filled: false) {
                         model.jellyfin.shuffle(series, on: model.current) { model.launch($0) }
                     }
                 }
@@ -470,7 +470,7 @@ struct JellyfinPinnedGrid: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Pinned")
+            SectionTitle(String(localized: "Pinned"))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 14)], spacing: 16) {
                 ForEach(model.jellyfin.pins) { Poster(item: $0) }
             }
@@ -565,10 +565,12 @@ struct JellyfinStatusBar: View {
         Group {
             switch jellyfin.playStatus {
             case .idle: EmptyView()
-            case .openingApp: banner("Opening Jellyfin on the TV…", progress: true)
-            case .starting(let name): banner("Starting \(name)…", progress: true)
-            case .sent(let name): banner("Playing \(name)", progress: false)
-            case .failed(let message): banner(message, progress: false, color: Theme.power)
+            case .openingApp: banner(String(localized: "Opening Jellyfin on the TV…"), progress: true)
+            case let .starting(name, shuffled):
+                banner(shuffled ? String(localized: "Shuffling \(name)…") : String(localized: "Starting \(name)…"), progress: true)
+            case let .sent(name, shuffled):
+                banner(shuffled ? String(localized: "Playing \(name) on shuffle") : String(localized: "Playing \(name)"), progress: false)
+            case .failed(let message): banner(message, progress: false, isError: true)
             }
         }
         .task(id: jellyfin.playStatus) {
@@ -579,11 +581,37 @@ struct JellyfinStatusBar: View {
         }
     }
 
-    private func banner(_ text: String, progress: Bool, color: Color = Theme.label) -> some View {
-        HStack(spacing: 10) {
+    private func banner(_ text: String, progress: Bool, isError: Bool = false) -> some View {
+        let message = Text(text)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isError ? Theme.power : Theme.label)
+            .fixedSize(horizontal: false, vertical: true)
+        return HStack(alignment: isError ? .top : .center, spacing: 10) {
             if progress { ProgressView().controlSize(.small) }
-            Text(text).font(.footnote.weight(.semibold)).foregroundStyle(color).lineLimit(2)
-            Spacer(minLength: 0)
+            if isError {
+                ViewThatFits(in: .vertical) {
+                    message
+                    ScrollView {
+                        message.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: 104, alignment: .topLeading)
+
+                Button {
+                    model.jellyfin.clearStatus()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.secondary)
+                .accessibilityLabel("Dismiss Jellyfin message")
+            } else {
+                message.lineLimit(2)
+                Spacer(minLength: 0)
+            }
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

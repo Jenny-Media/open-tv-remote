@@ -58,7 +58,7 @@ final class SamsungDriver: TVDriver {
         }
         let ws = LocalWebSocket(url: components.url!)
         state = prompting ? .pairing(.acceptOnTV) : .connecting
-        ws.onText = { [weak self] in self?.handle($0, pairingName: prompting ? clientName : nil) }
+        ws.onText = { [weak self] in self?.handle($0, clientName: clientName, prompting: prompting) }
         ws.onClose = { [weak self] _ in
             guard let self else { return }
             self.socket = nil
@@ -69,26 +69,26 @@ final class SamsungDriver: TVDriver {
             }
             switch self.state {
             case .connected: self.state = .idle
-            case .pairing: self.state = .failed("The TV didn't allow the connection.")
-            default: self.state = .failed("Couldn't reach the TV. Is it on and on the same Wi-Fi?")
+            case .pairing: self.state = .failed(String(localized: "The TV didn't allow the connection."))
+            default: self.state = .failed(String(localized: "Couldn't reach the TV. Is it on and connected to the same local network?"))
             }
         }
         socket = ws
         ws.start()
     }
 
-    private func handle(_ text: String, pairingName: String?) {
+    private func handle(_ text: String, clientName: String, prompting: Bool) {
         guard let json = JSON.parse(text), let event = json["event"] as? String else { return }
         let data = json["data"] as? [String: Any]
         switch event {
         case "ms.channel.connect":
             // Older models never issue tokens; remember that we've been allowed anyway.
-            let previousToken = pairingName == nil ? device.token : nil
+            let previousToken = prompting ? nil : device.token
             let token = data?["token"] as? String ?? previousToken ?? ""
-            let clientName = pairingName ?? device.samsungClientName
-            if token != device.token || clientName != device.samsungClientName {
+            let pairedName = prompting ? clientName : device.samsungClientName
+            if token != device.token || pairedName != device.samsungClientName {
                 device.token = token
-                device.samsungClientName = clientName
+                device.samsungClientName = pairedName
                 delegate?.driver(self, didUpdateDevice: device)
             }
             wakeAttempts = 0
@@ -107,11 +107,11 @@ final class SamsungDriver: TVDriver {
             delegate?.driver(self, didUpdateDevice: device)
             socket?.close()
             socket = nil
-            state = .failed("The TV denied access. You can allow it under Settings → General → External Device Manager → Device Connection Manager.")
+            state = .failed(String(localized: "The TV denied access. Open Settings on your TV, then All Settings if available. Look for Device Connection Manager under General, Connection or Connections. It may be inside External Device Manager. In the device list, look for “\(clientName)” and choose Allow."))
         case "ms.channel.timeOut":
             socket?.close()
             socket = nil
-            state = .failed("Timed out waiting for you to allow access on the TV.")
+            state = .failed(String(localized: "Timed out waiting for you to allow access on the TV."))
         case "ed.installedApp.get":
             let list = (data?["data"] as? [[String: Any]]) ?? []
             let apps = list.compactMap { entry -> TVApp? in

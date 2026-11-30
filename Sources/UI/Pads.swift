@@ -14,9 +14,9 @@ enum PadMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .dpad: "Directional pad"
-        case .keyboard: "Keyboard"
-        case .keypad: "Number pad"
+        case .dpad: String(localized: "Directional pad")
+        case .keyboard: String(localized: "Keyboard")
+        case .keypad: String(localized: "Number pad")
         }
     }
 }
@@ -190,7 +190,7 @@ struct KeyboardPadView: View {
             await model.repeatTypeDelete(request: request)
         }
         return KeyCap(shape: keyShape, enabled: model.typesLive ? model.canSendTVDelete : !model.typed.isEmpty,
-                      accessibilityLabel: "Delete", repeatAction: repeatDelete,
+                      accessibilityLabel: String(localized: "Delete"), repeatAction: repeatDelete,
                       repeatRequiresCurrentConnection: model.typesLive) {
             model.typeDelete()
         } label: {
@@ -199,7 +199,8 @@ struct KeyboardPadView: View {
     }
 
     private var returnButton: some View {
-        KeyCap(shape: keyShape, accessibilityLabel: "Return") { model.typeReturn() } label: {
+        let label = model.typesLive ? String(localized: "Return") : String(localized: "Send text")
+        return KeyCap(shape: keyShape, accessibilityLabel: label) { model.typeReturn() } label: {
             Image(systemName: "return").font(.system(size: 16, weight: .semibold))
         }
     }
@@ -225,13 +226,13 @@ struct KeyboardPadView: View {
     }
 
     private var shiftButton: some View {
-        KeyCap(shape: keyShape, accessibilityLabel: "Shift") { shifted.toggle() } label: {
+        KeyCap(shape: keyShape, accessibilityLabel: String(localized: "Shift")) { shifted.toggle() } label: {
             Image(systemName: shifted ? "shift.fill" : "shift").font(.system(size: 16, weight: .semibold))
         }
     }
 
     private var symbolsButton: some View {
-        KeyCap(shape: keyShape, accessibilityLabel: showsSymbols ? "Letters" : "Numbers and symbols") {
+        KeyCap(shape: keyShape, accessibilityLabel: showsSymbols ? String(localized: "Letters") : String(localized: "Numbers and symbols")) {
             showsSymbols.toggle()
         } label: {
             Text(showsSymbols ? "ABC" : "123").font(.system(size: 15, weight: .semibold, design: .rounded))
@@ -239,7 +240,7 @@ struct KeyboardPadView: View {
     }
 
     private var spaceButton: some View {
-        KeyCap(shape: keyShape, accessibilityLabel: "Space") { model.type(" ") } label: {
+        KeyCap(shape: keyShape, accessibilityLabel: String(localized: "Space")) { model.type(" ") } label: {
             Text("space").font(.system(size: 15, weight: .medium, design: .rounded)).foregroundStyle(Theme.secondary)
         }
     }
@@ -249,13 +250,22 @@ struct KeyboardPadView: View {
 
 struct KeyboardClearButton: View {
     @Environment(AppModel.self) private var model
+    var iconOnly = false
     var onClear: (() -> Void)?
 
     var body: some View {
-        KeyCap(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), accessibilityLabel: "Clear") {
+        KeyCap(shape: RoundedRectangle(cornerRadius: 8, style: .continuous),
+               accessibilityLabel: String(localized: "Clear typed text")) {
             (onClear ?? model.typeClear)()
         } label: {
-            Text("Clear").font(.system(size: 15, weight: .semibold, design: .rounded))
+            Group {
+                if iconOnly {
+                    Image(systemName: "eraser")
+                } else {
+                    Text("Clear")
+                }
+            }
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
         }
     }
 }
@@ -274,11 +284,11 @@ struct KeypadView: View {
                 }
             }
             GridRow {
-                KeyCap(accessibilityLabel: "Back") { model.press(.back) } label: {
+                KeyCap(accessibilityLabel: String(localized: "Back")) { model.press(.back) } label: {
                     Image(systemName: "arrow.uturn.backward").font(.system(size: 18, weight: .semibold))
                 }
                 digit(0)
-                KeyCap(enabled: model.canSendTVDelete, accessibilityLabel: "Delete",
+                KeyCap(enabled: model.canSendTVDelete, accessibilityLabel: String(localized: "Delete"),
                        repeatAction: model.repeatAction(for: .backspace)) {
                     model.press(.backspace)
                 } label: {

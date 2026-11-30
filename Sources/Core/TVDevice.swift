@@ -29,19 +29,19 @@ enum TVBrand: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Shown before pairing so people know what's about to appear on their TV.
     var pairingExplanation: String {
         switch self {
-        case .androidTV: "Choose Pair, then enter the code shown on your TV."
-        case .roku: "Connects directly over your local network."
-        case .samsung: "Choose Pair, then select Allow on your TV."
-        case .lg: "Choose Pair, then use your TV remote to accept the connection on the TV."
+        case .androidTV: String(localized: "Choose Pair, then enter the code shown on your TV.")
+        case .roku: String(localized: "Connects directly over your local network.")
+        case .samsung: String(localized: "Choose Pair, then select Allow on your TV.")
+        case .lg: String(localized: "Choose Pair, then use your TV remote to accept the connection on the TV.")
         }
     }
 
     var examples: String {
         switch self {
         case .androidTV: "Sony, TCL, Hisense, Philips, Sharp, Chromecast with Google TV, Nvidia Shield"
-        case .roku: "Roku TVs, Roku sticks and boxes"
-        case .samsung: "Samsung Tizen smart TVs (2016+)"
-        case .lg: "LG smart TVs running webOS"
+        case .roku: String(localized: "Roku TVs, Roku sticks and boxes")
+        case .samsung: String(localized: "Samsung Tizen smart TVs (2016+)")
+        case .lg: String(localized: "LG smart TVs running webOS")
         }
     }
 }

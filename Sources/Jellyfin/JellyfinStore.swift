@@ -50,8 +50,8 @@ final class JellyfinStore {
     enum PlayStatus: Equatable {
         case idle
         case openingApp
-        case starting(String)
-        case sent(String)
+        case starting(String, shuffled: Bool)
+        case sent(String, shuffled: Bool)
         case failed(String)
     }
 
@@ -139,7 +139,7 @@ final class JellyfinStore {
                     state = try await api.quickConnectState(secret: state.secret)
                 }
                 guard state.authenticated else {
-                    if !Task.isCancelled { signInError = "The code expired. Try again." }
+                    if !Task.isCancelled { signInError = String(localized: "The code expired. Try again.") }
                     quickConnectCode = nil
                     return
                 }
@@ -254,7 +254,7 @@ final class JellyfinStore {
     }
 
     func shuffle(_ series: JellyfinItem, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool) {
-        perform("\(series.name) on shuffle", on: tv, launch: launch, playing: { $0.seriesID == series.id }) { api, session in
+        perform(series.name, on: tv, launch: launch, shuffled: true, playing: { $0.seriesID == series.id }) { api, session in
             try await api.play([series.id], on: session, command: .shuffle)
         }
     }
@@ -265,6 +265,7 @@ final class JellyfinStore {
     /// while after it's backgrounded, so a listed session proves nothing. Opening the app while it's
     /// playing drops it back to its home screen, so only open it when nothing is playing.
     private func perform(_ name: String, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool,
+                         shuffled: Bool = false,
                          playing: @escaping (JellyfinItem) -> Bool,
                          command: @escaping (JellyfinAPI, String) async throws -> Void) {
         guard let api else { return }
@@ -274,11 +275,11 @@ final class JellyfinStore {
             let app = tv.flatMap { Self.launchApp(for: $0.brand) }
             if target(for: tv)?.nowPlaying == nil {
                 guard let tv, let app else {
-                    playStatus = .failed("Open Jellyfin on your TV, then try again.")
+                    playStatus = .failed(String(localized: "Open Jellyfin on your TV, then try again."))
                     return
                 }
                 guard launch(app) else {
-                    playStatus = .failed("\(tv.name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself.")
+                    playStatus = .failed(String(localized: "\(tv.name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself."))
                     return
                 }
                 playStatus = .openingApp
@@ -293,7 +294,7 @@ final class JellyfinStore {
                 if let session = target(for: tv) {
                     if lastSent != nil, let item = session.nowPlaying, playing(item) {
                         choose(session, for: tv)
-                        playStatus = .sent(name)
+                        playStatus = .sent(name, shuffled: shuffled)
                         try? await Task.sleep(for: .seconds(5))
                         await refreshHome()
                         return
@@ -306,7 +307,7 @@ final class JellyfinStore {
                             lastError = error
                         }
                         lastSent = clock.now
-                        playStatus = .starting(name)
+                        playStatus = .starting(name, shuffled: shuffled)
                     }
                 }
                 try? await Task.sleep(for: .seconds(1.5))
@@ -315,9 +316,11 @@ final class JellyfinStore {
             if let lastError {
                 playStatus = .failed(lastError.localizedDescription)
             } else if lastSent == nil {
-                playStatus = .failed("Jellyfin didn't show up on the TV. Make sure it's installed and signed in.")
+                playStatus = .failed(String(localized: "Jellyfin didn't show up on the TV. Make sure it's installed and signed in."))
+            } else if shuffled {
+                playStatus = .failed(String(localized: "Shuffle failed for \(name). Open Jellyfin on the TV, then try again."))
             } else {
-                playStatus = .failed("Jellyfin on the TV didn't start \(name). Open Jellyfin on the TV, then try again.")
+                playStatus = .failed(String(localized: "Jellyfin on the TV didn't start \(name). Open Jellyfin on the TV, then try again."))
             }
         }
     }

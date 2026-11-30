@@ -74,6 +74,64 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Pairing code"].waitForExistence(timeout: 5))
     }
 
+    func testLocalizedPairingRemoteAndEnglishFallback() {
+        let locales = [
+            (language: "es", locale: "es_MX", pair: "Vincular", code: "Código de vinculación",
+             connected: "Conectado", guide: "Cómo usar el control remoto", eyesFree: "Sin mirar", ready: "Listo"),
+            (language: "ja", locale: "ja_JP", pair: "ペアリング", code: "ペアリングコード",
+             connected: "接続済み", guide: "リモコンの使い方", eyesFree: "画面を見ずに操作", ready: "準備完了"),
+            (language: "ko", locale: "ko_KR", pair: "페어링", code: "페어링 코드",
+             connected: "연결됨", guide: "리모컨 사용법", eyesFree: "보지 않고 조작", ready: "준비 완료"),
+            (language: "de", locale: "de_DE", pair: "Koppeln", code: "Kopplungscode",
+             connected: "Verbunden", guide: "So nutzt du die Fernbedienung", eyesFree: "Ohne Hinsehen", ready: "Bereit"),
+            (language: "zh-Hans", locale: "zh_CN", pair: "配对", code: "配对代码",
+             connected: "已连接", guide: "遥控器使用指南", eyesFree: "免看屏幕", ready: "就绪"),
+            (language: "zh-Hant", locale: "zh_TW", pair: "配對", code: "配對代碼",
+             connected: "已連線", guide: "遙控器使用說明", eyesFree: "免看螢幕", ready: "就緒"),
+            (language: "fr", locale: "fr_FR", pair: "Pair", code: "Pairing code",
+             connected: "Connected", guide: "How to use the remote", eyesFree: "Eyes-free", ready: "Ready"),
+        ]
+        for entry in locales {
+            XCTContext.runActivity(named: entry.language) { _ in
+                launch(openMode: false, additionalArguments: [
+                    "-AppleLanguages", "(\(entry.language))", "-AppleLocale", entry.locale,
+                    "-padMode", "standard", "-demoUnpaired", "YES",
+                    "-demoGuideTestProfile", UUID().uuidString,
+                ])
+                defer { app.terminate() }
+
+                let pair = app.buttons[entry.pair]
+                XCTAssertTrue(pair.waitForExistence(timeout: 5))
+                pair.tap()
+                let code = app.textFields[entry.code]
+                XCTAssertTrue(code.waitForExistence(timeout: 5))
+                if entry.language == "ko" {
+                    XCTAssertTrue(app.staticTexts["코드에는 숫자 0–9와 영문자 A–F를 사용해요."].isHittable)
+                }
+                captureKeyboard("Pairing \(entry.language)")
+                code.typeText("123456")
+
+                let skip = app.buttons["skipRemoteGuide"]
+                XCTAssertTrue(skip.waitForExistence(timeout: 5))
+                XCTAssertEqual(app.buttons["firstRemoteGuide"].label, entry.guide)
+                captureKeyboard("First connection \(entry.language)")
+                skip.tap()
+                XCTAssertTrue(app.staticTexts[entry.connected].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts["Living Room TV"].firstMatch.exists)
+                let ok = app.buttons["OK"]
+                XCTAssertTrue(ok.isHittable)
+                captureKeyboard("Remote \(entry.language)")
+                ok.tap()
+                XCTAssertEqual(keyboardLog.label, "1:OK")
+
+                selectMode("eyesFree", title: entry.eyesFree)
+                XCTAssertTrue(stick.waitForExistence(timeout: 5))
+                XCTAssertEqual(stick.value as? String, entry.ready)
+                captureKeyboard("Joystick \(entry.language)")
+            }
+        }
+    }
+
     func testCursorSettingsAreOnDemandAndTouchpadRemainsAvailable() {
         launch(openMode: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor"])
         let settings = app.buttons["lgCursorSettings"]
@@ -599,10 +657,29 @@ final class JoystickUITests: XCTestCase {
 
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        for label in ["OK", "Clear", "Hide keyboard", "Back", "Home"] {
+        for label in ["OK", "Clear typed text", "Hide keyboard", "Back", "Home"] {
             let button = app.buttons[label]
             XCTAssertTrue(button.isHittable, "\(label) should be reachable with the keyboard open")
             XCTAssertLessThanOrEqual(button.frame.maxY, keyboard.frame.minY)
+        }
+    }
+
+    func testLocalizedClearRemainsReachableInLandscape() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeRight
+
+        for (language, label) in [("de", "Eingegebenen Text löschen"), ("ja", "入力した文字を消去")] {
+            launch(openMode: false, additionalArguments: ["-padMode", "keyboard", "-AppleLanguages", "(\(language))"])
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            let clear = app.buttons[label]
+            XCTAssertTrue(clear.isHittable)
+            XCTAssertLessThanOrEqual(clear.frame.maxY, keyboard.frame.minY)
+            captureKeyboard("Landscape Clear \(language)")
+            app.terminate()
         }
     }
 
@@ -708,6 +785,23 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
+    func testFoldedDuoUsesTheLGPowerOffLabel() throws {
+        try requireDuoPosture("closed")
+        guard #available(iOS 27.1, *) else { throw XCTSkip("Requires the native Duo toolbar.") }
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-padMode", "standard", "-demoLGCursor", "YES", "-AppleLanguages", "(es)",
+        ])
+        let power = app.buttons["Apagar el televisor"]
+        XCTAssertTrue(power.waitForExistence(timeout: 5))
+        XCTAssertTrue(power.isHittable)
+        XCTAssertGreaterThan(power.frame.midX, app.frame.midX)
+        XCTAssertFalse(app.buttons["Encender o apagar"].exists)
+    }
+
     func testFoldedDuoPreservesTheBufferedDraftOnRotation() throws {
         try requireDuoPosture("closed")
         let device = XCUIDevice.shared
@@ -721,7 +815,7 @@ final class JoystickUITests: XCTestCase {
     }
 
     private func assertClearBelowDPad() {
-        let clear = app.buttons["Clear"]
+        let clear = app.buttons["Clear typed text"]
         let down = app.buttons["Down"]
         XCTAssertTrue(clear.isHittable)
         XCTAssertEqual(clear.frame.midX, app.buttons["OK"].frame.midX, accuracy: 1)

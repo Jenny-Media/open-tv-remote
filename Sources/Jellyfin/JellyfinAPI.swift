@@ -13,9 +13,9 @@ struct JellyfinAPI: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .status(401): "Jellyfin rejected the sign-in."
-            case .status(let code): "Jellyfin returned an error (\(code))."
-            case .unreachable: "Couldn't reach the Jellyfin server."
+            case .status(401): String(localized: "Jellyfin rejected the sign-in.")
+            case .status(let code): String(localized: "Jellyfin returned an error (\(code)).")
+            case .unreachable: String(localized: "Couldn't reach the Jellyfin server.")
             }
         }
     }

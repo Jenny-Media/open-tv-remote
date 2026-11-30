@@ -11,7 +11,7 @@ struct SettingsView: View {
     private var openSourceLicense: String {
         guard let url = Bundle.main.url(forResource: "OpenRemote-LICENSE", withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "The MIT License is also available in the source repository’s LICENSE file."
+            return String(localized: "The MIT License is also available in the source repository’s LICENSE file.")
         }
         return text
     }
@@ -19,7 +19,7 @@ struct SettingsView: View {
     private var privacyPolicy: String {
         guard let url = Bundle.main.url(forResource: "RemoteLab-Privacy", withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "The privacy policy is unavailable. See the Just a TV Remote source repository for the current policy."
+            return String(localized: "The privacy policy is unavailable. See the Just a TV Remote source repository for the current policy.")
         }
         return text
     }
@@ -31,7 +31,10 @@ struct SettingsView: View {
                     Button {
                         showingDevices = true
                     } label: {
-                        LabeledContent(model.current?.name ?? "No TV chosen", value: model.current.map { $0.brand.shortName } ?? "Choose…")
+                        LabeledContent(
+                            model.current?.name ?? String(localized: "No TV selected"),
+                            value: model.current.map { $0.brand.shortName } ?? String(localized: "Choose…")
+                        )
                     }
                     .buttonStyle(.plain)
                 }
@@ -77,7 +80,11 @@ struct SettingsView: View {
                     } header: {
                         Text("Pinned")
                     } footer: {
-                        Text("Pin shows, movies and libraries from the Watch page: long-press one and choose Pin.")
+                        #if os(macOS)
+                        Text("On Watch, Control-click a show, movie or library, then choose to pin it to Watch.")
+                        #else
+                        Text("On Watch, press and hold a show, movie or library, then choose to pin it to Watch.")
+                        #endif
                     }
                 }
 

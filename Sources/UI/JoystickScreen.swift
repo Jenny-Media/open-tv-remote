@@ -8,7 +8,7 @@ struct JoystickScreen: View {
     var pageIsActive: () -> Bool = { true }
 
     var body: some View {
-        JoystickControls(tvName: model.current?.name ?? "No TV selected", enabled: model.remoteInputAvailable && pageIsActive(),
+        JoystickControls(tvName: model.current?.name ?? String(localized: "No TV selected"), enabled: model.remoteInputAvailable && pageIsActive(),
                          sessionID: model.currentID, inputLog: inputLog, compactHeight: compactHeight,
                          adaptiveBackBar: adaptiveBackBar,
                          mode: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
@@ -119,6 +119,22 @@ private struct JoystickControls: View {
         }
     }
 
+    private var movementHint: LocalizedStringResource {
+        #if os(macOS)
+        "Click and drag to move · Click for OK"
+        #else
+        "Drag to move · Tap for OK"
+        #endif
+    }
+
+    private var movementAccessibilityHint: LocalizedStringResource {
+        #if os(macOS)
+        "Use the move actions to change direction. Activate for OK."
+        #else
+        "Drag in a direction and hold to repeat. A short tap selects. Lift to stop."
+        #endif
+    }
+
     private var surface: some View {
             GeometryReader { geo in
                 ZStack {
@@ -129,7 +145,7 @@ private struct JoystickControls: View {
                     } else {
                         VStack(spacing: 8) {
                             Image(systemName: "hand.draw").font(.system(size: 48, weight: .light))
-                            Text(enabled ? "Drag to move · Tap for OK" : "Connect to a TV to start")
+                            Text(enabled ? movementHint : "Connect to a TV to start")
                                 .font(.subheadline)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 8)
@@ -139,7 +155,7 @@ private struct JoystickControls: View {
                     }
                     if touching && enabled {
                         VStack {
-                            Text(input.direction?.accessibilityName ?? "Rest to pause")
+                            Text(input.direction?.accessibilityName ?? String(localized: "Rest to pause"))
                                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                                 .foregroundStyle(Theme.accent)
                                 .padding(.top, 12)
@@ -168,8 +184,8 @@ private struct JoystickControls: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Floating directional stick")
-        .accessibilityHint("Drag in a direction and hold to repeat. A short tap selects. Lift to stop.")
-        .accessibilityValue(enabled ? (input.direction?.accessibilityName ?? "Ready") : "Not connected")
+        .accessibilityHint(Text(movementAccessibilityHint))
+        .accessibilityValue(enabled ? (input.direction?.accessibilityName ?? String(localized: "Ready")) : String(localized: "Not connected"))
         .accessibilityIdentifier("eyesFreeStick")
         .accessibilityAction { press(.select) }
         .accessibilityActions {

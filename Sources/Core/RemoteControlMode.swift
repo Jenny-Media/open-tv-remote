@@ -5,11 +5,11 @@ enum RemoteControlMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .standard: "Directional pad"
-        case .keyboard: "Keyboard"
-        case .keypad: "Number pad"
-        case .eyesFree: "Eyes-free"
-        case .cursor: "Cursor"
+        case .standard: String(localized: "Directional pad")
+        case .keyboard: String(localized: "Keyboard")
+        case .keypad: String(localized: "Number pad")
+        case .eyesFree: String(localized: "Eyes-free")
+        case .cursor: String(localized: "Cursor")
         }
     }
     var symbol: String {

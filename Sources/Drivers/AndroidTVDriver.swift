@@ -180,7 +180,7 @@ final class AndroidTVDriver: TVDriver {
             guard let self, self.pairing != nil else { return }
             self.pairing = nil
             if !self.device.isPaired {
-                self.state = .failed("Pairing was interrupted. \(Self.describe(error))")
+                self.state = .failed(String(localized: "Pairing was interrupted. \(Self.describe(error))"))
             }
         }
         pairing = channel
@@ -204,13 +204,13 @@ final class AndroidTVDriver: TVDriver {
             if status == 402 {
                 // The TV discards a code after one failed attempt; ask for a fresh one,
                 // keeping the prompt up so the sheet doesn't close and reopen.
-                let message = "That code didn't work. Your TV is showing a new one."
+                let message = String(localized: "That code didn't work. Your TV is showing a new one.")
                 nextPairingError = message
                 state = .pairing(.enterCode(length: 6, error: message))
                 openPairingChannel()
                 return
             }
-            state = .failed("The TV declined pairing (status \(status)).")
+            state = .failed(String(localized: "The TV declined pairing (status \(status))."))
             return
         }
         // Hexadecimal code, 6 symbols, we are the input side.
@@ -247,14 +247,14 @@ final class AndroidTVDriver: TVDriver {
 
     func submitPairingCode(_ raw: String) {
         guard let codeBytes = AndroidTVPairingCode.bytes(from: raw) else {
-            state = .pairing(.enterCode(length: 6, error: "Codes are 6 characters: 0–9 and A–F."))
+            state = .pairing(.enterCode(length: 6, error: String(localized: "Codes are 6 characters: 0–9 and A–F.")))
             return
         }
         guard let serverCert = pairing?.peerCertificate,
               let identity = try? ClientIdentity.loadOrCreate(),
               let client = ClientIdentity.rsaComponents(of: identity.certificate),
               let server = ClientIdentity.rsaComponents(of: serverCert) else {
-            state = .failed("Lost the pairing connection. Start pairing again.")
+            state = .failed(String(localized: "Lost the pairing connection. Start pairing again."))
             return
         }
         var hash = SHA256()
@@ -266,7 +266,7 @@ final class AndroidTVDriver: TVDriver {
         let secret = Array(hash.finalize())
         // The first byte of the code is a checksum: catches typos without a round trip.
         guard secret[0] == codeBytes[0] else {
-            state = .pairing(.enterCode(length: 6, error: "That code doesn't match. Check the TV and try again."))
+            state = .pairing(.enterCode(length: 6, error: String(localized: "That code doesn't match. Check the TV and try again.")))
             return
         }
         state = .pairing(.verifying)
@@ -354,12 +354,12 @@ final class AndroidTVDriver: TVDriver {
     }
 
     private static func describe(_ error: NWError?) -> String {
-        guard let error else { return "The TV closed the connection." }
+        guard let error else { return String(localized: "The TV closed the connection.") }
         switch error {
-        case .posix(let code) where code == .ECONNREFUSED: return "The TV refused the connection."
+        case .posix(let code) where code == .ECONNREFUSED: return String(localized: "The TV refused the connection.")
         case .posix(let code) where code == .ETIMEDOUT || code == .EHOSTUNREACH || code == .EHOSTDOWN:
-            return "Couldn't reach the TV. Is it on and on the same Wi-Fi?"
-        default: return "Couldn't connect to the TV."
+            return String(localized: "Couldn't reach the TV. Is it on and connected to the same local network?")
+        default: return String(localized: "Couldn't connect to the TV.")
         }
     }
 

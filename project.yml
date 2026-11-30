@@ -9,6 +9,7 @@ configs:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    SWIFT_EMIT_LOC_STRINGS: YES
     DEVELOPMENT_TEAM: 5736QK4NZX
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "1.5.0"
@@ -46,7 +47,7 @@ targets:
           - fetch
         LSApplicationCategoryType: public.app-category.utilities
         ITSAppUsesNonExemptEncryption: false
-        NSLocalNetworkUsageDescription: Just a TV Remote talks to TVs on your Wi-Fi network so it can control them.
+        NSLocalNetworkUsageDescription: Just a TV Remote uses your local network to find and control your TVs.
         NSBonjourServices:
           - _androidtvremote2._tcp
         NSAppTransportSecurity:

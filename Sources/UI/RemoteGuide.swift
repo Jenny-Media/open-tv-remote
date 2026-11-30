@@ -8,10 +8,10 @@ struct RemoteGuide: View {
             guideRow("Switch controls", symbol: RemoteControlMode.standard.symbol,
                      text: "Use the switcher between Back and Home to choose Directional pad, Keyboard, Number pad or Eyes-free.")
             guideRow("Use the joystick", symbol: RemoteControlMode.eyesFree.symbol,
-                     text: "Drag from anywhere on the pad to move. Tap for OK or hold in a direction to repeat.")
+                     text: joystickInstructions)
             if showsCursor {
                 guideRow("Use the cursor", symbol: RemoteControlMode.cursor.symbol,
-                         text: "Drag to move the pointer and tap to click. Use the strip beside the pad to scroll.")
+                         text: cursorInstructions)
             }
             guideRow("Open a TV app", symbol: "square.grid.2x2",
                      text: tvAppsInstructions)
@@ -22,7 +22,23 @@ struct RemoteGuide: View {
         #endif
     }
 
-    private var tvAppsInstructions: String {
+    private var joystickInstructions: LocalizedStringResource {
+        #if os(macOS)
+        "Click and drag from anywhere on the pad to move. Hold in that direction to repeat, then release to stop. Click for OK."
+        #else
+        "Drag from anywhere on the pad to move. Tap for OK or hold in a direction to repeat."
+        #endif
+    }
+
+    private var cursorInstructions: LocalizedStringResource {
+        #if os(macOS)
+        "Click and drag to move the pointer. Click to select. Drag the strip beside the pad to scroll."
+        #else
+        "Drag to move the pointer and tap to click. Use the strip beside the pad to scroll."
+        #endif
+    }
+
+    private var tvAppsInstructions: LocalizedStringResource {
         #if os(macOS)
         "Open the Watch tab and click All apps. If the tab is hidden, switch to Directional pad first."
         #else
@@ -30,7 +46,7 @@ struct RemoteGuide: View {
         #endif
     }
 
-    private func guideRow(_ title: String, symbol: String, text: String) -> some View {
+    private func guideRow(_ title: LocalizedStringResource, symbol: String, text: LocalizedStringResource) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)

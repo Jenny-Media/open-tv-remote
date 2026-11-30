@@ -13,7 +13,7 @@ enum ClientIdentity {
     enum IdentityError: LocalizedError {
         case keychain(String)
         var errorDescription: String? {
-            switch self { case .keychain(let m): "Couldn't set up this device's pairing key (\(m))." }
+            switch self { case .keychain(let m): String(localized: "Couldn't set up this device's pairing key (\(m)).") }
         }
     }
 

@@ -37,14 +37,14 @@ final class DemoDriver: TVDriver {
         if DemoMode.guideTestProfile != nil, code == "123456" {
             state = .connected
         } else {
-            state = .pairing(.enterCode(length: 6, error: "Incorrect pairing code."))
+            state = .pairing(.enterCode(length: 6, error: String(localized: "Incorrect pairing code.")))
         }
     }
     func disconnect() {
         delayedConnection?.cancel()
         delayedConnection = nil
     }
-    func supports(_ key: RemoteKey) -> Bool { true }
+    func supports(_ key: RemoteKey) -> Bool { device.brand != .lg || key != .powerOff }
     var typesLive: Bool { !UserDefaults.standard.bool(forKey: "demoBufferedKeyboard") }
     var supportsCursor: Bool { device.brand == .lg }
     func send(_ key: RemoteKey) {}

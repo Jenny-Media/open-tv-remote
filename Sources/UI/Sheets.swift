@@ -16,12 +16,12 @@ struct PairingSheet: View {
                     case .pairing(.enterCode(let length, _)):
                         enterCode(length: length)
                     case .pairing(.verifying):
-                        waiting(title: "Checking the code…", message: " ")
+                        waiting(title: "Checking the code…")
                     case .pairing(.acceptOnTV):
                         waiting(title: "Check your TV",
                                 message: "Use your TV remote to approve the pairing request on the TV screen.")
                     default:
-                        waiting(title: "Talking to your TV…", message: " ")
+                        waiting(title: "Talking to your TV…")
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -68,7 +68,9 @@ struct PairingSheet: View {
     private func enterCode(length: Int) -> some View {
         VStack(spacing: 18) {
             Image(systemName: "tv.badge.wifi").font(.system(size: 34, weight: .semibold)).foregroundStyle(Theme.accent)
-            Text("Enter the code on your TV").font(.system(size: 22, weight: .bold, design: .rounded))
+            Text("Enter the code shown on your TV")
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .multilineTextAlignment(.center)
             ZStack {
                 TextField("", text: $code)
                     .focused($fieldFocused)
@@ -113,11 +115,13 @@ struct PairingSheet: View {
         .onChange(of: pairingError) { _, _ in code = "" }
     }
 
-    private func waiting(title: String, message: String) -> some View {
+    private func waiting(title: LocalizedStringResource, message: LocalizedStringResource? = nil) -> some View {
         VStack(spacing: 16) {
             ProgressView().controlSize(.large).padding(.bottom, 6)
-            Text(title).font(.system(size: 22, weight: .bold, design: .rounded))
-            Text(message).font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+            Text(title).font(.system(size: 22, weight: .bold, design: .rounded)).multilineTextAlignment(.center)
+            if let message {
+                Text(message).font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+            }
         }
         .padding(.top, 20)
     }
@@ -274,7 +278,7 @@ struct KeyboardSheet: View {
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.well))
                 KeyCap(shape: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous),
                        enabled: usesPadDraft ? !model.typed.isEmpty : model.canSendTVDelete,
-                       accessibilityLabel: usesPadDraft ? "Delete draft character" : "Delete on TV",
+                       accessibilityLabel: usesPadDraft ? String(localized: "Delete draft character") : String(localized: "Delete on TV"),
                        repeatAction: repeatDelete, repeatRequiresCurrentConnection: !usesPadDraft) {
                     if continuesPadEditing { model.typeDelete() }
                     else { model.press(.backspace) }

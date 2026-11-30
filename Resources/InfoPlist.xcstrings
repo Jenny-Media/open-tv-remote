@@ -1,0 +1,53 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSLocalNetworkUsageDescription": {
+      "comment": "Explains why the OS is asking for local-network permission.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Just a TV Remote nutzt dein lokales Netzwerk, um deine Fernseher zu finden und zu steuern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Just a TV Remote uses your local network to find and control your TVs."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Just a TV Remote usa tu red local para buscar y controlar tus televisores."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Just a TV Remote は、テレビを探して操作するためにローカルネットワークを使用します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Just a TV Remote는 로컬 네트워크를 사용해 TV를 찾고 조작합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Just a TV Remote 使用本地网络查找并控制你的电视。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Just a TV Remote 使用區域網路尋找並控制你的電視。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
