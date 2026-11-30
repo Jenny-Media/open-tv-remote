@@ -27,7 +27,7 @@ p{max-width:65ch}
 .muted{color:var(--muted)}
 .hero{display:grid;align-items:stretch;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);border:1px solid var(--border);border-radius:24px;background:var(--card);overflow:hidden}
 .hero-copy{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:18px;padding:clamp(24px,4vw,62px)}
-.hero-copy h1{max-width:8.5ch}
+.hero-copy h1{font-size:clamp(2.25rem,4.35vw,4.35rem)}
 .product{display:flex;align-items:center;gap:13px;font-size:1.08rem;font-weight:720;line-height:1.25}
 .product img{width:48px;height:48px;border-radius:12px}
 .product small{display:block;color:var(--muted);margin-top:4px;font-size:.875rem;font-weight:570}
@@ -68,5 +68,5 @@ figcaption{color:var(--muted);font-size:.875rem;text-align:center}
 footer{border-block-start:1px solid var(--border);padding-block:24px 32px;color:var(--muted)}
 .footer-inner{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:15px}
 .footer-links{display:flex;flex-wrap:wrap;gap:12px 19px;font-size:.93rem}
-@media(max-width:860px){.shell,.page{width:calc(100% - 40px)}.hero{grid-template-columns:1fr}.hero-copy h1{max-width:16ch}.hero-art{border-inline-start-width:0;border-block-start-width:1px}.hero-art img{width:min(100%,540px)}}
-@media(max-width:590px){.shell,.page{width:calc(100% - 32px)}main{padding-block:32px 54px}.nav{flex-wrap:wrap;gap:8px;padding-block:12px;min-height:unset}.nav-controls{gap:15px;flex-wrap:wrap;font-size:.93rem}.hero-copy{gap:15px}.hero-copy h1{max-width:10ch}.device-grid,.workflow{grid-template-columns:1fr;gap:16px}.device-preview{min-height:235px;padding:16px}.device-preview img{height:206px}.device-body{padding:19px}}
+@media(max-width:860px){.shell,.page{width:calc(100% - 40px)}.hero{grid-template-columns:1fr}.hero-copy h1{font-size:clamp(2.25rem,8.7vw,4.35rem)}.hero-art{border-inline-start-width:0;border-block-start-width:1px}.hero-art img{width:min(100%,540px)}}
+@media(max-width:590px){.shell,.page{width:calc(100% - 32px)}main{padding-block:32px 54px}.nav{flex-wrap:wrap;gap:8px;padding-block:12px;min-height:unset}.nav-controls{gap:15px;flex-wrap:wrap;font-size:.93rem}.hero-copy{gap:15px}.device-grid,.workflow{grid-template-columns:1fr;gap:16px}.device-preview{min-height:235px;padding:16px}.device-preview img{height:206px}.device-body{padding:19px}}

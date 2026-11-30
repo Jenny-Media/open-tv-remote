@@ -75,7 +75,7 @@ page("/", "Overview", "A free TV remote for iPhone, iPhone Duo, and iPad. Contro
           <img src="/assets/favicon.png" width="48" height="48" alt="">
           <div>Just a TV Remote<small>iPhone · iPhone Duo · iPad</small></div>
         </div>
-        <h1 id="hero-title">Control your TV.</h1>
+        <h1 id="hero-title">TV remote on your phone.</h1>
         <p class="lede">Navigate, type, and control playback from the device already in your hand. Free, with no ads or subscriptions.</p>
         <a class="buy" href="{STORE}"><img src="/assets/app-store-badge.svg" width="144" height="48" alt="Download on the App Store"></a>
       </div>
