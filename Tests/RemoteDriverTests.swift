@@ -31,14 +31,20 @@ private func waitUntil(_ condition: () -> Bool) async {
 @Suite("Interactive transport ordering and recovery", .serialized)
 @MainActor
 struct RemoteDriverTests {
-    @Test func samsungDenialExplainsBothSettingsRoutes() throws {
+    @Test(arguments: [true, false], [nil, "Saved Remote"] as [String?])
+    func samsungDenialExplainsSettingsRoutesAndNamesTheRejectedClient(prompting: Bool, savedName: String?) throws {
         LocalWebSocket.instances = []
-        let device = TVDevice(name: "Samsung", brand: .samsung, host: "192.0.2.40")
+        let device = TVDevice(name: "Samsung", brand: .samsung, host: "192.0.2.40",
+                              token: "old-token", samsungClientName: savedName)
         let driver = SamsungDriver(device: device)
         defer { driver.disconnect() }
-        driver.pair()
+        if prompting { driver.pair() }
+        else { driver.connect() }
 
         let socket = try #require(LocalWebSocket.instances.last)
+        let clientName = prompting ? AppBranding.name : (savedName ?? "Remote Lab")
+        let query = URLComponents(url: socket.url, resolvingAgainstBaseURL: false)?.queryItems
+        #expect(query?.first { $0.name == "name" }?.value == Data(clientName.utf8).base64EncodedString())
         socket.onText?("{\"event\":\"ms.channel.unauthorized\"}")
         guard case .failed(let message) = driver.state else {
             Issue.record("Expected Samsung to show recovery instructions")
@@ -47,6 +53,9 @@ struct RemoteDriverTests {
         #expect(message.contains("All Settings if available"))
         #expect(message.contains("Device Connection Manager under General, Connection or Connections"))
         #expect(message.contains("may be inside External Device Manager"))
+        #expect(message.contains("look for “\(clientName)” and choose Allow"))
+        #expect(driver.device.token == nil)
+        #expect(driver.device.samsungClientName == nil)
     }
 
     @Test(arguments: ["legacy-token", ""])
@@ -324,6 +333,7 @@ struct RemoteDriverTests {
             #expect(message.contains("blocking remote apps"))
             #expect(message.contains("Enabled under Control by mobile apps if available"))
             #expect(message.contains("Network access under Control by mobile apps or External Control and choose Default"))
+            #expect(message.contains("If your local network uses public IP addresses, choose Permissive in the older Network access menu"))
         } else { Issue.record("The current connection failure was hidden by input cancellation") }
         sender.stop()
         driver.disconnect()

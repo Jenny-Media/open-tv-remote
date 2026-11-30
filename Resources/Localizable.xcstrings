@@ -9049,42 +9049,42 @@
         }
       }
     },
-    "The TV denied access. Open Settings on your TV, then All Settings if available. Look for Device Connection Manager under General, Connection or Connections. It may be inside External Device Manager. In the device list, select your device and choose Allow.": {
+    "The TV denied access. Open Settings on your TV, then All Settings if available. Look for Device Connection Manager under General, Connection or Connections. It may be inside External Device Manager. In the device list, look for “%@” and choose Allow.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Der Fernseher hat den Zugriff verweigert. Öffne am Fernseher die „Einstellungen“ und dann „Alle Einstellungen“, falls verfügbar. Suche unter „Allgemein“, „Verbindung“ oder „Verbindungen“ nach dem „Geräteverbindungsmanager“. Er kann unter „Externe Geräteverwaltung“ stehen. Wähle dein Gerät in der Geräteliste aus und bestätige mit „Zulassen“."
+            "value": "Der Fernseher hat den Zugriff verweigert. Öffne am Fernseher die „Einstellungen“ und dann „Alle Einstellungen“, falls verfügbar. Suche unter „Allgemein“, „Verbindung“ oder „Verbindungen“ nach dem „Geräteverbindungsmanager“. Er kann unter „Externe Geräteverwaltung“ stehen. Suche in der Geräteliste nach „%@“ und wähle „Zulassen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "El televisor denegó el acceso. Abre los ajustes del televisor y entra en Todas las configuraciones o Todos los ajustes si aparece esa opción. Busca el Administrador de conexión de dispositivos en General, Conexión o Conexiones. Puede estar dentro del Administrador de dispositivos externos. En la lista de dispositivos, selecciona el tuyo y elige Permitir."
+            "value": "El televisor denegó el acceso. Abre los ajustes del televisor y entra en Todas las configuraciones o Todos los ajustes si aparece esa opción. Busca el Administrador de conexión de dispositivos en General, Conexión o Conexiones. Puede estar dentro del Administrador de dispositivos externos. Busca «%@» en la lista de dispositivos y elige Permitir."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "テレビがアクセスを拒否しました。テレビの「設定」を開き、「すべての設定」があれば選びます。「一般」または「接続」で「機器接続マネージャー」を探してください。「外部機器マネージャー」の中にある場合もあります。機器の一覧で該当する機器を選び、接続を許可してください。"
+            "value": "テレビがアクセスを拒否しました。テレビの「設定」を開き、「すべての設定」があれば選びます。「一般」または「接続」で「機器接続マネージャー」を探してください。「外部機器マネージャー」の中にある場合もあります。機器の一覧で「%@」を探し、接続を許可してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "TV에서 접근을 거부했어요. TV에서 설정을 열고 전체 설정이 있으면 선택하세요. 일반 또는 연결에서 기기 연결 관리자를 찾으세요. 모델에 따라 외부 기기 관리 안에 있을 수 있어요. 기기 목록에서 해당 기기를 선택한 다음 허용을 누르세요."
+            "value": "TV에서 접근을 거부했어요. TV에서 설정을 열고 전체 설정이 있으면 선택하세요. 일반 또는 연결에서 기기 연결 관리자를 찾으세요. 모델에 따라 외부 기기 관리 안에 있을 수 있어요. 기기 목록에서 이름이 ‘%@’인 항목을 찾아 허용을 누르세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "电视拒绝了访问请求。请打开电视的“设置”，若有“所有设置”，请先打开。在“通用”或“连接”下找到“设备连接管理器”。它可能位于“外部设备管理器”中。在设备列表中选中你的设备，然后选择“允许”。"
+            "value": "电视拒绝了访问请求。请打开电视的“设置”，若有“所有设置”，请先打开。在“通用”或“连接”下找到“设备连接管理器”。它可能位于“外部设备管理器”中。在设备列表中找到“%@”，然后选择“允许”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "電視拒絕了存取要求。請開啟電視的「設定」，若有「所有設定」，請先開啟。在「一般」或「連線」下尋找「裝置連接管理員」。它也可能位於「外部裝置管理員」中。到「裝置列表」選取你的裝置，再選擇「允許」。"
+            "value": "電視拒絕了存取要求。請開啟電視的「設定」，若有「所有設定」，請先開啟。在「一般」或「連線」下尋找「裝置連接管理員」。它也可能位於「外部裝置管理員」中。在「裝置列表」中找到「%@」，再選擇「允許」。"
           }
         }
       }
@@ -10369,42 +10369,42 @@
         }
       }
     },
-    "Your Roku is blocking remote apps. On your Roku, go to Settings → System → Advanced system settings. Choose Enabled under Control by mobile apps if available. Otherwise, open Network access under Control by mobile apps or External Control and choose Default.": {
+    "Your Roku is blocking remote apps. On your Roku, go to Settings → System → Advanced system settings. Choose Enabled under Control by mobile apps if available. Otherwise, open Network access under Control by mobile apps or External Control and choose Default. If your local network uses public IP addresses, choose Permissive in the older Network access menu.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne auf dem Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“. Wähle unter „Steuerung durch mobile Apps“ die Option „Aktiviert“, falls sie angezeigt wird. Öffne sonst in diesem Menü oder unter „Externe Steuerung“ den „Netzwerkzugriff“ und wähle „Standard“ (Default)."
+            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne auf dem Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“. Wähle unter „Steuerung durch mobile Apps“ die Option „Aktiviert“, falls sie angezeigt wird. Öffne sonst in diesem Menü oder unter „Externe Steuerung“ den „Netzwerkzugriff“ und wähle „Standard“ (Default). Wenn dein lokales Netzwerk öffentliche IP-Adressen verwendet, wähle im älteren Menü „Netzwerkzugriff“ die Option „Permissive“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tu Roku está bloqueando las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema. En Control mediante apps móviles, elige Habilitado (Enabled) si aparece. Si no aparece, abre Acceso a la red en ese menú o en Control externo y selecciona Predeterminado (Default)."
+            "value": "Tu Roku está bloqueando las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada o Configuración avanzada del sistema. En Control mediante apps móviles, elige Habilitado (Enabled) si aparece. Si no aparece, abre Acceso a la red en ese menú o en Control externo y elige Predeterminada o Predeterminado (Default). Si tu red local usa direcciones IP públicas, elige Permisiva o Permisivo (Permissive) en el menú de Acceso a la red de las versiones anteriores."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「Settings」→「System」→「Advanced system settings」を開きます。「Control by mobile apps」に「Enabled」があれば選んでください。なければ、同じメニューか「External Control」から「Network access」を開き、「Default」を選びます。"
+            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「Settings」→「System」→「Advanced system settings」を開きます。「Control by mobile apps」に「Enabled」があれば選んでください。なければ、同じメニューか「External Control」から「Network access」を開き、「Default」を選びます。ローカルネットワークでグローバル IP アドレスを使っている場合は、旧バージョンの「Network access」で「Permissive」を選んでください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku에서 Settings → System → Advanced system settings를 여세요. Control by mobile apps에 Enabled가 있다면 선택하세요. 없다면 같은 메뉴 또는 External Control에서 Network access를 열고 Default를 선택하세요."
+            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku에서 Settings → System → Advanced system settings를 여세요. Control by mobile apps에 Enabled가 있다면 선택하세요. 없다면 같은 메뉴 또는 External Control에서 Network access를 열고 Default를 선택하세요. 로컬 네트워크에서 공인 IP 주소를 쓰는 경우에는 이전 버전의 Network access 메뉴에서 Permissive를 선택하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 阻止了遥控 App。请在 Roku 上打开“Settings”→“System”→“Advanced system settings”。如果“Control by mobile apps”中有“Enabled”，请选择它。否则，在同一菜单或“External Control”中打开“Network access”，再选择“Default”。"
+            "value": "Roku 阻止了遥控 App。请在 Roku 上打开“Settings”→“System”→“Advanced system settings”。如果“Control by mobile apps”中有“Enabled”，请选择它。否则，在同一菜单或“External Control”中打开“Network access”，再选择“Default”。如果本地网络使用公网 IP 地址，请在旧版“Network access”菜单中选择“Permissive”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 封鎖了遙控 App。請在 Roku 上開啟「Settings」→「System」→「Advanced system settings」。若「Control by mobile apps」中有「Enabled」，請選取它。否則，在同一個選單或「External Control」中開啟「Network access」，再選擇「Default」。"
+            "value": "Roku 封鎖了遙控 App。請在 Roku 上開啟「Settings」→「System」→「Advanced system settings」。若「Control by mobile apps」中有「Enabled」，請選取它。否則，在同一個選單或「External Control」中開啟「Network access」，再選擇「Default」。如果區域網路使用公用 IP 位址，請在舊版的「Network access」選單中選擇「Permissive」。"
           }
         }
       }
