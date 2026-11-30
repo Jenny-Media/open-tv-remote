@@ -77,19 +77,19 @@ final class JoystickUITests: XCTestCase {
     func testLocalizedPairingRemoteAndEnglishFallback() {
         let locales = [
             (language: "es", locale: "es_MX", pair: "Vincular", code: "Código de vinculación",
-             connected: "Conectado", guide: "Cómo usar el control remoto"),
+             connected: "Conectado", guide: "Cómo usar el control remoto", eyesFree: "Sin mirar", ready: "Listo"),
             (language: "ja", locale: "ja_JP", pair: "ペアリング", code: "ペアリングコード",
-             connected: "接続済み", guide: "リモコンの使い方"),
+             connected: "接続済み", guide: "リモコンの使い方", eyesFree: "画面を見ずに操作", ready: "準備完了"),
             (language: "ko", locale: "ko_KR", pair: "페어링", code: "페어링 코드",
-             connected: "연결됨", guide: "리모컨 사용법"),
+             connected: "연결됨", guide: "리모컨 사용법", eyesFree: "보지 않고 조작", ready: "준비 완료"),
             (language: "de", locale: "de_DE", pair: "Koppeln", code: "Kopplungscode",
-             connected: "Verbunden", guide: "So nutzt du die Fernbedienung"),
+             connected: "Verbunden", guide: "So nutzt du die Fernbedienung", eyesFree: "Ohne Hinsehen", ready: "Bereit"),
             (language: "zh-Hans", locale: "zh_CN", pair: "配对", code: "配对代码",
-             connected: "已连接", guide: "遥控器使用指南"),
+             connected: "已连接", guide: "遥控器使用指南", eyesFree: "免看屏幕", ready: "就绪"),
             (language: "zh-Hant", locale: "zh_TW", pair: "配對", code: "配對代碼",
-             connected: "已連線", guide: "遙控器使用說明"),
+             connected: "已連線", guide: "遙控器使用說明", eyesFree: "免看螢幕", ready: "就緒"),
             (language: "fr", locale: "fr_FR", pair: "Pair", code: "Pairing code",
-             connected: "Connected", guide: "How to use the remote"),
+             connected: "Connected", guide: "How to use the remote", eyesFree: "Eyes-free", ready: "Ready"),
         ]
         for entry in locales {
             XCTContext.runActivity(named: entry.language) { _ in
@@ -120,6 +120,11 @@ final class JoystickUITests: XCTestCase {
                 captureKeyboard("Remote \(entry.language)")
                 ok.tap()
                 XCTAssertEqual(keyboardLog.label, "1:OK")
+
+                selectMode("eyesFree", title: entry.eyesFree)
+                XCTAssertTrue(stick.waitForExistence(timeout: 5))
+                XCTAssertEqual(stick.value as? String, entry.ready)
+                captureKeyboard("Joystick \(entry.language)")
             }
         }
     }

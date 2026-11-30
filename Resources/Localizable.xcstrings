@@ -1374,7 +1374,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Conectando con tu televisor. La escritura está en pausa."
+            "value": "Conectando con tu televisor. Podrás escribir cuando se conecte."
           }
         },
         "ja": {
@@ -2552,13 +2552,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滑动移动指针，轻点即为点击。使用触控区旁的滚动条滚动。"
+            "value": "在触控区滑动即可移动指针，轻点可单击。用旁边的滚动条滚动。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滑動可移動指標，點一下即可點按。使用觸控區旁的捲動列來捲動畫面。"
+            "value": "在觸控區滑動可移動指標，輕觸即可點選。使用旁邊的捲動列來捲動畫面。"
           }
         }
       }
@@ -2580,7 +2580,7 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "スワイプで移動・タップで決定"
+            "value": "指を滑らせて移動・タップで決定"
           }
         },
         "ko": {
@@ -2620,7 +2620,7 @@
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "スワイプで移動・タップでクリック"
+            "value": "指を滑らせて移動・タップでクリック"
           }
         },
         "ko": {
@@ -2632,13 +2632,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滑动移动 · 轻点点击"
+            "value": "滑动移动指针 · 轻点即可单击"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "滑動移動 · 點一下點按"
+            "value": "滑動來移動指標 · 輕觸畫面即可點選"
           }
         }
       }
@@ -5497,7 +5497,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Abre Apps del televisor y elige la que quieras abrir en tu televisor."
+            "value": "Abre «Apps del televisor» y elige la app que quieras usar en tu televisor."
           }
         },
         "ja": {
@@ -5577,7 +5577,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Abre la pestaña Ver y haz clic en Todas las apps. Si no ves la pestaña, cambia primero a Control direccional."
+            "value": "Abre la pestaña «Ver» y haz clic en «Todas las apps». Si no ves la pestaña, cambia primero a «Control direccional»."
           }
         },
         "ja": {
@@ -6498,19 +6498,19 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Listo para conectar"
+            "value": "Listo"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "接続できます"
+            "value": "準備完了"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "연결 준비 완료"
+            "value": "준비 완료"
           }
         },
         "zh-Hans": {
@@ -7522,7 +7522,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "連線階段"
+            "value": "連線"
           }
         }
       }
@@ -9357,13 +9357,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "使用“操作”移动指针或滚动。轻点两下即可点击。"
+            "value": "在“操作”中移动指针或滚动。轻点两下即可单击。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "使用「動作」移動指標或捲動。點兩下即可點按。"
+            "value": "在「動作」中移動指標或捲動。點兩下即可點選。"
           }
         }
       }
@@ -9453,37 +9453,37 @@
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Wähle zwischen „Zurück“ und „Home“ den Modus aus: Steuerkreuz, Tastatur, Ziffernblock oder „Ohne Hinsehen“."
+            "value": "Wähle mit der Leiste zwischen „Zurück“ und „Home“ einen Modus: „Steuerkreuz“, „Tastatur“, „Ziffernblock“ oder „Ohne Hinsehen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Usa el selector entre Atrás e Inicio para elegir Control direccional, Teclado, Teclado numérico o Sin mirar."
+            "value": "Usa el selector entre «Atrás» e «Inicio» para elegir «Control direccional», «Teclado», «Teclado numérico» o «Sin mirar»."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "「戻る」と「ホーム」の間にある切り替えボタンで、方向キー、キーボード、テンキー、画面を見ずに操作の各モードを選べます。"
+            "value": "「戻る」と「ホーム」の間で、「方向キー」「キーボード」「テンキー」「画面を見ずに操作」のいずれかを選びます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "뒤로와 홈 사이의 모드 선택기에서 방향키, 키보드, 숫자 키패드, 보지 않고 조작을 선택하세요."
+            "value": "‘뒤로’와 ‘홈’ 사이에서 ‘방향키’, ‘키보드’, ‘숫자 키패드’ 또는 ‘보지 않고 조작’을 선택하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "用“返回”和“主页”之间的切换栏选择方向键、键盘、数字键盘或免看屏幕模式。"
+            "value": "使用“返回”和“主页”之间的切换栏，选择“方向键”“键盘”“数字键盘”或“免看屏幕”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "使用「返回」和「主畫面」之間的切換列，選擇方向鍵、鍵盤、數字鍵盤或免看螢幕模式。"
+            "value": "使用「返回」和「主畫面」之間的切換列，選擇「方向鍵」、「鍵盤」、「數字鍵盤」或「免看螢幕」。"
           }
         }
       }
