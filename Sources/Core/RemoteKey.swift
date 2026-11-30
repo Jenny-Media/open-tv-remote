@@ -15,30 +15,30 @@ enum RemoteKey: Hashable, Sendable {
 
     var accessibilityName: String {
         switch self {
-        case .power: "Power"
-        case .powerOff: "Turn off"
-        case .up: "Up"
-        case .down: "Down"
-        case .left: "Left"
-        case .right: "Right"
-        case .select: "OK"
-        case .back: "Back"
-        case .home: "Home"
-        case .menu: "Menu"
-        case .info: "Info"
-        case .input: "Input"
-        case .search: "Search"
-        case .volumeUp: "Volume up"
-        case .volumeDown: "Volume down"
-        case .mute: "Mute"
-        case .channelUp: "Channel up"
-        case .channelDown: "Channel down"
-        case .playPause: "Play or pause"
-        case .rewind: "Rewind"
-        case .fastForward: "Fast forward"
-        case .backspace: "Delete"
-        case .enter: "Enter"
-        case .exit: "Exit"
+        case .power: String(localized: "Power")
+        case .powerOff: String(localized: "Turn off")
+        case .up: String(localized: "Up")
+        case .down: String(localized: "Down")
+        case .left: String(localized: "Left")
+        case .right: String(localized: "Right")
+        case .select: String(localized: "OK")
+        case .back: String(localized: "Back")
+        case .home: String(localized: "Home")
+        case .menu: String(localized: "Menu")
+        case .info: String(localized: "Info")
+        case .input: String(localized: "Input")
+        case .search: String(localized: "Search")
+        case .volumeUp: String(localized: "Volume up")
+        case .volumeDown: String(localized: "Volume down")
+        case .mute: String(localized: "Mute")
+        case .channelUp: String(localized: "Channel up")
+        case .channelDown: String(localized: "Channel down")
+        case .playPause: String(localized: "Play or pause")
+        case .rewind: String(localized: "Rewind")
+        case .fastForward: String(localized: "Fast forward")
+        case .backspace: String(localized: "Delete")
+        case .enter: String(localized: "Enter")
+        case .exit: String(localized: "Exit")
         case .digit(let n): "\(n)"
         }
     }

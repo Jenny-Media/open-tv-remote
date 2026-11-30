@@ -45,7 +45,7 @@ final class RokuDriver: TVDriver {
             guard let data else {
                 needsDeviceInfoRetry = true
                 if state == .connecting {
-                    state = .failed("Couldn't reach the Roku. Is it on and on the same Wi-Fi?")
+                    state = .failed(String(localized: "Couldn't reach the Roku. Is it on and connected to the same local network?"))
                 }
                 retryDeviceInfoIfReachable()
                 return
@@ -160,9 +160,9 @@ final class RokuDriver: TVDriver {
                 if self.state != .connected { self.state = .connected }
                 self.retryDeviceInfoIfReachable()
             case 403?:
-                self.state = .failed("Your Roku is blocking remote apps. On the Roku, go to Settings → System → Advanced system settings → Control by mobile apps and set Network access to Default or Permissive.")
+                self.state = .failed(String(localized: "Your Roku is blocking remote apps. On the Roku, go to Settings → System → Advanced system settings → Control by mobile apps and set Network access to Default or Permissive."))
             case nil:
-                self.state = .failed("Couldn't reach the Roku.")
+                self.state = .failed(String(localized: "Couldn't reach the Roku."))
             default:
                 break
             }

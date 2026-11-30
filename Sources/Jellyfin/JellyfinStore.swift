@@ -139,7 +139,7 @@ final class JellyfinStore {
                     state = try await api.quickConnectState(secret: state.secret)
                 }
                 guard state.authenticated else {
-                    if !Task.isCancelled { signInError = "The code expired. Try again." }
+                    if !Task.isCancelled { signInError = String(localized: "The code expired. Try again.") }
                     quickConnectCode = nil
                     return
                 }
@@ -274,11 +274,11 @@ final class JellyfinStore {
             let app = tv.flatMap { Self.launchApp(for: $0.brand) }
             if target(for: tv)?.nowPlaying == nil {
                 guard let tv, let app else {
-                    playStatus = .failed("Open Jellyfin on your TV, then try again.")
+                    playStatus = .failed(String(localized: "Open Jellyfin on your TV, then try again."))
                     return
                 }
                 guard launch(app) else {
-                    playStatus = .failed("\(tv.name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself.")
+                    playStatus = .failed(String(localized: "\(tv.name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself."))
                     return
                 }
                 playStatus = .openingApp
@@ -315,9 +315,9 @@ final class JellyfinStore {
             if let lastError {
                 playStatus = .failed(lastError.localizedDescription)
             } else if lastSent == nil {
-                playStatus = .failed("Jellyfin didn't show up on the TV. Make sure it's installed and signed in.")
+                playStatus = .failed(String(localized: "Jellyfin didn't show up on the TV. Make sure it's installed and signed in."))
             } else {
-                playStatus = .failed("Jellyfin on the TV didn't start \(name). Open Jellyfin on the TV, then try again.")
+                playStatus = .failed(String(localized: "Jellyfin on the TV didn't start \(name). Open Jellyfin on the TV, then try again."))
             }
         }
     }

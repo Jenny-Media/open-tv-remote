@@ -74,6 +74,45 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Pairing code"].waitForExistence(timeout: 5))
     }
 
+    func testPairingAndRemoteInEachSupportedLanguage() {
+        let locales = [
+            (language: "es", locale: "es_MX", pair: "Vincular", code: "Código de vinculación", connected: "Conectado"),
+            (language: "ja", locale: "ja_JP", pair: "ペアリング", code: "ペアリングコード", connected: "接続済み"),
+            (language: "ko", locale: "ko_KR", pair: "페어링", code: "페어링 코드", connected: "연결됨"),
+            (language: "de", locale: "de_DE", pair: "Koppeln", code: "Kopplungscode", connected: "Verbunden"),
+            (language: "zh-Hans", locale: "zh_CN", pair: "配对", code: "配对代码", connected: "已连接"),
+            (language: "zh-Hant", locale: "zh_TW", pair: "配對", code: "配對代碼", connected: "已連線"),
+        ]
+        for entry in locales {
+            XCTContext.runActivity(named: entry.language) { _ in
+                launch(openMode: false, additionalArguments: [
+                    "-AppleLanguages", "(\(entry.language))", "-AppleLocale", entry.locale,
+                    "-padMode", "standard", "-demoUnpaired", "YES",
+                    "-demoGuideTestProfile", UUID().uuidString,
+                ])
+                defer { app.terminate() }
+
+                let pair = app.buttons[entry.pair]
+                XCTAssertTrue(pair.waitForExistence(timeout: 5))
+                pair.tap()
+                let code = app.textFields[entry.code]
+                XCTAssertTrue(code.waitForExistence(timeout: 5))
+                captureKeyboard("Pairing \(entry.language)")
+                code.typeText("123456")
+
+                let skip = app.buttons["skipRemoteGuide"]
+                XCTAssertTrue(skip.waitForExistence(timeout: 5))
+                skip.tap()
+                XCTAssertTrue(app.staticTexts[entry.connected].waitForExistence(timeout: 5))
+                let ok = app.buttons["OK"]
+                XCTAssertTrue(ok.isHittable)
+                captureKeyboard("Remote \(entry.language)")
+                ok.tap()
+                XCTAssertEqual(keyboardLog.label, "1:OK")
+            }
+        }
+    }
+
     func testCursorSettingsAreOnDemandAndTouchpadRemainsAvailable() {
         launch(openMode: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor"])
         let settings = app.buttons["lgCursorSettings"]

@@ -17,7 +17,7 @@ struct RemoteNavigationRow: View {
         .frame(height: 54 * controlScale)
     }
 
-    private func navigationButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    private func navigationButton(_ title: LocalizedStringResource, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 19 * controlScale, weight: .semibold))
@@ -27,7 +27,7 @@ struct RemoteNavigationRow: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel(title)
+        .accessibilityLabel(Text(title))
     }
 }
 
@@ -74,7 +74,7 @@ private struct RemoteModePicker: View {
                 .menuIndicator(.visible)
                 .buttonStyle(.plain)
                 .padding(.horizontal, 8)
-                .accessibilityLabel("Control mode, " + selection.title)
+                .accessibilityLabel("Control mode, \(selection.title)")
                 .accessibilityIdentifier("remoteModePicker")
             }
         }

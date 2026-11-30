@@ -22,7 +22,7 @@ struct RemoteGuide: View {
         #endif
     }
 
-    private var tvAppsInstructions: String {
+    private var tvAppsInstructions: LocalizedStringResource {
         #if os(macOS)
         "Open the Watch tab and click All apps. If the tab is hidden, switch to Directional pad first."
         #else
@@ -30,7 +30,7 @@ struct RemoteGuide: View {
         #endif
     }
 
-    private func guideRow(_ title: String, symbol: String, text: String) -> some View {
+    private func guideRow(_ title: LocalizedStringResource, symbol: String, text: LocalizedStringResource) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)

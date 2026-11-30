@@ -245,16 +245,16 @@ private struct CursorControls: View {
     }
 
     private var status: String {
-        if !enabled { return "Choose or reconnect to your TV above." }
-        if sender.unavailable { return "Cursor not ready. Try again, or reconnect above." }
+        if !enabled { return String(localized: "Choose or reconnect to your TV above.") }
+        if sender.unavailable { return String(localized: "Cursor not ready. Try again, or reconnect above.") }
         return scrollHint
     }
 
     private var scrollHint: String {
         #if os(iOS)
-        return "Scroll with two fingers or the side strip"
+        return String(localized: "Scroll with two fingers or the side strip")
         #else
-        return "Drag the side strip to scroll"
+        return String(localized: "Drag the side strip to scroll")
         #endif
     }
 
@@ -303,7 +303,7 @@ private struct CursorControls: View {
         .multilineTextAlignment(.center)
     }
 
-    private func action(_ title: String, symbol: String, command: CursorCommand) -> some View {
+    private func action(_ title: LocalizedStringKey, symbol: String, command: CursorCommand) -> some View {
         Button {
             press(command)
         } label: {
@@ -436,17 +436,17 @@ private struct CursorTouchpad: UIViewRepresentable {
         for recognizer in [move, scroll, tap] { view.addGestureRecognizer(recognizer) }
         view.isAccessibilityElement = true
         view.accessibilityTraits = .button
-        view.accessibilityLabel = "LG cursor touchpad"
-        view.accessibilityHint = "Use Actions to move the pointer or scroll. Double-tap to click."
+        view.accessibilityLabel = String(localized: "LG cursor touchpad")
+        view.accessibilityHint = String(localized: "Use Actions to move the pointer or scroll. Double-tap to click.")
         let coordinator = context.coordinator
         view.activate = { [weak coordinator] in coordinator?.accessibleClick() ?? false }
         view.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "Move pointer up", target: coordinator, selector: #selector(Coordinator.accessibleUp(_:))),
-            UIAccessibilityCustomAction(name: "Move pointer down", target: coordinator, selector: #selector(Coordinator.accessibleDown(_:))),
-            UIAccessibilityCustomAction(name: "Move pointer left", target: coordinator, selector: #selector(Coordinator.accessibleLeft(_:))),
-            UIAccessibilityCustomAction(name: "Move pointer right", target: coordinator, selector: #selector(Coordinator.accessibleRight(_:))),
-            UIAccessibilityCustomAction(name: "Scroll up", target: coordinator, selector: #selector(Coordinator.accessibleScrollUp(_:))),
-            UIAccessibilityCustomAction(name: "Scroll down", target: coordinator, selector: #selector(Coordinator.accessibleScrollDown(_:)))
+            UIAccessibilityCustomAction(name: String(localized: "Move pointer up"), target: coordinator, selector: #selector(Coordinator.accessibleUp(_:))),
+            UIAccessibilityCustomAction(name: String(localized: "Move pointer down"), target: coordinator, selector: #selector(Coordinator.accessibleDown(_:))),
+            UIAccessibilityCustomAction(name: String(localized: "Move pointer left"), target: coordinator, selector: #selector(Coordinator.accessibleLeft(_:))),
+            UIAccessibilityCustomAction(name: String(localized: "Move pointer right"), target: coordinator, selector: #selector(Coordinator.accessibleRight(_:))),
+            UIAccessibilityCustomAction(name: String(localized: "Scroll up"), target: coordinator, selector: #selector(Coordinator.accessibleScrollUp(_:))),
+            UIAccessibilityCustomAction(name: String(localized: "Scroll down"), target: coordinator, selector: #selector(Coordinator.accessibleScrollDown(_:)))
         ]
         return view
     }

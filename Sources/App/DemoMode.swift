@@ -37,7 +37,7 @@ final class DemoDriver: TVDriver {
         if DemoMode.guideTestProfile != nil, code == "123456" {
             state = .connected
         } else {
-            state = .pairing(.enterCode(length: 6, error: "Incorrect pairing code."))
+            state = .pairing(.enterCode(length: 6, error: String(localized: "Incorrect pairing code.")))
         }
     }
     func disconnect() {

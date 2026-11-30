@@ -368,8 +368,8 @@ struct PageSwitcher: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            tab("Remote", systemImage: "av.remote", index: 0, key: "1")
-            tab("Watch", systemImage: "play.rectangle.on.rectangle", index: 1, key: "2")
+            tab(String(localized: "Remote"), systemImage: "av.remote", index: 0, key: "1")
+            tab(String(localized: "Watch"), systemImage: "play.rectangle.on.rectangle", index: 1, key: "2")
         }
         .padding(4)
         .background(Capsule().fill(Color.white.opacity(0.06)))

@@ -111,7 +111,7 @@ struct JellyfinRows: View {
         let jellyfin = model.jellyfin
         VStack(alignment: .leading, spacing: 14) {
             if !jellyfin.resume.isEmpty {
-                row("Continue watching") {
+                row(String(localized: "Continue watching")) {
                     ForEach(jellyfin.resume) { item in
                         Button {
                             Haptics.tap()
@@ -131,7 +131,7 @@ struct JellyfinRows: View {
                 }
             }
             if !jellyfin.libraries.isEmpty {
-                row("Libraries") {
+                row(String(localized: "Libraries")) {
                     ForEach(jellyfin.libraries) { library in
                         NavigationLink(value: JellyfinRoute.library(library)) {
                             Card(item: library, title: library.name, subtitle: nil, progress: nil)
@@ -223,7 +223,7 @@ private struct SessionPicker: View {
                 Button(session.title) { jellyfin.choose(session, for: model.current) }
             }
         } label: {
-            Label("Jellyfin plays on: \(target?.title ?? "choose…")", systemImage: "play.tv")
+            Label("Jellyfin plays on: \(target?.title ?? String(localized: "Choose…"))", systemImage: "play.tv")
                 .font(.footnote.weight(.semibold))
         }
         .menuStyle(.button)
@@ -384,10 +384,10 @@ private struct SeriesView: View {
         List {
             Section {
                 HStack(spacing: 10) {
-                    bigButton("Next episode", systemImage: "play.fill", filled: true) {
+                    bigButton(String(localized: "Next episode"), systemImage: "play.fill", filled: true) {
                         model.jellyfin.playNext(in: series, on: model.current) { model.launch($0) }
                     }
-                    bigButton("Shuffle", systemImage: "shuffle", filled: false) {
+                    bigButton(String(localized: "Shuffle"), systemImage: "shuffle", filled: false) {
                         model.jellyfin.shuffle(series, on: model.current) { model.launch($0) }
                     }
                 }
@@ -470,7 +470,7 @@ struct JellyfinPinnedGrid: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Pinned")
+            SectionTitle(String(localized: "Pinned"))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 14)], spacing: 16) {
                 ForEach(model.jellyfin.pins) { Poster(item: $0) }
             }
@@ -565,9 +565,9 @@ struct JellyfinStatusBar: View {
         Group {
             switch jellyfin.playStatus {
             case .idle: EmptyView()
-            case .openingApp: banner("Opening Jellyfin on the TV…", progress: true)
-            case .starting(let name): banner("Starting \(name)…", progress: true)
-            case .sent(let name): banner("Playing \(name)", progress: false)
+            case .openingApp: banner(String(localized: "Opening Jellyfin on the TV…"), progress: true)
+            case .starting(let name): banner(String(localized: "Starting \(name)…"), progress: true)
+            case .sent(let name): banner(String(localized: "Playing \(name)"), progress: false)
             case .failed(let message): banner(message, progress: false, color: Theme.power)
             }
         }

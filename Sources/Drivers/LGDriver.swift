@@ -81,9 +81,9 @@ final class LGDriver: TVDriver {
             } else if self.state == .connected {
                 self.state = .idle
             } else if case .pairing = self.state {
-                self.state = .failed("The TV didn't accept the connection.")
+                self.state = .failed(String(localized: "The TV didn't accept the connection."))
             } else {
-                self.state = .failed("Couldn't reach the TV. Is it on and on the same Wi-Fi?")
+                self.state = .failed(String(localized: "Couldn't reach the TV. Is it on and connected to the same local network?"))
             }
         }
         socket = ws
@@ -139,7 +139,7 @@ final class LGDriver: TVDriver {
             }
             socket?.close()
             socket = nil
-            state = .failed("The TV rejected the connection. Try pairing again.")
+            state = .failed(String(localized: "The TV rejected the connection. Try pairing again."))
             return false
         default:
             return false
