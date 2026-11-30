@@ -1164,6 +1164,86 @@
         }
       }
     },
+    "Click and drag to move the pointer. Click to select. Drag the strip beside the pad to scroll.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klicke und ziehe, um den Zeiger zu bewegen. Klicke zum Auswählen. Ziehe die Leiste neben dem Feld, um zu scrollen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Haz clic y arrastra para mover el puntero. Haz clic para seleccionar. Arrastra la barra junto al panel para desplazarte."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "クリックしたままドラッグするとポインタが移動します。選択するにはクリックします。スクロールするには、パッドの横のバーをドラッグします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "클릭한 채 드래그하면 포인터가 움직여요. 클릭하면 선택할 수 있어요. 스크롤하려면 패드 옆의 막대를 드래그하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住并拖动可移动指针。单击可选择。拖动触控区旁的滚动条即可滚动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住並拖移可移動指標。按一下即可選取。拖移觸控區旁的捲動列即可捲動。"
+          }
+        }
+      }
+    },
+    "Click and drag to move · Click to select": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klicken und ziehen zum Bewegen · Klicken zum Auswählen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Haz clic y arrastra para mover · Haz clic para seleccionar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "クリックしたままドラッグで移動・クリックで選択"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "클릭한 채 드래그해 이동 · 클릭해 선택"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住并拖动可移动指针 · 单击可选择"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住並拖移可移動指標 · 按一下即可選取"
+          }
+        }
+      }
+    },
     "Close TV Controls": {
       "localizations": {
         "de": {
@@ -2320,6 +2400,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "中斷遙控器連線"
+          }
+        }
+      }
+    },
+    "Dismiss Jellyfin message": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Jellyfin-Meldung schließen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cerrar mensaje de Jellyfin"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Jellyfin のメッセージを閉じる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Jellyfin 메시지 닫기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "关闭 Jellyfin 消息"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "關閉 Jellyfin 訊息"
           }
         }
       }
@@ -8724,7 +8844,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "電視拒絕了存取要求。請在電視的「設定」中，從「一般」或「連線」開啟「外部裝置管理員」→「裝置連線管理員」，再於裝置清單中允許存取。"
+            "value": "電視拒絕了存取要求。請開啟電視的「設定」，若有「所有設定」則先開啟。從「一般」或「連線」進入「外部裝置管理員」→「裝置連接管理員」，再到「裝置列表」選擇「允許」。"
           }
         }
       }
@@ -9969,42 +10089,42 @@
         }
       }
     },
-    "Your Roku is blocking remote apps. On your Roku, go to Settings → System → Advanced system settings. Choose Enabled under Control by mobile apps, or Default under External Control → Network access.": {
+    "Your Roku is blocking remote apps. On your Roku, go to Settings → System → Advanced system settings. Choose Enabled under Control by mobile apps if available. Otherwise, open Network access under Control by mobile apps or External Control and choose Default.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne auf dem Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“. Wähle „Aktiviert“ unter „Steuerung durch mobile Apps“ oder „Standard“ (Default) unter „Externe Steuerung“ → „Netzwerkzugriff“."
+            "value": "Dein Roku blockiert Fernbedienungs-Apps. Öffne auf dem Roku „Einstellungen“ → „System“ → „Erweiterte Systemeinstellungen“. Wähle unter „Steuerung durch mobile Apps“ die Option „Aktiviert“, falls sie angezeigt wird. Öffne sonst in diesem Menü oder unter „Externe Steuerung“ den „Netzwerkzugriff“ und wähle „Standard“ (Default)."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tu Roku está bloqueando las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema. Selecciona Habilitado (Enabled) en Control mediante apps móviles o Predeterminado (Default) en Control externo → Acceso a la red."
+            "value": "Tu Roku está bloqueando las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema. En Control mediante apps móviles, elige Habilitado (Enabled) si aparece. Si no aparece, abre Acceso a la red en ese menú o en Control externo y selecciona Predeterminado (Default)."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「Settings」→「System」→「Advanced system settings」を開きます。「Control by mobile apps」で「Enabled」を選んでください。「External Control」がある場合は「Network access」で「Default」を選びます。"
+            "value": "Roku がリモコンアプリからの操作をブロックしています。Roku で「Settings」→「System」→「Advanced system settings」を開きます。「Control by mobile apps」に「Enabled」があれば選んでください。なければ、同じメニューか「External Control」から「Network access」を開き、「Default」を選びます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku에서 Settings → System → Advanced system settings를 여세요. Control by mobile apps에서는 Enabled를 선택하세요. External Control 메뉴가 표시되면 Network access에서 Default를 선택하세요."
+            "value": "Roku에서 리모컨 앱을 차단하고 있어요. Roku에서 Settings → System → Advanced system settings를 여세요. Control by mobile apps에 Enabled가 있다면 선택하세요. 없다면 같은 메뉴 또는 External Control에서 Network access를 열고 Default를 선택하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 阻止了遥控 App。请在 Roku 上打开“Settings”→“System”→“Advanced system settings”。在“Control by mobile apps”中选择“Enabled”；如果显示的是“External Control”，请进入“Network access”并选择“Default”。"
+            "value": "Roku 阻止了遥控 App。请在 Roku 上打开“Settings”→“System”→“Advanced system settings”。如果“Control by mobile apps”中有“Enabled”，请选择它。否则，在同一菜单或“External Control”中打开“Network access”，再选择“Default”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Roku 封鎖了遙控 App。請在 Roku 上開啟「Settings」→「System」→「Advanced system settings」。在「Control by mobile apps」中選擇「Enabled」；若看到的是「External Control」，請進入「Network access」並選擇「Default」。"
+            "value": "Roku 封鎖了遙控 App。請在 Roku 上開啟「Settings」→「System」→「Advanced system settings」。若「Control by mobile apps」中有「Enabled」，請選取它。否則，在同一個選單或「External Control」中開啟「Network access」，再選擇「Default」。"
           }
         }
       }

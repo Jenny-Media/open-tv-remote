@@ -568,7 +568,7 @@ struct JellyfinStatusBar: View {
             case .openingApp: banner(String(localized: "Opening Jellyfin on the TV…"), progress: true)
             case .starting(let name): banner(String(localized: "Starting \(name)…"), progress: true)
             case .sent(let name): banner(String(localized: "Playing \(name)"), progress: false)
-            case .failed(let message): banner(message, progress: false, color: Theme.power, lineLimit: nil)
+            case .failed(let message): banner(message, progress: false, isError: true)
             }
         }
         .task(id: jellyfin.playStatus) {
@@ -579,15 +579,37 @@ struct JellyfinStatusBar: View {
         }
     }
 
-    private func banner(_ text: String, progress: Bool, color: Color = Theme.label, lineLimit: Int? = 2) -> some View {
-        HStack(spacing: 10) {
+    private func banner(_ text: String, progress: Bool, isError: Bool = false) -> some View {
+        let message = Text(text)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isError ? Theme.power : Theme.label)
+            .fixedSize(horizontal: false, vertical: true)
+        return HStack(alignment: isError ? .top : .center, spacing: 10) {
             if progress { ProgressView().controlSize(.small) }
-            Text(text)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(color)
-                .lineLimit(lineLimit)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+            if isError {
+                ViewThatFits(in: .vertical) {
+                    message
+                    ScrollView {
+                        message.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: 104, alignment: .topLeading)
+
+                Button {
+                    model.jellyfin.clearStatus()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.secondary)
+                .accessibilityLabel("Dismiss Jellyfin message")
+            } else {
+                message.lineLimit(2)
+                Spacer(minLength: 0)
+            }
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))

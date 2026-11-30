@@ -11,7 +11,7 @@ struct RemoteGuide: View {
                      text: "Drag from anywhere on the pad to move. Tap for OK or hold in a direction to repeat.")
             if showsCursor {
                 guideRow("Use the cursor", symbol: RemoteControlMode.cursor.symbol,
-                         text: "Drag to move the pointer and tap to click. Use the strip beside the pad to scroll.")
+                         text: cursorInstructions)
             }
             guideRow("Open a TV app", symbol: "square.grid.2x2",
                      text: tvAppsInstructions)
@@ -19,6 +19,14 @@ struct RemoteGuide: View {
         .navigationTitle("How to use the remote")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private var cursorInstructions: LocalizedStringResource {
+        #if os(macOS)
+        "Click and drag to move the pointer. Click to select. Drag the strip beside the pad to scroll."
+        #else
+        "Drag to move the pointer and tap to click. Use the strip beside the pad to scroll."
         #endif
     }
 

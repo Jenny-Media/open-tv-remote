@@ -293,7 +293,12 @@ private struct CursorControls: View {
     private var touchpadHint: some View {
         VStack(spacing: 5) {
             if enabled && !sender.unavailable {
-                Text("Drag to move · Tap to click")
+                #if os(macOS)
+                let hint: LocalizedStringResource = "Click and drag to move · Click to select"
+                #else
+                let hint: LocalizedStringResource = "Drag to move · Tap to click"
+                #endif
+                Text(hint)
                     .font(.subheadline.weight(.medium))
             }
             Text(status)
