@@ -324,8 +324,10 @@ private struct DuoRemoteToolbar: ViewModifier {
             if model.supports(.powerOff) {
                 RemotePowerButton().frame(width: 44, height: 44)
             } else {
-                Button("Power", systemImage: "power") { model.press(.power) }
-                    .tint(Theme.power)
+                Button(RemotePowerButton.title(for: model.current?.brand), systemImage: "power") {
+                    model.press(.power)
+                }
+                .tint(Theme.power)
             }
         }
         .axisBehavior(.verticalPreferred)

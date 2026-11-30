@@ -1043,42 +1043,83 @@
       }
     },
     "Clear": {
-      "comment": "Erase the entire text field on the TV.",
+      "comment": "Remove text entered through the app.",
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Alles löschen"
+            "value": "Löschen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Borrar todo"
+            "value": "Borrar"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "すべて消去"
+            "value": "消去"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "모두 지우기"
+            "value": "지우기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "清空"
+            "value": "清除"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "清除全部"
+            "value": "清除"
+          }
+        }
+      }
+    },
+    "Clear typed text": {
+      "comment": "VoiceOver label for clearing text entered through the app.",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eingegebenen Text löschen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Borrar el texto escrito"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "入力した文字を消去"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "입력한 텍스트 지우기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "清除已输入的文字"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "清除已輸入的文字"
           }
         }
       }
@@ -3284,6 +3325,46 @@
         }
       }
     },
+    "In System Settings, open Privacy & Security → Local Network and turn on access for Just a TV Remote.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Öffne in den Systemeinstellungen „Datenschutz & Sicherheit“ → „Lokales Netzwerk“ und erlaube Just a TV Remote den Zugriff."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En los ajustes del sistema de tu Mac, abre «Privacidad y seguridad» → «Red local» y activa el acceso para Just a TV Remote."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「システム設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」で、Just a TV Remote をオンにしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크에서 Just a TV Remote의 접근을 허용하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "打开“系统设置”→“隐私与安全”→“本地网络”，然后打开 Just a TV Remote 的访问权限。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "開啟「系統設定」→「隱私權與安全性」→「區域網路」，然後允許 Just a TV Remote 取用區域網路。"
+          }
+        }
+      }
+    },
     "In a Jellyfin app you're already signed in to, open your profile → Quick Connect and enter this code.": {
       "localizations": {
         "de": {
@@ -5362,6 +5443,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "數字與符號"
+          }
+        }
+      }
+    },
+    "On Watch, Control-click a show, movie or library, then choose to pin it to Watch.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klicke im Tab „Ansehen“ bei gedrückter Ctrl-Taste auf eine Serie, einen Film oder eine Mediathek. Wähle dann die Option zum Anheften an „Ansehen“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En la pestaña Ver, haz clic en una serie, película o biblioteca mientras mantienes pulsada la tecla Control. Luego elige la opción para fijarla en Ver."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「視聴」で Control キーを押しながら番組、映画、ライブラリをクリックし、表示されたメニューから「視聴」に固定します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "시청 탭에서 Control 키를 누른 채 시리즈, 영화 또는 라이브러리를 클릭한 뒤 시청 탭에 고정하는 옵션을 선택하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在“观看”页按住 Control 键并点按剧集、电影或媒体库，然后选择将其置顶到“观看”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在「觀看」分頁按住 Control 鍵並按一下影集、電影或媒體庫，再選擇將它釘選到「觀看」。"
           }
         }
       }
@@ -9859,7 +9980,7 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tu Roku está bloqueando las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema. Selecciona Activado (Enabled) en Control mediante apps móviles o Predeterminado (Default) en Control externo → Acceso a la red."
+            "value": "Tu Roku está bloqueando las apps de control remoto. En el Roku, ve a Configuración → Sistema → Configuración avanzada del sistema. Selecciona Habilitado (Enabled) en Control mediante apps móviles o Predeterminado (Default) en Control externo → Acceso a la red."
           }
         },
         "ja": {

@@ -250,13 +250,22 @@ struct KeyboardPadView: View {
 
 struct KeyboardClearButton: View {
     @Environment(AppModel.self) private var model
+    var iconOnly = false
     var onClear: (() -> Void)?
 
     var body: some View {
-        KeyCap(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), accessibilityLabel: String(localized: "Clear")) {
+        KeyCap(shape: RoundedRectangle(cornerRadius: 8, style: .continuous),
+               accessibilityLabel: String(localized: "Clear typed text")) {
             (onClear ?? model.typeClear)()
         } label: {
-            Text("Clear").font(.system(size: 15, weight: .semibold, design: .rounded))
+            Group {
+                if iconOnly {
+                    Image(systemName: "eraser")
+                } else {
+                    Text("Clear")
+                }
+            }
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
         }
     }
 }

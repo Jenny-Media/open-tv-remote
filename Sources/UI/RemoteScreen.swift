@@ -120,7 +120,7 @@ struct RemoteScreen: View {
                     .frame(width: compactKeySize, height: compactKeySize)
                     nativeKeyboardDirectionButton(.down, symbol: "chevron.down", size: compactKeySize)
                     nativeKeyboardDirectionButton(.right, symbol: "chevron.right", size: compactKeySize)
-                    nativeKeyboardEditingButtons(width: compactKeySize)
+                    nativeKeyboardEditingButtons(width: compactKeySize, iconOnly: true)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if geometry.size.height < 100 {
@@ -157,8 +157,9 @@ struct RemoteScreen: View {
             .frame(width: size, height: size)
     }
 
-    @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat) -> some View {
-        KeyboardClearButton { sendNativeKeyboardControl(.clear) }.frame(width: width, height: 44)
+    @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat, iconOnly: Bool = false) -> some View {
+        KeyboardClearButton(iconOnly: iconOnly) { sendNativeKeyboardControl(.clear) }
+            .frame(width: width, height: 44)
         Button {
             hidesNativeKeyboard.toggle()
         } label: {
@@ -1165,10 +1166,13 @@ struct RemotePowerButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
 
+    static func title(for brand: TVBrand?) -> String {
+        brand == .lg ? String(localized: "Turn off TV") : String(localized: "Power")
+    }
+
     var body: some View {
         // Samsung TVs can use a separate full power-off command.
-        let powerLabel = model.current?.brand == .lg ? String(localized: "Turn off TV") : String(localized: "Power")
-        KeyCap(shape: Circle(), tint: Theme.power, accessibilityLabel: powerLabel,
+        KeyCap(shape: Circle(), tint: Theme.power, accessibilityLabel: Self.title(for: model.current?.brand),
                holdAction: model.supports(.powerOff) ? { model.press(.powerOff) } : nil,
                holdName: String(localized: "Turn off TV")) {
             model.press(.power)

@@ -568,7 +568,7 @@ struct JellyfinStatusBar: View {
             case .openingApp: banner(String(localized: "Opening Jellyfin on the TV…"), progress: true)
             case .starting(let name): banner(String(localized: "Starting \(name)…"), progress: true)
             case .sent(let name): banner(String(localized: "Playing \(name)"), progress: false)
-            case .failed(let message): banner(message, progress: false, color: Theme.power)
+            case .failed(let message): banner(message, progress: false, color: Theme.power, lineLimit: nil)
             }
         }
         .task(id: jellyfin.playStatus) {
@@ -579,10 +579,14 @@ struct JellyfinStatusBar: View {
         }
     }
 
-    private func banner(_ text: String, progress: Bool, color: Color = Theme.label) -> some View {
+    private func banner(_ text: String, progress: Bool, color: Color = Theme.label, lineLimit: Int? = 2) -> some View {
         HStack(spacing: 10) {
             if progress { ProgressView().controlSize(.small) }
-            Text(text).font(.footnote.weight(.semibold)).foregroundStyle(color).lineLimit(2)
+            Text(text)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(color)
+                .lineLimit(lineLimit)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(12)

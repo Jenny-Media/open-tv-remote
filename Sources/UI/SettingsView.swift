@@ -80,7 +80,11 @@ struct SettingsView: View {
                     } header: {
                         Text("Pinned")
                     } footer: {
+                        #if os(macOS)
+                        Text("On Watch, Control-click a show, movie or library, then choose to pin it to Watch.")
+                        #else
                         Text("On Watch, press and hold a show, movie or library, then choose to pin it to Watch.")
+                        #endif
                     }
                 }
 

@@ -657,10 +657,29 @@ final class JoystickUITests: XCTestCase {
 
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        for label in ["OK", "Clear", "Hide keyboard", "Back", "Home"] {
+        for label in ["OK", "Clear typed text", "Hide keyboard", "Back", "Home"] {
             let button = app.buttons[label]
             XCTAssertTrue(button.isHittable, "\(label) should be reachable with the keyboard open")
             XCTAssertLessThanOrEqual(button.frame.maxY, keyboard.frame.minY)
+        }
+    }
+
+    func testLocalizedClearRemainsReachableInLandscape() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeRight
+
+        for (language, label) in [("de", "Eingegebenen Text löschen"), ("ja", "入力した文字を消去")] {
+            launch(openMode: false, additionalArguments: ["-padMode", "keyboard", "-AppleLanguages", "(\(language))"])
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            let clear = app.buttons[label]
+            XCTAssertTrue(clear.isHittable)
+            XCTAssertLessThanOrEqual(clear.frame.maxY, keyboard.frame.minY)
+            captureKeyboard("Landscape Clear \(language)")
+            app.terminate()
         }
     }
 
@@ -766,6 +785,23 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
+    func testFoldedDuoUsesTheLGPowerOffLabel() throws {
+        try requireDuoPosture("closed")
+        guard #available(iOS 27.1, *) else { throw XCTSkip("Requires the native Duo toolbar.") }
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-padMode", "standard", "-demoLGCursor", "YES", "-AppleLanguages", "(es)",
+        ])
+        let power = app.buttons["Apagar el televisor"]
+        XCTAssertTrue(power.waitForExistence(timeout: 5))
+        XCTAssertTrue(power.isHittable)
+        XCTAssertGreaterThan(power.frame.midX, app.frame.midX)
+        XCTAssertFalse(app.buttons["Encender o apagar"].exists)
+    }
+
     func testFoldedDuoPreservesTheBufferedDraftOnRotation() throws {
         try requireDuoPosture("closed")
         let device = XCUIDevice.shared
@@ -779,7 +815,7 @@ final class JoystickUITests: XCTestCase {
     }
 
     private func assertClearBelowDPad() {
-        let clear = app.buttons["Clear"]
+        let clear = app.buttons["Clear typed text"]
         let down = app.buttons["Down"]
         XCTAssertTrue(clear.isHittable)
         XCTAssertEqual(clear.frame.midX, app.buttons["OK"].frame.midX, accuracy: 1)

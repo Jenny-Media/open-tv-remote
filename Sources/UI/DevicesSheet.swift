@@ -48,7 +48,7 @@ struct DevicesSheet: View {
                             Label("Local network access is off", systemImage: "wifi.exclamationmark")
                                 .font(.headline)
                                 .foregroundStyle(.orange)
-                            Text("To find and control your TV, allow this app to access your local network in Settings → Privacy & Security → Local Network.")
+                            Text(localNetworkRecovery)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                             #if os(iOS)
@@ -119,6 +119,14 @@ struct DevicesSheet: View {
         .onDisappear { model.discovery.stop() }
         #if os(macOS)
         .frame(minWidth: 400, minHeight: 520)
+        #endif
+    }
+
+    private var localNetworkRecovery: LocalizedStringResource {
+        #if os(macOS)
+        "In System Settings, open Privacy & Security → Local Network and turn on access for Just a TV Remote."
+        #else
+        "To find and control your TV, allow this app to access your local network in Settings → Privacy & Security → Local Network."
         #endif
     }
 }

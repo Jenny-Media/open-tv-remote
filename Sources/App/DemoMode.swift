@@ -44,7 +44,7 @@ final class DemoDriver: TVDriver {
         delayedConnection?.cancel()
         delayedConnection = nil
     }
-    func supports(_ key: RemoteKey) -> Bool { true }
+    func supports(_ key: RemoteKey) -> Bool { device.brand != .lg || key != .powerOff }
     var typesLive: Bool { !UserDefaults.standard.bool(forKey: "demoBufferedKeyboard") }
     var supportsCursor: Bool { device.brand == .lg }
     func send(_ key: RemoteKey) {}
