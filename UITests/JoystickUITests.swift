@@ -1121,6 +1121,110 @@ final class JoystickUITests: XCTestCase {
         assertTabletopDirectionPadOnRight(minimumGap: 60)
     }
 
+    func testTabletopKeepsRecoveryActionsAboveTheControls() throws {
+        try requireDuoPosture("tabletop")
+        let tvName = "Upstairs Family Room Television"
+        let sizes = [("L", "default text size"), ("AccessibilityM", "Accessibility Medium"),
+                     ("AccessibilityXXXL", "largest accessibility text size")]
+        for (flag, title) in [("-demoUnpaired", "Pair"), ("-demoUnreachableTV", "Try again")] {
+            for (category, size) in sizes {
+                var arguments = ["-padMode", "standard", flag, "YES",
+                                 "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(category)"]
+                if category == "AccessibilityXXXL" {
+                    arguments += ["-demoTVName", tvName]
+                }
+                launch(openMode: false, logInput: false, additionalArguments: arguments)
+                let action = app.buttons[title]
+                let picker = app.buttons["tabletopTVSelection"]
+                XCTAssertTrue(action.waitForExistence(timeout: 5))
+                XCTAssertTrue(action.isHittable)
+                XCTAssertTrue(picker.isHittable, picker.debugDescription)
+                XCTAssertLessThan(action.frame.maxY, app.buttons["Home"].frame.minY)
+                if category == "AccessibilityXXXL" {
+                    XCTAssertTrue(picker.label.contains(tvName))
+                    XCTAssertLessThan(picker.frame.maxY, action.frame.minY)
+                } else {
+                    XCTAssertLessThan(action.frame.maxY, app.buttons["Menu"].frame.minY)
+                }
+                captureKeyboard("Duo Tabletop \(title) at \(size)")
+                if title == "Pair" {
+                    action.tap()
+                    XCTAssertTrue(app.textFields["Pairing code"].waitForExistence(timeout: 5))
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    func testTabletopScalesConnectedTVPickerAndKeepsItVisible() throws {
+        try requireDuoPosture("tabletop")
+        let sizes = [("L", "default text size"), ("AccessibilityM", "Accessibility Medium"),
+                     ("AccessibilityXXXL", "largest accessibility text size")]
+        var previousHeight: CGFloat = 0
+        for (category, size) in sizes {
+            launch(openMode: false, logInput: false, additionalArguments: [
+                "-padMode", "standard", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(category)",
+            ])
+            let picker = app.buttons["tabletopTVSelection"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertTrue(picker.isHittable)
+            XCTAssertTrue(picker.label.contains("Connected"))
+            XCTAssertLessThan(picker.frame.maxY, app.buttons["Home"].frame.minY)
+            XCTAssertGreaterThan(picker.frame.height, previousHeight, size)
+            previousHeight = picker.frame.height
+            captureKeyboard("Duo Tabletop connected picker at \(size)")
+            app.terminate()
+        }
+    }
+
+    func testTabletopKeepsTVPickerVisibleWhileConnecting() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-padMode", "standard", "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "3500",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM",
+        ])
+        let picker = app.buttons["tabletopTVSelection"]
+        let ok = app.buttons["OK"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.isHittable)
+        let initialFrame = picker.frame
+        XCTAssertTrue(ok.isHittable)
+        ok.tap()
+
+        let connecting = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Connecting"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [connecting], timeout: 3), .completed)
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertEqual(picker.frame.minY, initialFrame.minY, accuracy: 1)
+        captureKeyboard("Duo Tabletop connecting picker at Accessibility Medium")
+
+        let connected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Connected"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [connected], timeout: 5), .completed)
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertEqual(picker.frame.minY, initialFrame.minY, accuracy: 1)
+    }
+
+    func testTabletopKeyboardFitsRokuControlsInANarrowPane() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-padMode", "keyboard", "-demoRokuPlayer", "YES", "-demoShortTabletopCompanionWidth", "375",
+        ])
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["tabletopTVSelection"].isHittable)
+        XCTAssertFalse(app.buttons["Volume up"].exists)
+        XCTAssertFalse(app.buttons["TV Tuner"].exists)
+        let fastForward = app.buttons["Fast forward"]
+        XCTAssertTrue(fastForward.isHittable)
+        XCTAssertGreaterThanOrEqual(fastForward.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(app.buttons["Left"].frame.minX - fastForward.frame.maxX, 23.5)
+        assertClearBelowDPad()
+        captureKeyboard("Duo Tabletop Roku keyboard controls at 375 points")
+    }
+
     func testTabletopNavigationStaysBelowTheHingeAcrossModes() throws {
         try requireDuoPosture("tabletop")
         launch(openMode: false, logInput: false, additionalArguments: [
@@ -1129,7 +1233,12 @@ final class JoystickUITests: XCTestCase {
         let back = app.buttons["Back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         let navigation = back.frame.union(app.buttons["Home"].frame)
-        XCTAssertLessThan(app.buttons["Volume up"].frame.maxY, navigation.minY)
+        assertTabletopTVControls(above: navigation)
+        let ok = app.buttons["OK"]
+        XCTAssertTrue(ok.isHittable)
+        XCTAssertGreaterThan(ok.frame.width, 77)
+        XCTAssertGreaterThan(ok.frame.minY, navigation.maxY)
+        captureKeyboard("Duo Tabletop directional pad and TV controls")
 
         for (id, title) in [("keypad", "Number pad"), ("eyesFree", "Eyes-free"),
                             ("cursor", "Cursor"), ("keyboard", "Keyboard"), ("standard", "Directional pad")] {
@@ -1141,6 +1250,19 @@ final class JoystickUITests: XCTestCase {
                 XCTAssertTrue(done.waitForNonExistence(timeout: 5))
             }
             assertTabletopNavigationUnchanged(from: navigation)
+            assertTabletopTVControls(above: navigation)
+            if id == "keyboard" { captureKeyboard("Duo Tabletop keyboard mode and TV controls") }
+        }
+    }
+
+    private func assertTabletopTVControls(above navigation: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        for label in ["Menu", "Input", "Info", "Search", "Channel up", "Channel down", "Volume up", "Volume down",
+                      "Mute", "Rewind", "Play or pause", "Fast forward"] {
+            let buttons = app.buttons.matching(identifier: label)
+            XCTAssertEqual(buttons.count, 1, "\(label) should appear once", file: file, line: line)
+            let button = buttons.firstMatch
+            XCTAssertTrue(button.isHittable, "\(label) should be reachable", file: file, line: line)
+            XCTAssertLessThan(button.frame.maxY, navigation.minY, "\(label) should be above the hinge", file: file, line: line)
         }
     }
 
@@ -1238,8 +1360,8 @@ final class JoystickUITests: XCTestCase {
 
     private func assertShortTabletopCompanionFits(width: CGFloat? = nil) {
         let companionWidth = width ?? app.windows.firstMatch.frame.width
-        // Two columns require 346 points inside the 20-point margins.
-        if companionWidth >= 386 {
+        // The full control grid and compact D-pad need 386 points inside the 20-point margins.
+        if companionWidth >= 426 {
             assertTabletopDirectionPadOnRight(minimumGap: 23.5)
         } else {
             XCTAssertLessThan(app.buttons["Play or pause"].frame.maxY, app.buttons["Left"].frame.minY)
