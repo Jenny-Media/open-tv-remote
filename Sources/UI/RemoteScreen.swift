@@ -44,7 +44,7 @@ struct RemoteScreen: View {
     #if os(iOS)
     @AppStorage("duo.bookRemoteOnRight") private var bookRemoteOnRight = false
     @AppStorage("ipad.remoteOnRight") private var tabletRemoteOnRight = false
-    @State private var tabletopKeyboardHeaderHeight: CGFloat = 144
+    @State private var tabletopHeaderHeight: CGFloat = 64
     @State private var hidesNativeKeyboard = false
     @State private var liveKeyboardInput = LiveKeyboardInput()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -220,7 +220,7 @@ struct RemoteScreen: View {
                 if let companion = layout.companion {
                     Group {
                         if tabletop {
-                            tabletopCompanion(groupsSideBySide: companion.width >= 430, keyboard: tabletopTyping)
+                            tabletopCompanion(keyboard: tabletopTyping)
                         } else {
                             bookCompanion
                                 .clipped()
@@ -490,36 +490,29 @@ struct RemoteScreen: View {
         .accessibilityIdentifier(identifier)
     }
 
-    private func tabletopCompanion(groupsSideBySide: Bool, keyboard: Bool) -> some View {
-        Group {
-            if keyboard {
-                GeometryReader { geometry in
-                    ScrollView {
-                        VStack(spacing: 8) {
-                            tabletopTVStatus(prominent: false)
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                                    tabletopKeyboardHeaderHeight = $0
-                                }
-                            tabletopKeyboardControls(in: geometry.size)
+    private func tabletopCompanion(keyboard: Bool) -> some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 8) {
+                    tabletopTVStatus
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            tabletopHeaderHeight = $0
                         }
-                        .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .bottom)
+                    if keyboard {
+                        tabletopKeyboardControls(in: geometry.size)
+                    } else if model.current != nil {
+                        TVControls()
+                            .frame(maxWidth: 440)
+                            .padding(.horizontal, 20)
                     }
-                    .defaultScrollAnchor(.bottom)
-                    .scrollBounceBehavior(.basedOnSize)
                 }
-            } else {
-                VStack(spacing: 0) {
-                    GeometryReader { geometry in
-                        ScrollView {
-                            tabletopTVStatus(prominent: true)
-                                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-                        }
-                        .scrollBounceBehavior(.basedOnSize)
-                    }
-                    // Keep media keys next to the hinge when status appears, wraps, or scrolls.
-                    tabletopMedia(groupsSideBySide: groupsSideBySide)
-                }
+                .padding(.bottom, 12)
+                // Keep the TV controls near the hinge even when the reported app label changes.
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height,
+                       alignment: model.current == nil && !keyboard ? .center : .bottom)
             }
+            .defaultScrollAnchor(model.remoteCommandsAvailable ? .bottom : .top)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .accessibilityIdentifier("remoteTVStatusPane")
     }
@@ -530,20 +523,20 @@ struct RemoteScreen: View {
         #else
         let width = viewport.width
         #endif
-        let mediaWidth: CGFloat = 166
+        let tvControlsWidth: CGFloat = 220
         let minimumGap: CGFloat = 24
         let compactSize: CGFloat = 156
-        let controlsWidth = min(440, max(0, width - 40))
+        let controlsWidth = min(520, max(0, width - 40))
         // Keep the TV picker and Clear visible when the upper pane has room for them.
-        let heightForPad = viewport.height - tabletopKeyboardHeaderHeight - 68
-        let sideBySideSize = max(compactSize, min(210, controlsWidth - mediaWidth - minimumGap, heightForPad))
-        let stackedSize = min(210, controlsWidth, max(compactSize, heightForPad - (model.current == nil ? 0 : 128)))
+        let heightForPad = viewport.height - tabletopHeaderHeight - 72
+        let sideBySideSize = max(compactSize, min(210, controlsWidth - tvControlsWidth - minimumGap, heightForPad))
+        let stackedSize = min(210, controlsWidth, max(compactSize, heightForPad - (model.current == nil ? 0 : 176)))
         return VStack(spacing: 12) {
             if model.current != nil {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 0) {
-                        TVControls(content: .media)
-                            .frame(width: mediaWidth)
+                        TVControls()
+                            .frame(width: tvControlsWidth)
                             .environment(\.layoutDirection, layoutDirection)
                         Spacer(minLength: minimumGap)
                             .frame(maxWidth: 64)
@@ -553,7 +546,7 @@ struct RemoteScreen: View {
                     // Keep the D-pad on the physical right in every language.
                     .environment(\.layoutDirection, .leftToRight)
                     VStack(spacing: 12) {
-                        TVControls(content: .media)
+                        TVControls()
                         tabletopDirectionPad(size: stackedSize)
                     }
                 }
@@ -563,7 +556,6 @@ struct RemoteScreen: View {
         }
         .frame(maxWidth: controlsWidth)
         .padding(.horizontal, 20)
-        .padding(.bottom, 8)
     }
 
     private func tabletopDirectionPad(size: CGFloat) -> some View {
@@ -573,9 +565,9 @@ struct RemoteScreen: View {
         }
     }
 
-    private func tabletopTVStatus(prominent: Bool) -> some View {
+    private var tabletopTVStatus: some View {
         VStack(spacing: 12) {
-            TVSelectionButton(prominent: prominent)
+            TVSelectionButton()
                 .accessibilityIdentifier("tabletopTVSelection")
             if let appName = model.lastReportedAppName {
                 Label("Last reported app · \(appName)", systemImage: "play.tv")
@@ -591,16 +583,7 @@ struct RemoteScreen: View {
         }
         .frame(maxWidth: 440)
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-
-    @ViewBuilder private func tabletopMedia(groupsSideBySide: Bool) -> some View {
-        if model.current != nil {
-            TVControls(content: .media, groupsSideBySide: groupsSideBySide)
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-        }
+        .padding(.top, 12)
     }
 
     private var tabletopKeyboardPane: some View {
@@ -719,12 +702,24 @@ struct RemoteScreen: View {
         } controls: {
             if wide && mode == .dpad {
                 wideDirectionalControls
+            } else if tabletop {
+                GeometryReader { viewport in
+                    let height = viewport.size.height - 16
+                    let padHeight = mode == .dpad ? min(340, max(156, height)) : max(206, height)
+                    ScrollView {
+                        pad.frame(maxWidth: 440)
+                            .frame(height: padHeight)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                }
             } else if usesCompactPad {
                 ScrollView {
                     HStack(alignment: .top, spacing: 16) {
                         pad.frame(height: 192)
                         if !book {
-                            TVControls(content: tabletop ? .navigation : .all)
+                            TVControls()
                         }
                     }
                     .padding(.horizontal, 5)
@@ -950,7 +945,7 @@ private struct TVControlsButton: View {
 }
 
 private struct TVControls: View {
-    enum Content { case all, navigation, media, volume, volumeColumn }
+    enum Content { case all, volume, volumeColumn }
 
     private static let gridSpacing: CGFloat = 10
     private static let volumeColumnSpacing: CGFloat = 8
@@ -974,7 +969,6 @@ private struct TVControls: View {
     @Environment(\.remoteControlScale) private var controlScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var content: Content = .all
-    var groupsSideBySide = false
     var showsSectionTitles = true
 
     private let menu = Control(key: .menu, symbol: "line.3.horizontal")
@@ -1001,7 +995,7 @@ private struct TVControls: View {
                     VStack(spacing: Self.volumeColumnSpacing) {
                         buttons(supported([volumeUp, volumeDown, mute]), height: Self.volumeColumnKeyHeight)
                     }
-                } else if (content == .all || content == .navigation) && !dynamicTypeSize.isAccessibilitySize {
+                } else if content == .all && !dynamicTypeSize.isAccessibilitySize {
                     ViewThatFits(in: .horizontal) {
                         remoteGrid
                         groupedControls
@@ -1020,8 +1014,8 @@ private struct TVControls: View {
     private var remoteGrid: some View {
         let gap = Self.gridSpacing
         let showsChannel = model.supports(.channelUp) || model.supports(.channelDown)
-        let showsVolume = content == .all && (model.supports(.volumeUp) || model.supports(.volumeDown))
-        let bottomKeys = content == .all ? supported(playback + [mute]) : []
+        let showsVolume = model.supports(.volumeUp) || model.supports(.volumeDown)
+        let bottomKeys = supported(playback + [mute])
         return VStack(spacing: gap) {
             if !supported([menu, input, info, search]).isEmpty || showsChannel || showsVolume {
                 HStack(spacing: gap) {
@@ -1054,17 +1048,11 @@ private struct TVControls: View {
 
     private var groupedControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if content == .all || content == .navigation {
-                pairedGroups {
-                    group("TV", keys: [menu, input, info, search])
-                    group("Channel", keys: channel)
-                }
-            }
-            if content == .all || content == .media {
-                pairedGroups {
-                    group("Volume", keys: volume)
-                    group("Playback", keys: playback)
-                }
+            if content == .all {
+                group("TV", keys: [menu, input, info, search])
+                group("Channel", keys: channel)
+                group("Volume", keys: volume)
+                group("Playback", keys: playback)
             }
             if content == .volume { group("Volume", keys: volume) }
         }
@@ -1072,17 +1060,6 @@ private struct TVControls: View {
 
     private func supported(_ keys: [Control]) -> [Control] {
         keys.filter { model.supports($0.key) }
-    }
-
-    @ViewBuilder private func pairedGroups<Groups: View>(@ViewBuilder groups: () -> Groups) -> some View {
-        if groupsSideBySide && !dynamicTypeSize.isAccessibilitySize {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 12, content: groups)
-                VStack(alignment: .leading, spacing: 12, content: groups)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 12, content: groups)
-        }
     }
 
     @ViewBuilder private func group(_ title: LocalizedStringResource, keys: [Control]) -> some View {
@@ -1185,27 +1162,19 @@ struct RemotePowerButton: View {
 private struct TVSelectionButton: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
-    var prominent = false
 
     var body: some View {
         Button { model.showingDevices = true } label: {
             VStack(spacing: 3) {
-                if prominent {
-                    Image(systemName: "tv")
-                        .font(.largeTitle)
-                        .foregroundStyle(Theme.accent)
-                        .accessibilityHidden(true)
-                        .padding(.bottom, 8)
-                }
                 HStack(spacing: 5) {
                     Text(model.current?.name ?? String(localized: "Choose a TV"))
-                        .font(prominent ? .title2.weight(.semibold) : .system(size: 17 * controlScale, weight: .semibold, design: .rounded))
+                        .font(.system(size: 17 * controlScale, weight: .semibold, design: .rounded))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Theme.secondary)
                 }
-                StatusLine(prominent: prominent)
+                StatusLine()
             }
             .foregroundStyle(Theme.label)
             .frame(maxWidth: .infinity)
@@ -1219,7 +1188,6 @@ private struct TVSelectionButton: View {
 private struct StatusLine: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
-    var prominent = false
 
     var body: some View {
         let (text, color): (String, Color) = switch model.state {
@@ -1233,7 +1201,7 @@ private struct StatusLine: View {
         }
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(prominent ? .headline : .system(size: 12 * controlScale, weight: .medium)).foregroundStyle(Theme.secondary)
+            Text(text).font(.system(size: 12 * controlScale, weight: .medium)).foregroundStyle(Theme.secondary)
         }
     }
 }

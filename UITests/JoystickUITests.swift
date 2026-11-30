@@ -1129,7 +1129,12 @@ final class JoystickUITests: XCTestCase {
         let back = app.buttons["Back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         let navigation = back.frame.union(app.buttons["Home"].frame)
-        XCTAssertLessThan(app.buttons["Volume up"].frame.maxY, navigation.minY)
+        assertTabletopTVControls(above: navigation)
+        let ok = app.buttons["OK"]
+        XCTAssertTrue(ok.isHittable)
+        XCTAssertGreaterThan(ok.frame.width, 77)
+        XCTAssertGreaterThan(ok.frame.minY, navigation.maxY)
+        captureKeyboard("Duo Tabletop directional pad and TV controls")
 
         for (id, title) in [("keypad", "Number pad"), ("eyesFree", "Eyes-free"),
                             ("cursor", "Cursor"), ("keyboard", "Keyboard"), ("standard", "Directional pad")] {
@@ -1141,6 +1146,19 @@ final class JoystickUITests: XCTestCase {
                 XCTAssertTrue(done.waitForNonExistence(timeout: 5))
             }
             assertTabletopNavigationUnchanged(from: navigation)
+            assertTabletopTVControls(above: navigation)
+            if id == "keyboard" { captureKeyboard("Duo Tabletop keyboard mode and TV controls") }
+        }
+    }
+
+    private func assertTabletopTVControls(above navigation: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        for label in ["Menu", "Input", "Info", "Search", "Channel up", "Channel down", "Volume up", "Volume down",
+                      "Mute", "Rewind", "Play or pause", "Fast forward"] {
+            let buttons = app.buttons.matching(identifier: label)
+            XCTAssertEqual(buttons.count, 1, "\(label) should appear once", file: file, line: line)
+            let button = buttons.firstMatch
+            XCTAssertTrue(button.isHittable, "\(label) should be reachable", file: file, line: line)
+            XCTAssertLessThan(button.frame.maxY, navigation.minY, "\(label) should be above the hinge", file: file, line: line)
         }
     }
 
@@ -1238,8 +1256,8 @@ final class JoystickUITests: XCTestCase {
 
     private func assertShortTabletopCompanionFits(width: CGFloat? = nil) {
         let companionWidth = width ?? app.windows.firstMatch.frame.width
-        // Two columns require 346 points inside the 20-point margins.
-        if companionWidth >= 386 {
+        // The full control grid and compact D-pad need 400 points inside the 20-point margins.
+        if companionWidth >= 440 {
             assertTabletopDirectionPadOnRight(minimumGap: 23.5)
         } else {
             XCTAssertLessThan(app.buttons["Play or pause"].frame.maxY, app.buttons["Left"].frame.minY)
