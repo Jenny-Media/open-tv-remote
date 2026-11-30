@@ -31,6 +31,24 @@ private func waitUntil(_ condition: () -> Bool) async {
 @Suite("Interactive transport ordering and recovery", .serialized)
 @MainActor
 struct RemoteDriverTests {
+    @Test func samsungDenialExplainsBothSettingsRoutes() throws {
+        LocalWebSocket.instances = []
+        let device = TVDevice(name: "Samsung", brand: .samsung, host: "192.0.2.40")
+        let driver = SamsungDriver(device: device)
+        defer { driver.disconnect() }
+        driver.pair()
+
+        let socket = try #require(LocalWebSocket.instances.last)
+        socket.onText?("{\"event\":\"ms.channel.unauthorized\"}")
+        guard case .failed(let message) = driver.state else {
+            Issue.record("Expected Samsung to show recovery instructions")
+            return
+        }
+        #expect(message.contains("All Settings if available"))
+        #expect(message.contains("Device Connection Manager under General, Connection or Connections"))
+        #expect(message.contains("may be inside External Device Manager"))
+    }
+
     @Test(arguments: ["legacy-token", ""])
     func samsungReconnectUsesTheNameAndTokenOfAnExistingPairing(_ token: String) throws {
         LocalWebSocket.instances = []

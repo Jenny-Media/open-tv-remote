@@ -254,7 +254,7 @@ private struct CursorControls: View {
         #if os(iOS)
         return String(localized: "Scroll with two fingers or the side strip")
         #else
-        return String(localized: "Drag the side strip to scroll")
+        return String(localized: "Click and drag the side strip to scroll")
         #endif
     }
 
@@ -348,6 +348,14 @@ private struct CursorScrollStrip: View {
     @State private var highlighting = false
     @GestureState private var touching = false
 
+    private var scrollAccessibilityHint: LocalizedStringResource {
+        #if os(macOS)
+        "Adjust the strip to scroll the TV content under the pointer."
+        #else
+        "Slide up or down to scroll the TV content under the pointer."
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "chevron.up").font(.system(size: 16, weight: .semibold))
@@ -388,7 +396,7 @@ private struct CursorScrollStrip: View {
         .onDisappear { release() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Scroll strip")
-        .accessibilityHint("Slide up or down to scroll the TV content under the pointer.")
+        .accessibilityHint(Text(scrollAccessibilityHint))
         .accessibilityAdjustableAction { direction in
             guard enabled else { return }
             release()

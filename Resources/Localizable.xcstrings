@@ -201,6 +201,46 @@
         }
       }
     },
+    "Adjust the strip to scroll the TV content under the pointer.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Passe die Leiste an, um den TV-Inhalt unter dem Zeiger zu scrollen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ajusta la barra para desplazar el contenido del televisor que está bajo el puntero."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "バーを調整すると、ポインタの下にあるテレビ画面の内容をスクロールできます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "막대를 조절하면 TV 화면에서 포인터 아래의 콘텐츠가 스크롤돼요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "调整滚动条即可滚动电视上指针所在位置的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "調整捲動列即可捲動電視上指標所在位置的內容。"
+          }
+        }
+      }
+    },
     "All apps": {
       "localizations": {
         "de": {
@@ -1164,6 +1204,86 @@
         }
       }
     },
+    "Click and drag from anywhere on the pad to move. Hold in that direction to repeat, then release to stop. Click for OK.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klicke und ziehe von einer beliebigen Stelle auf dem Feld aus, um zu navigieren. Halte die Maustaste in dieser Richtung gedrückt, um die Eingabe zu wiederholen, und lass sie zum Anhalten los. Klicke für „OK“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Haz clic y arrastra desde cualquier punto del panel para moverte. Mantén pulsado el botón en esa dirección para repetir y suéltalo para detenerte. Haz clic para confirmar."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "パッド上の好きな位置から、クリックしたままドラッグすると移動できます。その位置で押し続けると入力が繰り返され、放すと止まります。クリックで決定します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "패드 어디서든 클릭한 채 드래그하면 이동해요. 그 방향으로 민 상태에서 계속 누르면 동작이 반복되고, 놓으면 멈춰요. 클릭하면 확인할 수 있어요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在触控区任意位置按住并拖动即可移动。保持按下可重复该方向的操作，松开即可停止。单击可确认。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在觸控區任意位置按住並拖移即可移動。維持按住可重複該方向的操作，放開即可停止。按一下可確認。"
+          }
+        }
+      }
+    },
+    "Click and drag the side strip to scroll": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klicke auf die seitliche Leiste und ziehe sie zum Scrollen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Haz clic y arrastra la barra lateral para desplazarte"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "サイドバーをクリックしたままドラッグしてスクロール"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "옆의 막대를 클릭한 채 드래그해 스크롤"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住并拖动侧边滚动条即可滚动"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住並拖移側邊捲動列即可捲動"
+          }
+        }
+      }
+    },
     "Click and drag to move the pointer. Click to select. Drag the strip beside the pad to scroll.": {
       "localizations": {
         "de": {
@@ -1200,6 +1320,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "按住並拖移可移動指標。按一下即可選取。拖移觸控區旁的捲動列即可捲動。"
+          }
+        }
+      }
+    },
+    "Click and drag to move · Click for OK": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klicken und ziehen zum Steuern · Klicken für OK"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Haz clic y arrastra para moverte · Haz clic para confirmar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "クリックしたままドラッグで移動・クリックで決定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "클릭한 채 드래그해 이동 · 클릭해 확인"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住并拖动可移动 · 单击可确认"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "按住並拖移可移動 · 按一下可確認"
           }
         }
       }
@@ -2640,46 +2800,6 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "朝某個方向滑動後按住可重複操作，點一下可確認，放開手指即可停止。"
-          }
-        }
-      }
-    },
-    "Drag the side strip to scroll": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Zum Scrollen über die seitliche Leiste streichen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Desliza el dedo por la barra lateral para desplazarte"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "サイドバーをドラッグしてスクロール"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "옆의 막대를 밀어서 스크롤"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "拖动侧边滚动条来滚动"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "拖曳側邊捲動列來捲動"
           }
         }
       }
@@ -6608,6 +6728,46 @@
         }
       }
     },
+    "Playing %@ on shuffle": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ wird in zufälliger Reihenfolge abgespielt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Reproduciendo %@ en orden aleatorio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@をシャッフル再生中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 무작위 재생 중"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "正在随机播放 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "正在隨機播放 %@"
+          }
+        }
+      }
+    },
     "Power": {
       "localizations": {
         "de": {
@@ -8048,6 +8208,86 @@
         }
       }
     },
+    "Shuffle failed for %@. Open Jellyfin on the TV, then try again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fehler beim Starten der Zufallswiedergabe für %@. Öffne Jellyfin auf dem Fernseher und versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Falló la reproducción aleatoria de %@. Abre Jellyfin en el televisor y vuelve a intentarlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@のシャッフル再生を開始できませんでした。テレビで Jellyfin を開いて、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 무작위 재생을 시작할 수 없어요. TV에서 Jellyfin을 열고 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "随机播放 %@ 失败。请在电视上打开 Jellyfin，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "隨機播放 %@ 失敗。請在電視上開啟 Jellyfin，再試一次。"
+          }
+        }
+      }
+    },
+    "Shuffling %@…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zufällige Wiedergabe von %@ wird gestartet …"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Iniciando la reproducción aleatoria de %@…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@のシャッフル再生を開始中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%@ 무작위 재생 준비 중…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "正在开始随机播放 %@…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "正在開始隨機播放 %@…"
+          }
+        }
+      }
+    },
     "Sign in": {
       "localizations": {
         "de": {
@@ -8809,42 +9049,42 @@
         }
       }
     },
-    "The TV denied access. In TV Settings, look under General or Connection for External Device Manager → Device Connection Manager, then allow access in the device list.": {
+    "The TV denied access. Open Settings on your TV, then All Settings if available. Look for Device Connection Manager under General, Connection or Connections. It may be inside External Device Manager. In the device list, select your device and choose Allow.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Der Fernseher hat den Zugriff verweigert. Öffne in den TV-Einstellungen unter „Allgemein“ oder „Verbindung“ die „Externe Geräteverwaltung“ und dann den „Geräteverbindungsmanager“. Erlaube den Zugriff in der Geräteliste."
+            "value": "Der Fernseher hat den Zugriff verweigert. Öffne am Fernseher die „Einstellungen“ und dann „Alle Einstellungen“, falls verfügbar. Suche unter „Allgemein“, „Verbindung“ oder „Verbindungen“ nach dem „Geräteverbindungsmanager“. Er kann unter „Externe Geräteverwaltung“ stehen. Wähle dein Gerät in der Geräteliste aus und bestätige mit „Zulassen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "El televisor denegó el acceso. En su configuración, busca Administrador de dispositivos externos → Administrador de conexión de dispositivos, dentro de General o Conexión. Permite el acceso en la lista de dispositivos."
+            "value": "El televisor denegó el acceso. Abre los ajustes del televisor y entra en Todas las configuraciones o Todos los ajustes si aparece esa opción. Busca el Administrador de conexión de dispositivos en General, Conexión o Conexiones. Puede estar dentro del Administrador de dispositivos externos. En la lista de dispositivos, selecciona el tuyo y elige Permitir."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "テレビがアクセスを拒否しました。テレビの「設定」の「一般」または「接続」から「外部機器マネージャー」→「機器接続マネージャー」を開き、機器の一覧でアクセスを許可してください。"
+            "value": "テレビがアクセスを拒否しました。テレビの「設定」を開き、「すべての設定」があれば選びます。「一般」または「接続」で「機器接続マネージャー」を探してください。「外部機器マネージャー」の中にある場合もあります。機器の一覧で該当する機器を選び、接続を許可してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "TV에서 접근을 거부했어요. TV 설정의 일반 또는 연결에서 외부기기 관리 → 기기 연결 관리자를 찾아 기기 목록에서 접근을 허용하세요."
+            "value": "TV에서 접근을 거부했어요. TV에서 설정을 열고 전체 설정이 있으면 선택하세요. 일반 또는 연결에서 기기 연결 관리자를 찾으세요. 모델에 따라 외부 기기 관리 안에 있을 수 있어요. 기기 목록에서 해당 기기를 선택한 다음 허용을 누르세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "电视拒绝了访问请求。请在电视的“设置”中，从“常规”或“连接”进入“外部设备管理器”→“设备连接管理器”，然后在设备列表中允许访问。"
+            "value": "电视拒绝了访问请求。请打开电视的“设置”，若有“所有设置”，请先打开。在“通用”或“连接”下找到“设备连接管理器”。它可能位于“外部设备管理器”中。在设备列表中选中你的设备，然后选择“允许”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "電視拒絕了存取要求。請開啟電視的「設定」，若有「所有設定」則先開啟。從「一般」或「連線」進入「外部裝置管理員」→「裝置連接管理員」，再到「裝置列表」選擇「允許」。"
+            "value": "電視拒絕了存取要求。請開啟電視的「設定」，若有「所有設定」，請先開啟。在「一般」或「連線」下尋找「裝置連接管理員」。它也可能位於「外部裝置管理員」中。到「裝置列表」選取你的裝置，再選擇「允許」。"
           }
         }
       }
@@ -9725,6 +9965,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "使用搖桿"
+          }
+        }
+      }
+    },
+    "Use the move actions to change direction. Activate for OK.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nutze die Bewegungsaktionen, um die Richtung zu ändern. Aktiviere das Steuerelement für „OK“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Usa las acciones de movimiento para cambiar de dirección. Activa el control para confirmar."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "方向を変えるには移動アクションを使います。決定するにはこのコントロールを実行します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이동 동작으로 방향을 바꾸세요. 이 컨트롤을 활성화하면 확인할 수 있어요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "使用移动操作切换方向。激活此控件可确认。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "使用移動動作切換方向。啟用此控制項即可確認。"
           }
         }
       }

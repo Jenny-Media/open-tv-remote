@@ -566,8 +566,10 @@ struct JellyfinStatusBar: View {
             switch jellyfin.playStatus {
             case .idle: EmptyView()
             case .openingApp: banner(String(localized: "Opening Jellyfin on the TV…"), progress: true)
-            case .starting(let name): banner(String(localized: "Starting \(name)…"), progress: true)
-            case .sent(let name): banner(String(localized: "Playing \(name)"), progress: false)
+            case let .starting(name, shuffled):
+                banner(shuffled ? String(localized: "Shuffling \(name)…") : String(localized: "Starting \(name)…"), progress: true)
+            case let .sent(name, shuffled):
+                banner(shuffled ? String(localized: "Playing \(name) on shuffle") : String(localized: "Playing \(name)"), progress: false)
             case .failed(let message): banner(message, progress: false, isError: true)
             }
         }

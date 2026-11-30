@@ -8,7 +8,7 @@ struct RemoteGuide: View {
             guideRow("Switch controls", symbol: RemoteControlMode.standard.symbol,
                      text: "Use the switcher between Back and Home to choose Directional pad, Keyboard, Number pad or Eyes-free.")
             guideRow("Use the joystick", symbol: RemoteControlMode.eyesFree.symbol,
-                     text: "Drag from anywhere on the pad to move. Tap for OK or hold in a direction to repeat.")
+                     text: joystickInstructions)
             if showsCursor {
                 guideRow("Use the cursor", symbol: RemoteControlMode.cursor.symbol,
                          text: cursorInstructions)
@@ -19,6 +19,14 @@ struct RemoteGuide: View {
         .navigationTitle("How to use the remote")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private var joystickInstructions: LocalizedStringResource {
+        #if os(macOS)
+        "Click and drag from anywhere on the pad to move. Hold in that direction to repeat, then release to stop. Click for OK."
+        #else
+        "Drag from anywhere on the pad to move. Tap for OK or hold in a direction to repeat."
         #endif
     }
 
