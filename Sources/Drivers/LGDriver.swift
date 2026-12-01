@@ -244,10 +244,11 @@ final class LGDriver: TVDriver {
 
     func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
         guard key == .back || key == .home else { return false }
-        return await sendPointerButton(key, request: request)
+        return await sendPointerButton(key, request: request, replacesStalledHandshake: true)
     }
 
-    private func sendPointerButton(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
+    private func sendPointerButton(_ key: RemoteKey, request: RemoteInputRequest,
+                                   replacesStalledHandshake: Bool = false) async -> Bool {
         guard state == .connected, request.canDispatch, let controlSocket = socket,
               let name = Self.buttonName(key) else { return false }
         let packet = "type:button\nname:\(name)\n\n"
@@ -262,13 +263,11 @@ final class LGDriver: TVDriver {
         var acquisition = Acquisition.notAttempted
         var discardRecoveryDirection = false
         while state == .connected, socket === controlSocket, request.canDispatch {
-            if let pointer {
-                if pointer.isReady {
-                    guard !discardRecoveryDirection else { return false }
-                    let sent = await pointer.sendReportingResult(packet, beginDispatch: request.beginDispatch)
-                    return sent && socket === controlSocket && self.pointer === pointer && request.canDispatch
-                }
-            } else {
+            if let pointer, pointer.isReady {
+                guard !discardRecoveryDirection else { return false }
+                let sent = await pointer.sendReportingResult(packet, beginDispatch: request.beginDispatch)
+                return sent && socket === controlSocket && self.pointer === pointer && request.canDispatch
+            } else if pointer == nil || replacesStalledHandshake {
                 if !deliberate { discardRecoveryDirection = true }
                 if acquisition != .requested, acquisition != .waiting || !requestingPointer,
                    ContinuousClock.now < deadline {

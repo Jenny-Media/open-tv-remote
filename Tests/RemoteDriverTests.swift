@@ -927,6 +927,52 @@ struct RemoteDriverTests {
         #expect(lgText(on: control) == ["z", "x"])
     }
 
+    @Test func lgKeyboardQueueReopensExpiredPointerOnRetry() async throws {
+        LocalWebSocket.instances = []
+        LocalWebSocket.delayedOpenPaths = ["/pointer"]
+        let driver = LGDriver(device: TVDevice(name: "Test LG", brand: .lg, host: "192.0.2.20", token: "test"))
+        defer {
+            driver.disconnect()
+            LocalWebSocket.delayedOpenPaths = []
+        }
+        let session = LGKeyboardSession(driver, isPaused: true)
+        let input = LiveKeyboardInput()
+        input.send(.press(.back), to: session, isActive: { true })
+        input.send(.insert("expired"), to: session, isActive: { true })
+
+        // The pointer handshake starts after the keyboard batch's deadline is set.
+        try await Task.sleep(for: .milliseconds(100))
+        let control = LocalWebSocket.instances[0]
+        control.onText?("{\"type\":\"registered\",\"id\":\"register_0\",\"payload\":{}}")
+        input.flush(to: session, isActive: { true })
+        respondToPointerRequest(control)
+        let stalledPointer = try #require(LocalWebSocket.instances.last)
+        #expect(stalledPointer !== control)
+        try await Task.sleep(for: .milliseconds(4050))
+        #expect(!input.hasPending)
+        #expect(driver.state == .connected)
+        #expect(lgText(on: control).isEmpty)
+
+        let previousRequests = control.sent.count
+        input.send(.press(.home), to: session, isActive: { true })
+        input.send(.insert("new"), to: session, isActive: { true })
+        await waitUntil { control.sent.count == previousRequests + 1 }
+        guard control.sent.count == previousRequests + 1 else { return }
+        #expect(lgText(on: control).isEmpty)
+        respondToPointerRequest(control)
+        let replacement = try #require(LocalWebSocket.instances.last)
+        #expect(replacement !== stalledPointer)
+        #expect(replacement.sent.isEmpty)
+        replacement.completeHandshake()
+
+        await waitUntil { !input.hasPending }
+        #expect(stalledPointer.sent.isEmpty)
+        #expect(replacement.sent == ["type:button\nname:HOME\n\n"])
+        #expect(lgText(on: control) == ["new"])
+        #expect(driver.state == .connected)
+        #expect(control.isReady)
+    }
+
     @Test(arguments: [false, true])
     func lgKeyboardQueueDropsTextWhenKeyboardCloses(cancelImmediately: Bool) async {
         let (driver, control, pointer) = connectLG()
