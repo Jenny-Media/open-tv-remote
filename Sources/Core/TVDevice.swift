@@ -82,9 +82,14 @@ struct TVDevice: Codable, Identifiable, Hashable, Sendable {
         }
 
         func matches(_ other: Self) -> Bool? {
-            if let serialFingerprint, let otherSerial = other.serialFingerprint { return serialFingerprint == otherSerial }
-            if let deviceFingerprint, let otherDevice = other.deviceFingerprint { return deviceFingerprint == otherDevice }
-            return nil
+            let fields = [(serialFingerprint, other.serialFingerprint), (deviceFingerprint, other.deviceFingerprint)]
+            var match: Bool?
+            for (saved, reported) in fields {
+                guard let saved, let reported else { continue }
+                guard saved == reported else { return false }
+                match = true
+            }
+            return match
         }
 
         func preservingMissingFields(from old: Self?) -> Self {

@@ -119,7 +119,7 @@ struct RemoteDriverTests {
         }
     }
 
-    enum RokuProbeReply: CaseIterable { case matching, complementary, conflicting, disconnected }
+    enum RokuProbeReply: CaseIterable { case matching, complementary, conflictingSerial, conflictingDeviceID, disconnected }
 
     @Test(arguments: RokuProbeReply.allCases)
     func savedRokuWaitsForDeviceInfoBeforeDispatchingCommands(_ reply: RokuProbeReply) async {
@@ -127,7 +127,7 @@ struct RemoteDriverTests {
         LocalHTTP.delaysDeviceInfo = true
         let model = AppModel()
         let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.30",
-                             rokuIdentity: .init(serialNumber: "OLD30", deviceID: nil))
+                             rokuIdentity: .init(serialNumber: "OLD30", deviceID: reply == .complementary ? nil : "DEVICE30"))
         defer { model.forget(saved); LocalHTTP.reset() }
         model.select(saved)
         await waitUntil { LocalHTTP.deviceInfoRequest != nil }
@@ -145,15 +145,16 @@ struct RemoteDriverTests {
         #expect(!model.submitKeyboardDraft("Z"))
 
         switch reply {
-        case .matching: LocalHTTP.deviceInfo = Data("<device-info><serial-number>OLD30</serial-number></device-info>".utf8)
+        case .matching: LocalHTTP.deviceInfo = Data("<device-info><serial-number>OLD30</serial-number><device-id>DEVICE30</device-id></device-info>".utf8)
         case .complementary: LocalHTTP.deviceInfo = Data("<device-info><device-id>DEVICE30</device-id></device-info>".utf8)
-        case .conflicting: LocalHTTP.deviceInfo = Data("<device-info><serial-number>OTHER</serial-number></device-info>".utf8)
+        case .conflictingSerial: LocalHTTP.deviceInfo = Data("<device-info><serial-number>OTHER</serial-number><device-id>DEVICE30</device-id></device-info>".utf8)
+        case .conflictingDeviceID: LocalHTTP.deviceInfo = Data("<device-info><serial-number>OLD30</serial-number><device-id>OTHER</device-id></device-info>".utf8)
         case .disconnected: model.sceneDidEnterBackground()
         }
         LocalHTTP.completeDeviceInfo()
         switch reply {
-        case .conflicting, .disconnected:
-            if reply == .conflicting { await waitUntil { model.currentID == nil } }
+        case .conflictingSerial, .conflictingDeviceID, .disconnected:
+            if reply != .disconnected { await waitUntil { model.currentID == nil } }
             try? await Task.sleep(for: .milliseconds(20))
             #expect(model.state == .idle)
             #expect(model.devices == [saved])
