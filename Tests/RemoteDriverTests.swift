@@ -887,6 +887,200 @@ struct RemoteDriverTests {
         }
     }
 
+    @Test(arguments: [RemoteKey.back, .home], [false, true])
+    func lgKeyboardQueueWaitsForNavigation(_ key: RemoteKey, fromPause: Bool) async {
+        LocalWebSocket.instances = []
+        LocalWebSocket.delayedOpenPaths = ["/pointer"]
+        let driver = LGDriver(device: TVDevice(name: "Test LG", brand: .lg, host: "192.0.2.20", token: "test"))
+        defer {
+            driver.disconnect()
+            LocalWebSocket.delayedOpenPaths = []
+        }
+        let session = LGKeyboardSession(driver, isPaused: fromPause)
+        let input = LiveKeyboardInput()
+        if !fromPause {
+            session.reconnect(explicit: true)
+            LocalWebSocket.instances[0].onText?("{\"type\":\"registered\",\"id\":\"register_0\",\"payload\":{}}")
+        }
+
+        input.send(.press(key), to: session, isActive: { true })
+        input.send(.insert("z"), to: session, isActive: { true })
+        let control = LocalWebSocket.instances[0]
+        if fromPause {
+            control.onText?("{\"type\":\"registered\",\"id\":\"register_0\",\"payload\":{}}")
+            input.flush(to: session, isActive: { true })
+        }
+        #expect(input.hasPending)
+        #expect(control.sent.last.flatMap(JSON.parse)?["uri"] as? String ==
+                "ssap://com.webos.service.networkinput/getPointerInputSocket")
+        respondToPointerRequest(control)
+        let pointer = LocalWebSocket.instances.last!
+        let before = control.sent.count
+        input.send(.insert("x"), to: session, isActive: { true })
+        #expect(control.sent.count == before)
+        #expect(pointer.sent.isEmpty)
+
+        pointer.completeHandshake()
+        await waitUntil { !input.hasPending }
+        let name = key == .back ? "BACK" : "HOME"
+        #expect(pointer.sent == ["type:button\nname:\(name)\n\n"])
+        #expect(lgText(on: control) == ["z", "x"])
+    }
+
+    @Test func lgKeyboardQueueReopensExpiredPointerOnRetry() async throws {
+        LocalWebSocket.instances = []
+        LocalWebSocket.delayedOpenPaths = ["/pointer"]
+        let driver = LGDriver(device: TVDevice(name: "Test LG", brand: .lg, host: "192.0.2.20", token: "test"))
+        defer {
+            driver.disconnect()
+            LocalWebSocket.delayedOpenPaths = []
+        }
+        let session = LGKeyboardSession(driver, isPaused: true)
+        let input = LiveKeyboardInput()
+        input.send(.press(.back), to: session, isActive: { true })
+        input.send(.insert("expired"), to: session, isActive: { true })
+
+        // The pointer handshake starts after the keyboard batch's deadline is set.
+        try await Task.sleep(for: .milliseconds(100))
+        let control = LocalWebSocket.instances[0]
+        control.onText?("{\"type\":\"registered\",\"id\":\"register_0\",\"payload\":{}}")
+        input.flush(to: session, isActive: { true })
+        respondToPointerRequest(control)
+        let stalledPointer = try #require(LocalWebSocket.instances.last)
+        #expect(stalledPointer !== control)
+        try await Task.sleep(for: .milliseconds(4050))
+        #expect(!input.hasPending)
+        #expect(driver.state == .connected)
+        #expect(lgText(on: control).isEmpty)
+
+        let previousRequests = control.sent.count
+        input.send(.press(.home), to: session, isActive: { true })
+        input.send(.insert("new"), to: session, isActive: { true })
+        await waitUntil { control.sent.count == previousRequests + 1 }
+        guard control.sent.count == previousRequests + 1 else { return }
+        #expect(lgText(on: control).isEmpty)
+        respondToPointerRequest(control)
+        let replacement = try #require(LocalWebSocket.instances.last)
+        #expect(replacement !== stalledPointer)
+        #expect(replacement.sent.isEmpty)
+        replacement.completeHandshake()
+
+        await waitUntil { !input.hasPending }
+        #expect(stalledPointer.sent.isEmpty)
+        #expect(replacement.sent == ["type:button\nname:HOME\n\n"])
+        #expect(lgText(on: control) == ["new"])
+        #expect(driver.state == .connected)
+        #expect(control.isReady)
+    }
+
+    @Test(arguments: [false, true])
+    func lgKeyboardQueueDropsTextWhenKeyboardCloses(cancelImmediately: Bool) async {
+        let (driver, control, pointer) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        var resumeSend: CheckedContinuation<Void, Never>?
+        pointer.waitForSendCompletion = { await withCheckedContinuation { resumeSend = $0 } }
+        var active = true
+
+        input.send(.press(.back), to: session, isActive: { active })
+        input.send(.insert("z"), to: session, isActive: { active })
+        await waitUntil { resumeSend != nil }
+        active = false
+        if cancelImmediately {
+            input.cancel()
+            #expect(!input.hasPending)
+        }
+
+        resumeSend?.resume()
+        await waitUntil { session.completedNavigation == 1 && !input.hasPending }
+        #expect(lgText(on: control).isEmpty)
+    }
+
+    @Test func lgKeyboardQueueExpiresDuringStalledSend() async {
+        let (driver, control, pointer) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput(timeout: .milliseconds(300))
+        var resumeSend: CheckedContinuation<Void, Never>?
+        pointer.waitForSendCompletion = { await withCheckedContinuation { resumeSend = $0 } }
+
+        input.send(.press(.home), to: session, isActive: { true })
+        input.send(.insert("expired"), to: session, isActive: { true })
+        await waitUntil { resumeSend != nil }
+        await waitUntil { !input.hasPending }
+        #expect(session.completedNavigation == 0)
+        #expect(lgText(on: control).isEmpty)
+
+        let expiredSend = resumeSend
+        resumeSend = nil
+        input.send(.press(.back), to: session, isActive: { true })
+        input.send(.insert("new"), to: session, isActive: { true })
+        await waitUntil { resumeSend != nil }
+        expiredSend?.resume()
+        await waitUntil { session.completedNavigation == 1 }
+        #expect(input.hasPending)
+        #expect(lgText(on: control).isEmpty)
+
+        resumeSend?.resume()
+        await waitUntil { session.completedNavigation == 2 && !input.hasPending }
+        #expect(lgText(on: control) == ["new"])
+    }
+
+    @Test func lgKeyboardQueueDropsTextOnNavigationFailure() async {
+        let (driver, control, pointer) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        pointer.sendSucceeds = false
+
+        input.send(.press(.back), to: session, isActive: { true })
+        input.send(.insert("z"), to: session, isActive: { true })
+        await waitUntil { !input.hasPending }
+        #expect(session.completedNavigation == 1)
+        #expect(pointer.sent.isEmpty)
+        #expect(lgText(on: control).isEmpty)
+    }
+
+    private func lgText(on control: LocalWebSocket) -> [String] {
+        control.sent.compactMap(JSON.parse).compactMap { message in
+            guard message["uri"] as? String == "ssap://com.webos.service.ime/insertText" else { return nil }
+            return (message["payload"] as? [String: Any])?["text"] as? String
+        }
+    }
+
+    private final class LGKeyboardSession: LiveKeyboardSession {
+        let driver: LGDriver
+        let currentID: String? = "lg"
+        let keyboardNavigationUsesSeparateTransport = true
+        var isConnectionPaused: Bool
+        private(set) var completedNavigation = 0
+        var state: ConnectionState { driver.state }
+
+        init(_ driver: LGDriver, isPaused: Bool = false) {
+            self.driver = driver
+            isConnectionPaused = isPaused
+        }
+
+        func reconnect(explicit: Bool) {
+            isConnectionPaused = false
+            driver.connect()
+        }
+
+        func dispatchKeyboardInput(_ command: LiveKeyboardCommand) {
+            switch command {
+            case let .insert(text): _ = driver.sendText(text)
+            case let .press(key): driver.send(key)
+            default: Issue.record("Unexpected command in the LG fixture")
+            }
+        }
+
+        func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
+            defer { completedNavigation += 1 }
+            return await driver.sendKeyboardNavigation(key, request: request)
+        }
+    }
+
     @Test func lgSelectRecoversWhenThePointerItWasWaitingForCloses() async {
         LocalWebSocket.instances = []
         LocalWebSocket.delayedOpenPaths = ["/pointer"]

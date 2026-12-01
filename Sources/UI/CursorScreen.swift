@@ -10,6 +10,7 @@ struct CursorScreen: View {
     var wide = false
     var surfaceOnly = false
     var tabletop = false
+    var navigationPress: RemoteNavigationPress?
     var adaptiveBackBar = false
     var scrollStripOnLeading = false
     var swapSides: (() -> Void)?
@@ -18,7 +19,8 @@ struct CursorScreen: View {
     var body: some View {
         CursorControls(enabled: model.supportsCursor && model.remoteInputAvailable && pageIsActive(),
                        sessionID: model.currentID, compactHeight: compactHeight, wide: wide,
-                       surfaceOnly: surfaceOnly, tabletop: tabletop, adaptiveBackBar: adaptiveBackBar,
+                       surfaceOnly: surfaceOnly, tabletop: tabletop, navigationPress: navigationPress,
+                       adaptiveBackBar: adaptiveBackBar,
                        scrollStripOnLeading: scrollStripOnLeading,
                        swapSides: swapSides,
                        mode: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
@@ -53,6 +55,7 @@ private struct CursorControls: View {
     let wide: Bool
     let surfaceOnly: Bool
     let tabletop: Bool
+    let navigationPress: RemoteNavigationPress?
     let adaptiveBackBar: Bool
     let scrollStripOnLeading: Bool
     let swapSides: (() -> Void)?
@@ -62,7 +65,8 @@ private struct CursorControls: View {
     private var inputEnabled: Bool { enabled && scenePhase == .active && !showingCursorSettings }
 
     init(enabled: Bool, sessionID: String?, compactHeight: Bool = false,
-         wide: Bool = false, surfaceOnly: Bool = false, tabletop: Bool = false, adaptiveBackBar: Bool = false,
+         wide: Bool = false, surfaceOnly: Bool = false, tabletop: Bool = false,
+         navigationPress: RemoteNavigationPress? = nil, adaptiveBackBar: Bool = false,
          scrollStripOnLeading: Bool = false,
          swapSides: (() -> Void)? = nil,
          mode: Binding<RemoteControlMode> = .constant(.cursor), modes: [RemoteControlMode] = RemoteControlMode.allCases,
@@ -73,6 +77,7 @@ private struct CursorControls: View {
         self.wide = wide
         self.surfaceOnly = surfaceOnly
         self.tabletop = tabletop
+        self.navigationPress = navigationPress
         self.adaptiveBackBar = adaptiveBackBar
         self.scrollStripOnLeading = scrollStripOnLeading
         self.swapSides = swapSides
@@ -85,10 +90,12 @@ private struct CursorControls: View {
 
     var body: some View {
         RemoteModeLayout(spacing: adaptiveBackBar ? 16 : 12) {
-            HStack(spacing: 8) {
-                RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
-                                    back: { press(.back) }, home: { press(.home) })
-                if surfaceOnly && !tabletop { cursorSettingsButton }
+            if !tabletop {
+                HStack(spacing: 8) {
+                    RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
+                                        back: { press(.back) }, home: { press(.home) })
+                    if surfaceOnly { cursorSettingsButton }
+                }
             }
         } controls: {
             if adaptiveBackBar {
@@ -125,6 +132,9 @@ private struct CursorControls: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background.ignoresSafeArea())
         .onChange(of: enabled) { _, _ in sender.stop() }
+        .onChange(of: navigationPress) { _, request in
+            if let request { press(request.key == .back ? .back : .home) }
+        }
         .onChange(of: sessionID) { _, _ in sender.stop() }
         .onChange(of: scrollStripOnLeading) { _, _ in sender.stop() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { sender.stop() } }
