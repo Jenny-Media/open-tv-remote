@@ -11,6 +11,7 @@ final class LocalWebSocket {
     var onClose: ((Error?) -> Void)?
     private(set) var isReady = false
     var sendSucceeds = true
+    var waitForSendCompletion: (() async -> Void)?
     private(set) var sent: [String] = []
 
     init(url: URL) { self.url = url; Self.instances.append(self) }
@@ -33,6 +34,7 @@ final class LocalWebSocket {
     func sendReportingResult(_ text: String, beginDispatch: () -> Bool = { true }) async -> Bool {
         guard isReady, !Task.isCancelled, beginDispatch(), sendSucceeds else { return false }
         sent.append(text)
+        await waitForSendCompletion?()
         return true
     }
     func close() { isReady = false; onClose = nil }

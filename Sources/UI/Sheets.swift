@@ -168,7 +168,7 @@ struct KeyboardSheet: View {
             HStack {
                 Text("Type on your TV").font(.system(size: 18, weight: .bold, design: .rounded))
                 Spacer()
-                Button("Done") { dismiss() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
+                Button("Done") { closeKeyboard() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
             }
             entry
         }
@@ -178,7 +178,7 @@ struct KeyboardSheet: View {
         #if os(iOS)
         .background {
             if tracksLiveText {
-                RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { liveKeyboardIsActive }) { dismiss() }
+                RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { liveKeyboardIsActive }, onDismiss: closeKeyboard)
             }
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize && continuesPadEditing
@@ -187,6 +187,13 @@ struct KeyboardSheet: View {
         #else
         .frame(width: 400, height: 180)
         #endif
+    }
+
+    private func closeKeyboard() {
+        #if os(iOS)
+        liveKeyboardInput.cancel()
+        #endif
+        dismiss()
     }
 
     @ViewBuilder
@@ -217,7 +224,7 @@ struct KeyboardSheet: View {
     #if os(iOS)
     private var liveKeyboardIsActive: Bool {
         if case .pairing = model.state { return false }
-        return model.showingKeyboard && scenePhase == .active
+        return model.showingKeyboard && scenePhase == .active && UIApplication.shared.applicationState == .active
     }
 
     private var liveNavigation: some View {
@@ -256,9 +263,9 @@ struct KeyboardSheet: View {
         RemoteKeyButton(key: key, symbol: symbol, repeats: true) { sendLiveKeyboardControl(.press(key)) }
     }
 
-    private func sendLiveKeyboardControl(_ command: NativeRemoteKeyboard.Command) {
+    private func sendLiveKeyboardControl(_ command: LiveKeyboardCommand) {
         guard liveKeyboardIsActive else { return }
-        liveKeyboardInput.send(command, to: model)
+        liveKeyboardInput.send(command, to: model, isActive: { liveKeyboardIsActive })
     }
     #endif
 

@@ -468,6 +468,16 @@ final class AppModel: TVDriverDelegate {
     #if os(iOS)
     var keyboardNavigationUsesSeparateTransport: Bool { driver is LGDriver }
 
+    func dispatchKeyboardInput(_ command: LiveKeyboardCommand) {
+        switch command {
+        case let .insert(text): type(text)
+        case .delete: typeDelete()
+        case .submit: typeReturn()
+        case .clear: typeClear()
+        case let .press(key): press(key)
+        }
+    }
+
     func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
         guard remoteCommandsAvailable, !isConnectionPaused, let driver = driver as? LGDriver else { return false }
         guard await driver.sendKeyboardNavigation(key, request: request), self.driver === driver,

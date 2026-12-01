@@ -128,6 +128,7 @@ struct RemoteScreen: View {
     private var nativeKeyboardIsActive: Bool {
         if case .pairing = model.state { return false }
         return mode == .keyboard && pageIsActive() && scenePhase == .active &&
+            UIApplication.shared.applicationState == .active &&
             model.remoteCommandsAvailable && !hidesNativeKeyboard
     }
 
@@ -190,7 +191,7 @@ struct RemoteScreen: View {
     @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat, iconOnly: Bool = false) -> some View {
         KeyboardClearButton(iconOnly: iconOnly) { sendNativeKeyboardControl(.clear) }
             .frame(width: width, height: 44)
-        nativeKeyboardToggle(width: width, hidden: hidesNativeKeyboard) { hidesNativeKeyboard.toggle() }
+        nativeKeyboardToggle(width: width, hidden: hidesNativeKeyboard) { setNativeKeyboardHidden(!hidesNativeKeyboard) }
     }
 
     private func nativeKeyboardToggle(width: CGFloat, hidden: Bool, action: @escaping () -> Void) -> some View {
@@ -206,9 +207,17 @@ struct RemoteScreen: View {
         .accessibilityIdentifier("remoteNativeKeyboardToggle")
     }
 
-    private func sendNativeKeyboardControl(_ command: NativeRemoteKeyboard.Command) {
-        if model.typesLive && nativeKeyboardIsActive { liveKeyboardInput.send(command, to: model) }
-        else { command.send(to: model) }
+    private func setNativeKeyboardHidden(_ hidden: Bool) {
+        if hidden { liveKeyboardInput.cancel() }
+        hidesNativeKeyboard = hidden
+    }
+
+    private func sendNativeKeyboardControl(_ command: LiveKeyboardCommand) {
+        if model.typesLive && nativeKeyboardIsActive {
+            liveKeyboardInput.send(command, to: model, isActive: { nativeKeyboardIsActive })
+        } else {
+            model.dispatchKeyboardInput(command)
+        }
     }
 
     private var adaptiveRemote: some View {
@@ -270,7 +279,7 @@ struct RemoteScreen: View {
             // The keyboard changes the available height. Keep its responder outside the layout's identity.
             .background(alignment: .topLeading) {
                 if showsNativeKeyboard {
-                    RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { nativeKeyboardIsActive }) { hidesNativeKeyboard = true }
+                    RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { nativeKeyboardIsActive }) { setNativeKeyboardHidden(true) }
                 }
             }
             .onChange(of: geometry.size.width > 0 && usesKeyboardSheet && pageIsActive(), initial: true) { _, isActive in
@@ -677,7 +686,7 @@ struct RemoteScreen: View {
                 .overlay(alignment: .trailing) {
                     let hidden = model.typesLive ? hidesNativeKeyboard : !tabletopDraftFocused
                     nativeKeyboardToggle(width: 44, hidden: hidden) {
-                        hidesNativeKeyboard = !hidden
+                        setNativeKeyboardHidden(!hidden)
                         if !model.typesLive { tabletopDraftFocused = hidden }
                     }
                 }
