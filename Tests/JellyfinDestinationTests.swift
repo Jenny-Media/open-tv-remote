@@ -58,6 +58,28 @@ struct JellyfinDestinationTests {
         #expect(attempt.next(in: [stale, other, renewed], refreshed: true, at: start) { _ in false } == .send(renewed))
     }
 
+    @Test(arguments: [false, true])
+    func sameSessionIDGetsOneRetryAfterDisappearingAndReturning(explicit: Bool) {
+        let player = client("Stable session", host: explicit ? bedroom : livingRoom, device: "chosen")
+        let other = client("Other player", host: explicit ? livingRoom : bedroom)
+        let sessions = [other, player]
+        let start = ContinuousClock.now
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom,
+            selectedClient: explicit ? player.destinationID : nil))
+
+        #expect(attempt.next(in: sessions, refreshed: true, at: start) { _ in false } == .send(player))
+        attempt.record(JellyfinAPI.Failure.status(404), for: player, at: start)
+        #expect(attempt.next(in: [other], refreshed: false, at: start) { _ in false } == .wait)
+        #expect(attempt.next(in: sessions, refreshed: true, at: start) { _ in false } == .wait)
+        #expect(attempt.next(in: [other], refreshed: true, at: start) { _ in false } == .wait)
+        #expect(attempt.next(in: sessions, refreshed: false, at: start) { _ in false } == .wait)
+        #expect(attempt.next(in: sessions, refreshed: true, at: start) { _ in false } == .send(player))
+
+        attempt.record(JellyfinAPI.Failure.status(404), for: player, at: start)
+        #expect(attempt.next(in: [other], refreshed: true, at: start) { _ in false } == .wait)
+        #expect(attempt.next(in: sessions, refreshed: true, at: start) { _ in false } == .wait)
+    }
+
     @Test(arguments: [nil, .unreachable, .status(500)] as [JellyfinAPI.Failure?])
     func possibleDeliveryKeepsTheClientAndResendInterval(_ response: JellyfinAPI.Failure?) {
         let first = client("Original", host: livingRoom, device: "player")

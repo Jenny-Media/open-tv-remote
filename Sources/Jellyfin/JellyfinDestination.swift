@@ -40,8 +40,10 @@ struct JellyfinPlaybackAttempt {
         case send(JellyfinSession)
     }
 
+    private enum Rejection { case awaitingDisappearance, canRetry, exhausted }
+
     let destination: JellyfinDestination
-    private var rejectedSessionIDs = Set<String>()
+    private var rejections: [String: Rejection] = [:]
     private var lastDelivery: (client: String, time: ContinuousClock.Instant)?
 
     init(destination: JellyfinDestination) {
@@ -50,11 +52,20 @@ struct JellyfinPlaybackAttempt {
 
     var mayHaveStarted: Bool { lastDelivery != nil }
 
-    func next(in sessions: [JellyfinSession], refreshed: Bool, at now: ContinuousClock.Instant,
-              playing: (JellyfinItem) -> Bool) -> Action {
-        guard refreshed || rejectedSessionIDs.isEmpty else { return .wait }
+    mutating func next(in sessions: [JellyfinSession], refreshed: Bool, at now: ContinuousClock.Instant,
+                       playing: (JellyfinItem) -> Bool) -> Action {
+        if !rejections.isEmpty {
+            guard refreshed else { return .wait }
+            // Jellyfin can reuse the same session ID when a player reconnects.
+            let listedIDs = Set(sessions.map(\.id))
+            for (id, state) in rejections where state == .awaitingDisappearance && !listedIDs.contains(id) {
+                rejections[id] = .canRetry
+            }
+        }
         let candidates = sessions.filter { session in
-            !rejectedSessionIDs.contains(session.id) && (lastDelivery == nil || lastDelivery?.client == session.destinationID)
+            let rejection = rejections[session.id]
+            return (rejection == nil || rejection == .canRetry)
+                && (lastDelivery == nil || lastDelivery?.client == session.destinationID)
         }
         guard let session = destination.session(in: candidates) else { return .wait }
         if let lastDelivery {
@@ -66,7 +77,7 @@ struct JellyfinPlaybackAttempt {
 
     mutating func record(_ error: Error?, for session: JellyfinSession, at now: ContinuousClock.Instant) {
         if let failure = error as? JellyfinAPI.Failure, case .status(404) = failure {
-            rejectedSessionIDs.insert(session.id)
+            rejections[session.id] = rejections[session.id] == nil ? .awaitingDisappearance : .exhausted
         } else {
             // A lost response can still mean the player received Play (or Shuffle).
             lastDelivery = (session.destinationID, now)
