@@ -31,6 +31,69 @@ private func waitUntil(_ condition: () -> Bool) async {
 @Suite("Interactive transport ordering and recovery", .serialized)
 @MainActor
 struct RemoteDriverTests {
+    enum RokuRelocationCase: CaseIterable { case alreadySaved, unsavedLookalike, moved }
+
+    @Test(arguments: RokuRelocationCase.allCases)
+    func failedRokuCommandOnlyRelocatesToTheSameHardware(scenario: RokuRelocationCase) async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let selected = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10")
+        let identity = TVDevice.RokuIdentity(serialNumber: "LIVING10", deviceID: "DEV10")
+        let candidate = DiscoveredTV(name: scenario == .moved ? "Living room" : selected.name,
+                                     brand: .roku, host: "192.0.2.20",
+                                     rokuIdentity: scenario == .moved ? identity : TVDevice.RokuIdentity(serialNumber: "BEDROOM20", deviceID: nil))
+        defer {
+            model.sceneDidEnterBackground()
+            DeviceStore.currentID = nil
+            LocalHTTP.reset()
+        }
+        if scenario == .alreadySaved {
+            model.select(candidate.device)
+            await waitUntil { model.state == .connected }
+        }
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>LIVING10</serial-number><device-id>DEV10</device-id></device-info>".utf8)
+        model.select(selected)
+        await waitUntil { model.state == .connected }
+        #expect(model.current?.rokuIdentity == identity)
+
+        model.discovery.completedResults = [candidate]
+        model.press(.back)
+        await waitUntil { LocalHTTP.completions["/keypress/Back"] != nil }
+        LocalHTTP.complete("/keypress/Back", status: nil)
+        await waitUntil { model.isRelocating }
+        await waitUntil { !model.isRelocating }
+
+        switch scenario {
+        case .alreadySaved:
+            #expect(model.currentID == selected.id)
+            #expect(model.devices.map(\.id) == [candidate.id, selected.id])
+        case .unsavedLookalike:
+            #expect(model.currentID == selected.id)
+            #expect(model.devices.map(\.id) == [selected.id])
+        case .moved:
+            #expect(model.currentID == candidate.id)
+            #expect(model.devices.map(\.id) == [candidate.id])
+        }
+    }
+
+    @Test func connectingToADifferentRokuAtTheSavedAddressDeselectsIt() async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        defer {
+            model.sceneDidEnterBackground()
+            DeviceStore.currentID = nil
+            LocalHTTP.reset()
+        }
+        let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10",
+                             rokuIdentity: TVDevice.RokuIdentity(serialNumber: "OLD10", deviceID: nil))
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>NEW20</serial-number></device-info>".utf8)
+        model.select(saved)
+        await waitUntil { model.currentID == nil }
+        #expect(model.state == .idle)
+        #expect(model.devices.count == 1)
+        #expect(model.devices.first?.rokuIdentity == TVDevice.RokuIdentity(serialNumber: "NEW20", deviceID: nil))
+    }
+
     @Test(arguments: [true, false], [nil, "Saved Remote"] as [String?])
     func samsungDenialExplainsSettingsRoutesAndNamesTheRejectedClient(prompting: Bool, savedName: String?) throws {
         LocalWebSocket.instances = []
@@ -107,6 +170,109 @@ struct RemoteDriverTests {
         #expect(query?.first { $0.name == "name" }?.value == encodedName)
         #expect(query?.first { $0.name == "token" }?.value == (tokenless ? nil : "new-token"))
         #expect(reconnecting.state == .connecting)
+    }
+
+    @Test(arguments: [false, true])
+    func samsungDropsPowerCheckAfterDisconnect(awake: Bool) async throws {
+        let driver = samsungWithPowerProbe()
+        defer {
+            driver.disconnect()
+            LocalHTTP.reset()
+        }
+        var reply: CheckedContinuation<Data?, Never>?
+        LocalHTTP.getResponse = { _, _ in await withCheckedContinuation { reply = $0 } }
+        driver.send(.power)
+        let check = try #require(driver.powerCheck)
+        await waitUntil { reply != nil }
+        driver.disconnect()
+        reply?.resume(returning: awake ? Data(#"{"device":{"PowerState":"on"}}"#.utf8) : nil)
+        await check.value
+        #expect(WakeOnLAN.wakeHosts.isEmpty)
+        #expect(LocalWebSocket.instances.isEmpty)
+        #expect(driver.state == .idle)
+    }
+
+    @Test(arguments: [false, true])
+    func samsungSendsPowerOnTheReadyConnectionWhenProbeReturns(awake: Bool) async throws {
+        let driver = samsungWithPowerProbe()
+        defer {
+            driver.disconnect()
+            LocalHTTP.reset()
+        }
+        driver.connect()
+        let socket = try #require(LocalWebSocket.instances.last)
+        var reply: CheckedContinuation<Data?, Never>?
+        LocalHTTP.getResponse = { _, _ in
+            LocalHTTP.getResponse = nil
+            return await withCheckedContinuation { reply = $0 }
+        }
+        driver.send(.power)
+        let check = try #require(driver.powerCheck)
+        await waitUntil { reply != nil }
+        socket.onText?(#"{"event":"ms.channel.connect"}"#)
+        reply?.resume(returning: awake ? Data(#"{"device":{"PowerState":"on"}}"#.utf8) : nil)
+        await check.value
+        #expect(socket.sent.filter { $0.contains("KEY_POWER") }.count == 1)
+        #expect(WakeOnLAN.wakeHosts.isEmpty)
+
+        socket.peerClosed()
+        driver.connect()
+        let replacement = try #require(LocalWebSocket.instances.last)
+        replacement.onText?(#"{"event":"ms.channel.connect"}"#)
+        #expect(!replacement.sent.contains { $0.contains("KEY_POWER") })
+    }
+
+    @Test func samsungCanStillWakeAnOfflineTV() async throws {
+        let driver = samsungWithPowerProbe()
+        defer {
+            driver.disconnect()
+            LocalHTTP.reset()
+        }
+        LocalHTTP.getResponse = { _, _ in nil }
+        driver.send(.power)
+        let check = try #require(driver.powerCheck)
+        await check.value
+        #expect(WakeOnLAN.wakeHosts == [driver.device.host])
+    }
+
+    private func samsungWithPowerProbe() -> SamsungDriver {
+        LocalHTTP.reset()
+        LocalWebSocket.instances = []
+        WakeOnLAN.wakeHosts = []
+        return SamsungDriver(device: TVDevice(name: "TV", brand: .samsung, host: "192.0.2.30",
+                                              token: "test", macAddress: "02:00:00:00:00:01"))
+    }
+
+    @Test func switchingRokusKeepsTheSelectedTVsAppsWhenThePreviousReplyArrivesLast() async {
+        LocalHTTP.reset()
+        let livingRoom = TVDevice(name: "Living room", brand: .roku, host: "192.0.2.10")
+        let bedroom = TVDevice(name: "Bedroom", brand: .roku, host: "192.0.2.20")
+        let model = AppModel()
+        defer {
+            model.forget(livingRoom)
+            model.forget(bedroom)
+            LocalHTTP.reset()
+        }
+        model.select(livingRoom)
+        await waitUntil { model.installedApps != nil }
+
+        var livingRoomReply: CheckedContinuation<Data?, Never>?
+        LocalHTTP.getResponse = { url, _ in
+            guard url.path == "/query/apps" else { return LocalHTTP.deviceInfo }
+            if url.host == livingRoom.host {
+                return await withCheckedContinuation { livingRoomReply = $0 }
+            }
+            return Data(#"<apps><app id="200" type="appl">Bedroom app</app></apps>"#.utf8)
+        }
+        let firstRefresh = Task { await model.refreshApps() }
+        await waitUntil { livingRoomReply != nil }
+        model.select(bedroom)
+        await waitUntil { model.installedApps?.first?.launchID == "200" }
+        livingRoomReply?.resume(returning: Data(#"<apps><app id="100" type="appl">Living room app</app></apps>"#.utf8))
+        await firstRefresh.value
+
+        #expect(model.current?.id == bedroom.id)
+        #expect(model.allApps.map(\.app.launchID) == ["200"])
     }
 
     @Test func rokuDisconnectInvalidatesEveryQueuedNormalCommandAndOldResponse() async {

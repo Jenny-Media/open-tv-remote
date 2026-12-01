@@ -1,0 +1,36 @@
+// Platform services used by AppModel in the offline host test package.
+import Foundation
+
+typealias AndroidTVDriver = DemoDriver
+
+@MainActor enum DeviceStore {
+    static var currentID: String?
+    static func load() -> [TVDevice] { [] }
+    static func loadShared() -> [TVDevice]? { nil }
+    static func save(_ devices: [TVDevice]) {}
+}
+
+@MainActor enum CloudSettings {
+    static let didChange = Notification.Name("fixture.settingsChanged")
+    static let devices = "fixture.devices"
+    static let appChoices = "fixture.appChoices"
+    static func start() {}
+    static func set(_ value: [String: Bool], forKey key: String) {}
+}
+
+@MainActor final class Discovery {
+    var isScanning = false
+    var completedResults: [DiscoveredTV]?
+    func start() {}
+    func stop() {}
+}
+
+@MainActor final class JellyfinStore {
+    func settingsChanged(_ keys: [String]) {}
+    func cancelPlayback() {}
+}
+
+enum Haptics {
+    static func selection() {}
+    static func outcome(_ outcome: InteractionOutcome) {}
+}

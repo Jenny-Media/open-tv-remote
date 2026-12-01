@@ -79,12 +79,23 @@ final class RokuDriver: TVDriver {
         if capabilities != keyCapabilities {
             keyCapabilities = capabilities
         }
-        if let name = XMLText.first("user-device-name", in: data) ?? XMLText.first("friendly-device-name", in: data),
-           name != device.name {
-            device.name = name
-            device.model = XMLText.first("model-name", in: data)
-            delegate?.driver(self, didUpdateDevice: device)
+        var updated = device
+        if let name = XMLText.first("user-device-name", in: data) ?? XMLText.first("friendly-device-name", in: data) {
+            updated.name = name
         }
+        updated.model = XMLText.first("model-name", in: data) ?? device.model
+        if let identity = Self.identity(in: data) {
+            updated.rokuIdentity = identity.preservingMissingFields(from: device.rokuIdentity)
+        }
+        if updated != device {
+            device = updated
+            delegate?.driver(self, didUpdateDevice: updated)
+        }
+    }
+
+    nonisolated static func identity(in info: Data) -> TVDevice.RokuIdentity? {
+        TVDevice.RokuIdentity(serialNumber: XMLText.first("serial-number", in: info),
+                              deviceID: XMLText.first("device-id", in: info))
     }
 
     func pair() { connect() }

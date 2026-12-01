@@ -45,9 +45,9 @@ struct TVDeviceSyncTests {
 
     @Test func syncPreservesLocalCredentialsAndMACFallback() {
         withPreferences { modes, _ in
-            let lg = TVDevice(name: "LG", brand: .lg, host: "192.0.2.10", token: "local-test-token",
+            let lg = TVDevice(name: "Den", brand: .lg, host: "192.0.2.10", token: "local-test-token",
                               macAddress: "02:00:00:00:00:10")
-            let android = TVDevice(name: "Android", brand: .androidTV, host: "192.0.2.20", isPaired: true)
+            let android = TVDevice(name: "Bedroom", brand: .androidTV, host: "192.0.2.20", isPaired: true)
             var movedLG = lg.withoutCredentials; movedLG.host = "192.0.2.11"; movedLG.macAddress = nil
             var movedAndroid = android.withoutCredentials; movedAndroid.host = "192.0.2.21"
             let adopted = TVDeviceSync.merge([movedLG, movedAndroid], preserving: [lg, android], modes: modes)
@@ -60,7 +60,7 @@ struct TVDeviceSyncTests {
     @Test func samsungClientNameFollowsLocalPairingAcrossSync() {
         withPreferences { modes, _ in
             let local = TVDevice(name: "Samsung", brand: .samsung, host: "192.0.2.40",
-                                 token: "local-token", samsungClientName: "Just a TV Remote")
+                                 token: "local-token", samsungClientName: "Just a TV Remote", macAddress: "02:00:00:00:00:40")
             var moved = local.withoutCredentials
             moved.host = "192.0.2.41"
             #expect(moved.token == nil)
@@ -83,6 +83,120 @@ struct TVDeviceSyncTests {
             #expect(modes.mode(for: differentBrand.id) == .standard)
             #expect(modes.mode(for: differentName.id) == .standard)
             #expect(modes.mode(for: local.id) == .eyesFree)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func addingASameNameTVKeepsExistingPairingAndModeWithOriginal(newTVFirst: Bool) {
+        withPreferences { modes, _ in
+            let saved = TVDevice(name: "LG TV", brand: .lg, host: "192.0.2.10", token: "living-room")
+            let newTV = TVDevice(name: saved.name, brand: .lg, host: "192.0.2.20")
+            modes.save(.eyesFree, for: saved.id)
+            let shared = newTVFirst ? [newTV, saved.withoutCredentials] : [saved.withoutCredentials, newTV]
+            let result = TVDeviceSync.merge(shared, preserving: [saved], modes: modes)
+
+            #expect(result.first(where: { $0.id == newTV.id })?.token == nil)
+            #expect(result.first(where: { $0.id == saved.id })?.token == saved.token)
+            #expect(modes.mode(for: saved.id) == .eyesFree)
+            #expect(modes.mode(for: newTV.id) == .standard)
+        }
+    }
+
+    @Test func automaticRecoveryNeverUsesAnotherSavedTVOrAnAmbiguousName() {
+        let selected = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10")
+        let bedroom = TVDevice(name: selected.name, brand: .roku, host: "192.0.2.20")
+        let newAddress = TVDevice(name: selected.name, brand: .roku, host: "192.0.2.30")
+        let saved = [selected, bedroom]
+
+        #expect(TVDeviceSync.relocation(of: selected, from: saved, to: [bedroom]) == nil)
+        #expect(TVDeviceSync.relocation(of: selected, from: saved, to: [newAddress]) == nil)
+        #expect(TVDeviceSync.relocation(of: selected, from: [selected], to: [bedroom, newAddress]) == nil)
+        #expect(TVDeviceSync.relocation(of: selected, from: [selected], to: [selected, newAddress]) == nil)
+        #expect(TVDeviceSync.relocation(of: selected, from: [selected], to: [newAddress]) == nil)
+    }
+
+    @Test func genericNameDoesNotMoveUnknownHardwareEvenWithOnlyOneCandidate() {
+        for (brand, name) in [(TVBrand.lg, "[LG] webOS TV"), (.samsung, "Samsung TV"), (.androidTV, "Google TV")] {
+            let old = TVDevice(name: name, brand: brand, host: "192.0.2.10")
+            let found = TVDevice(name: name, brand: brand, host: "192.0.2.20")
+            #expect(TVDeviceSync.relocation(of: old, from: [old], to: [found]) == nil)
+        }
+    }
+
+    @Test func existingRokuRecordsCanLearnAnIdentityWithoutChangingAddress() throws {
+        let old = try JSONDecoder().decode(TVDevice.self, from: Data(#"{"name":"Roku TV","brand":"roku","host":"192.0.2.10","isPaired":false}"#.utf8))
+        #expect(old.rokuIdentity == nil)
+        var known = old
+        known.rokuIdentity = TVDevice.RokuIdentity(serialNumber: "SERIAL10", deviceID: "DEV10")
+        var moved = known
+        moved.host = "192.0.2.20"
+        moved.name = "Renamed TV"
+        moved.rokuIdentity = TVDevice.RokuIdentity(serialNumber: nil, deviceID: "dev10")
+        withPreferences { modes, _ in
+            let sameAddress = TVDeviceSync.merge([known], preserving: [old], modes: modes)
+            #expect(sameAddress == [known])
+            modes.save(.keypad, for: old.id)
+            let result = TVDeviceSync.merge([moved], preserving: sameAddress, modes: modes)
+            #expect(result.first?.rokuIdentity == known.rokuIdentity)
+            #expect(modes.mode(for: moved.id) == .keypad)
+        }
+    }
+
+    @Test func syncedRokuIdentityStoresOnlyStableFingerprints() throws {
+        let tv = TVDevice(name: "Living room", brand: .roku, host: "192.0.2.10",
+                          rokuIdentity: TVDevice.RokuIdentity(serialNumber: "ACTUAL-SERIAL-123", deviceID: "ACTUAL-DEVICE-456"))
+        let data = try JSONEncoder().encode(tv.withoutCredentials)
+        let encoded = String(decoding: data, as: UTF8.self)
+        #expect(!encoded.contains("ACTUAL-SERIAL-123"))
+        #expect(!encoded.contains("ACTUAL-DEVICE-456"))
+        let decoded = try JSONDecoder().decode(TVDevice.self, from: data)
+        let rediscovered = TVDevice.RokuIdentity(serialNumber: " actual-serial-123 ", deviceID: "actual-device-456")
+        #expect(decoded.rokuIdentity == rediscovered)
+        #expect(decoded.hardwareMatches(tv) == true)
+    }
+
+    @Test func knownHardwareDisambiguatesSameNameTVsAcrossChangedAddresses() {
+        withPreferences { modes, _ in
+            let a = TVDevice(name: "Samsung TV", brand: .samsung, host: "192.0.2.11",
+                             token: "living-room", macAddress: "02:aa:00:00:00:01")
+            let b = TVDevice(name: a.name, brand: .samsung, host: "192.0.2.12",
+                             token: "bedroom", macAddress: "02:aa:00:00:00:02")
+            var newA = a.withoutCredentials
+            newA.host = "192.0.2.21"
+            newA.name = "Living room"
+            newA.macAddress = "02-AA-00-00-00-01"
+            var newB = b.withoutCredentials
+            newB.host = "192.0.2.22"
+            let incoming = [newB, newA]
+            modes.save(.keyboard, for: a.id)
+            modes.save(.keypad, for: b.id)
+
+            let result = TVDeviceSync.merge(incoming, preserving: [a, b], modes: modes)
+            #expect(TVDeviceSync.relocation(of: a, from: [a, b], to: incoming) == newA)
+            #expect(result.map(\.token) == [b.token, a.token])
+            #expect(modes.mode(for: newA.id) == .keyboard)
+            #expect(modes.mode(for: newB.id) == .keypad)
+            #expect(TVDeviceSync.relocation(of: a, from: [a], to: [newB]) == nil)
+        }
+    }
+
+    @Test(arguments: ["", "unknown", "00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff",
+                      "01:00:5e:00:00:01", "02::aa:00:00:00:01", "1:2:3:4:5:6"])
+    func placeholderAndMulticastMACsAreNotHardwareIdentities(_ address: String) {
+        #expect(TVDevice.normalizedMACAddress(address) == nil)
+    }
+
+    @Test func sameAddressAssignedToDifferentHardwareDoesNotInheritPairingOrMode() {
+        withPreferences { modes, _ in
+            let previous = TVDevice(name: "Samsung TV", brand: .samsung, host: "192.0.2.10",
+                                    token: "old-token", samsungClientName: "Old client", macAddress: "02:00:00:00:00:10")
+            var replacement = previous.withoutCredentials
+            replacement.macAddress = "02:00:00:00:00:20"
+            modes.save(.keyboard, for: previous.id)
+
+            let result = TVDeviceSync.merge([replacement], preserving: [previous], modes: modes)
+            #expect(result == [replacement])
+            #expect(modes.mode(for: replacement.id) == .standard)
         }
     }
 

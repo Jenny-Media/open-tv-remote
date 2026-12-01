@@ -335,15 +335,14 @@ struct KeyboardSheet: View {
         let text = usesPadDraft ? model.typed : self.text
         guard returnsOnTV ? model.canReturnOnTV : !text.isEmpty else { return }
         if playsFeedback { Haptics.tap() }
-        if continuesPadEditing {
-            if !text.isEmpty, !model.submitKeyboardPadText(text) {
+        if !text.isEmpty {
+            let accepted = continuesPadEditing ? model.submitKeyboardPadText(text) : model.sendText(text)
+            guard accepted else {
                 sendFailed = true
                 return
             }
-            if returnsOnTV { model.typeReturn() }
-        } else {
-            model.sendText(text)
         }
+        if returnsOnTV { model.typeReturn() }
         dismiss()
     }
 }

@@ -151,15 +151,19 @@ final class AppModel: TVDriverDelegate {
     }
 
     /// Takes the TV list from the user's other devices, keeping this device's pairing for each TV.
-    /// A TV that moved to a new address elsewhere is matched by name, so it stays paired here.
     private func adoptSharedDevices() {
         guard let shared = DeviceStore.loadShared() else { return }
         let mine = devices
         let previous = current
         devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes)
         DeviceStore.save(devices)
-        guard let previous, current == nil else { return }
-        if let moved = devices.first(where: { $0.brand == previous.brand && $0.name == previous.name }) {
+        guard let previous else { return }
+        if let current {
+            if previous.hardwareMatches(current) == false { clearSelection() }
+            return
+        }
+        if let match = TVDeviceSync.relocation(of: previous, from: mine, to: shared),
+           let moved = devices.first(where: { $0.id == match.id }) {
             activate(moved, isRelocation: true)
         } else {
             forget(previous)
@@ -184,20 +188,25 @@ final class AppModel: TVDriverDelegate {
         remoteModes.forget(device.id)
         devices.removeAll { $0.id == device.id }
         DeviceStore.save(devices)
-        if device.id == currentID {
-            resetKeyboardPad()
-            pairingFeedback.cancel()
-            driver?.disconnect()
-            driver = nil
-            currentID = nil
-            remoteControlMode = .standard
-            #if os(iOS)
-            remoteActivity.selectionChanged(to: nil)
-            #endif
-            DeviceStore.currentID = nil
-            state = .idle
-            installedApps = nil
-        }
+        if device.id == currentID { clearSelection() }
+    }
+
+    private func clearSelection() {
+        resetKeyboardPad()
+        pairingFeedback.cancel()
+        relocateTask?.cancel()
+        relocateTask = nil
+        isRelocating = false
+        driver?.disconnect()
+        driver = nil
+        currentID = nil
+        remoteControlMode = .standard
+        #if os(iOS)
+        remoteActivity.selectionChanged(to: nil)
+        #endif
+        DeviceStore.currentID = nil
+        state = .idle
+        installedApps = nil
     }
 
     private func activate(_ device: TVDevice, isRelocation: Bool = false) {
@@ -353,41 +362,38 @@ final class AppModel: TVDriverDelegate {
         #endif
     }
 
-    /// Routers hand out new addresses. If a saved TV stops answering, look for one with the same
-    /// brand and name elsewhere on the network and move it there. Pairing survives the move.
+    /// Wait for the full scan so a second TV with the same default name can be detected.
     private func relocate(_ device: TVDevice) {
         guard relocateTask == nil, !relocationAttempted else { return }
         relocationAttempted = true
         isRelocating = true
         relocateTask = Task {
             defer {
-                isRelocating = false
-                relocateTask = nil
+                if !Task.isCancelled {
+                    isRelocating = false
+                    relocateTask = nil
+                }
             }
             if !discovery.isScanning { discovery.start() }
-            for _ in 0..<20 {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, currentID == device.id else { return }
-                if let match = discovery.found.first(where: {
-                    $0.brand == device.brand && $0.name == device.name && $0.host != device.host
-                }) {
-                    move(device, to: match.host)
-                    return
-                }
-                if !discovery.isScanning { return }
+            repeat {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard currentID == device.id, case .failed = state else { return }
+            } while discovery.isScanning
+            if let current, let found = discovery.completedResults,
+               let match = TVDeviceSync.relocation(of: current, from: devices, to: found.map(\.device)) {
+                move(current, to: match)
             }
         }
     }
 
-    private func move(_ device: TVDevice, to host: String) {
+    private func move(_ device: TVDevice, to match: TVDevice) {
         var moved = device
-        moved.host = host
-        devices.removeAll { $0.id == moved.id }
-        if let i = devices.firstIndex(where: { $0.id == device.id }) {
-            devices[i] = moved
-        } else {
-            devices.append(moved)
-        }
+        moved.host = match.host
+        moved.macAddress = match.macAddress ?? device.macAddress
+        moved.rokuIdentity = match.rokuIdentity?.preservingMissingFields(from: device.rokuIdentity) ?? device.rokuIdentity
+        guard let i = devices.firstIndex(where: { $0.id == device.id }),
+              !devices.contains(where: { $0.host == moved.host }) else { return }
+        devices[i] = moved
         DeviceStore.save(devices)
         remoteModes.move(from: device.id, to: moved.id)
         activate(moved, isRelocation: true)
@@ -680,10 +686,9 @@ final class AppModel: TVDriverDelegate {
     }
 
     func refreshApps() async {
-        guard let driver else { return }
-        if let apps = await driver.installedApps() {
-            installedApps = apps
-        }
+        guard let driver, let apps = await driver.installedApps(),
+              driver === self.driver else { return }
+        installedApps = apps
     }
 
     // MARK: TVDriverDelegate
@@ -704,7 +709,14 @@ final class AppModel: TVDriverDelegate {
     }
 
     func driver(_ driver: TVDriver, didUpdateDevice device: TVDevice) {
-        guard let i = devices.firstIndex(where: { $0.id == device.id }) else { return }
+        guard driver === self.driver, let i = devices.firstIndex(where: { $0.id == device.id }) else { return }
+        if devices[i].hardwareMatches(device) == false {
+            devices[i] = device.withoutCredentials
+            DeviceStore.save(devices)
+            remoteModes.forget(device.id)
+            clearSelection()
+            return
+        }
         devices[i] = device
         DeviceStore.save(devices)
     }

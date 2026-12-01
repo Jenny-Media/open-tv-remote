@@ -683,6 +683,31 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
+    func testQuickKeyboardRetainsRejectedTextUntilExplicitRetry() throws {
+        try requireStandardIPhone()
+        launch(openMode: false, additionalArguments: [
+            "-padMode", "standard", "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "1000",
+        ])
+        let shortcut = app.buttons["remoteKeyboardShortcut"]
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        shortcut.tap()
+        let field = app.textFields["Search or type…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let draft = "Nature documentaries"
+        field.typeText(draft)
+        let send = app.buttons["Send text"]
+        send.tap()
+
+        let error = app.staticTexts["Couldn’t send text. Check your TV connection and try again."]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, draft)
+        let dismissedOnReconnect = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: field)
+        dismissedOnReconnect.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissedOnReconnect], timeout: 2), .completed)
+        send.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    }
+
     func testNativeKeyboardPreservesInputWhileResumingAPausedConnection() throws {
         try requireStandardIPhone()
         let device = XCUIDevice.shared
