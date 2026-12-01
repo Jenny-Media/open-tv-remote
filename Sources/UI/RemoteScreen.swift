@@ -566,7 +566,7 @@ struct RemoteScreen: View {
                     tabletopNavigationPress = RemoteNavigationPress(key: key)
                 } else {
                     guard !bufferedTyping || acceptBufferedTabletopNavigation() else { return }
-                    sendNavigation(key)
+                    sendNavigation(key, queuesWhileTyping: true)
                 }
             }
             .padding(.horizontal, 20)
@@ -877,6 +877,7 @@ struct RemoteScreen: View {
             Text("\(model.demoInputCount):\(model.demoLastInput)")
                 .font(.caption.monospaced())
                 .accessibilityIdentifier("demoPadInputLog")
+                .accessibilityValue(model.demoInputHistory.joined(separator: ", "))
                 .allowsHitTesting(false)
         }
         #endif
@@ -976,7 +977,7 @@ struct RemoteScreen: View {
     }
 
     private var navRow: some View {
-        navigationRow(enabled: model.remoteCommandsAvailable, send: sendNavigation)
+        navigationRow(enabled: model.remoteCommandsAvailable) { sendNavigation($0) }
     }
 
     private func navigationRow(enabled: Bool, send: @escaping (RemoteKey) -> Void) -> some View {
@@ -985,12 +986,12 @@ struct RemoteScreen: View {
                             back: { send(.back) }, home: { send(.home) })
     }
 
-    private func sendNavigation(_ key: RemoteKey) {
+    private func sendNavigation(_ key: RemoteKey, queuesWhileTyping: Bool = false) {
         guard model.supports(key) else { return }
         Haptics.tap()
         #if os(iOS)
-        if liveKeyboardInput.hasPending && nativeKeyboardIsActive {
-            liveKeyboardInput.send(.press(key), to: model)
+        if queuesWhileTyping || liveKeyboardInput.hasPending {
+            sendNativeKeyboardControl(.press(key))
             return
         }
         #endif

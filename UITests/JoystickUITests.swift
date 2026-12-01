@@ -1121,6 +1121,30 @@ final class JoystickUITests: XCTestCase {
         assertTabletopDirectionPadOnRight(minimumGap: 60)
     }
 
+    func testTabletopNavigationKeepsFollowingLiveTextInOrderDuringReconnect() throws {
+        try requireDuoPosture("tabletop")
+        for title in ["Back", "Home"] {
+            launch(openMode: false, additionalArguments: [
+                "-padMode", "keyboard", "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "3200",
+                "-demoInputHistory", "YES",
+            ])
+            let keyboard = app.keyboards.firstMatch
+            let picker = app.buttons["tabletopTVSelection"]
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            app.buttons[title].tap()
+            XCTAssertTrue(picker.label.contains("Connecting"))
+            tapSystemKey("z", on: keyboard)
+            tapSystemKey("x", on: keyboard)
+            XCTAssertEqual(keyboardLog.label, "0:None")
+
+            let dispatched = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", "\(title), z, x"), object: keyboardLog)
+            XCTAssertEqual(XCTWaiter.wait(for: [dispatched], timeout: 6), .completed)
+            XCTAssertEqual(keyboardLog.label, "3:x")
+            app.terminate()
+        }
+    }
+
     func testTabletopKeyboardShortcutStaysInline() throws {
         try requireDuoPosture("tabletop")
         launch(openMode: false, additionalArguments: ["-padMode", "standard"])

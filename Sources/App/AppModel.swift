@@ -425,6 +425,7 @@ final class AppModel: TVDriverDelegate {
     #if DEBUG
     private(set) var demoInputCount = 0
     private(set) var demoLastInput = "None"
+    private(set) var demoInputHistory: [String] = []
 
     private func recordDemoInput(_ key: RemoteKey) {
         recordDemoInput(key.accessibilityName)
@@ -434,6 +435,9 @@ final class AppModel: TVDriverDelegate {
         guard DemoMode.isEnabled else { return }
         demoInputCount += 1
         demoLastInput = input
+        if UserDefaults.standard.bool(forKey: "demoInputHistory") {
+            demoInputHistory.append(input)
+        }
     }
     #endif
 
