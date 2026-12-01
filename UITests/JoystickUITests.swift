@@ -1405,6 +1405,29 @@ final class JoystickUITests: XCTestCase {
         assertInlineTabletopDraft(capture: "Duo Tabletop buffered draft")
     }
 
+    func testTabletopClearsTheFailedSendMessageWhenLeavingKeyboardMode() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, additionalArguments: [
+            "-padMode", "keyboard", "-demoBufferedKeyboard", "YES", "-demoConnectionPaused", "YES",
+            "-demoConnectionDelayMS", "5500",
+        ])
+        let field = app.textFields["Search or type…"]
+        let send = app.buttons["Send text"]
+        let error = app.staticTexts["Couldn’t send text. Check your TV connection and try again."]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("A draft")
+        send.tap()
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isEnabled)
+
+        selectMode("standard", title: "Directional pad")
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        selectMode("keyboard", title: "Keyboard")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertFalse(error.exists)
+    }
+
     func testBufferedTabletopDisablesNavigationDuringReconnectButKeepsClearAvailable() throws {
         try requireDuoPosture("tabletop")
         launch(openMode: false, additionalArguments: [

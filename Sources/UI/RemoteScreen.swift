@@ -97,8 +97,12 @@ struct RemoteScreen: View {
         .onChange(of: mode) { oldMode, newMode in
             if oldMode == .keyboard { model.typed = "" }
             #if os(iOS)
-            if oldMode == .keyboard { focused = true }
-            else if newMode == .keyboard { focused = false }
+            if oldMode == .keyboard {
+                tabletopDraftSendFailed = false
+                focused = true
+            } else if newMode == .keyboard {
+                focused = false
+            }
             #endif
         }
         .onChange(of: focused) { _, _ in heldHardwareKeys.removeAll() }
@@ -106,6 +110,8 @@ struct RemoteScreen: View {
         .onChange(of: model.state) { _, state in
             if state == .connecting && usesBufferedTabletopKeyboard { heldHardwareKeys.removeAll() }
         }
+        .onChange(of: model.typed) { _, _ in tabletopDraftSendFailed = false }
+        .onChange(of: model.currentID) { _, _ in tabletopDraftSendFailed = false }
         #endif
         .onChange(of: model.remoteCommandsAvailable) { _, _ in heldHardwareKeys.removeAll() }
     }
@@ -723,8 +729,6 @@ struct RemoteScreen: View {
                     .foregroundStyle(Theme.power)
             }
         }
-        .onChange(of: model.typed) { _, _ in tabletopDraftSendFailed = false }
-        .onChange(of: model.currentID) { _, _ in tabletopDraftSendFailed = false }
     }
 
     private func sendTabletopDraft() {
