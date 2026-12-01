@@ -1,0 +1,157 @@
+import Foundation
+
+/// A picker choice belongs to a Jellyfin client. Automatic selection belongs to the selected TV.
+struct JellyfinDestination {
+    let tvHost: String?
+    let selectedClient: String?
+    var selectedOnTV = false
+
+    func session(in sessions: [JellyfinSession]) -> JellyfinSession? {
+        if let selectedClient { return sessions.first { $0.destinationID == selectedClient } }
+        guard let tvHost else { return nil }
+        let local = sessions.filter { $0.isAt(tvHost) }
+        return local.first(where: { $0.nowPlaying != nil }) ?? local.first
+    }
+
+    func shouldOpenApp(for session: JellyfinSession?) -> Bool {
+        guard let tvHost, session?.nowPlaying == nil else { return false }
+        if let session { return session.isAt(tvHost) }
+        return selectedClient == nil || selectedOnTV
+    }
+
+    enum Preparation: Equatable {
+        case ready, openingApp, needsSession
+        case needsPairing(String)
+    }
+
+    /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
+    func prepare(for session: JellyfinSession?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
+        if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
+            if opened { return .openingApp }
+            if session == nil { return .needsPairing(tv.name) }
+        }
+        return session == nil ? .needsSession : .ready
+    }
+}
+
+struct JellyfinPlaybackAttempt {
+    enum Action: Equatable {
+        case wait, confirmed
+        case send(JellyfinSession)
+    }
+
+    private enum Rejection { case awaitingDisappearance, canRetry, exhausted }
+
+    let destination: JellyfinDestination
+    private var rejections: [String: Rejection] = [:]
+    private var lastDelivery: (client: String, time: ContinuousClock.Instant)?
+
+    init(destination: JellyfinDestination) {
+        self.destination = destination
+    }
+
+    var mayHaveStarted: Bool { lastDelivery != nil }
+
+    mutating func next(in sessions: [JellyfinSession], refreshed: Bool, at now: ContinuousClock.Instant,
+                       playing: (JellyfinItem) -> Bool) -> Action {
+        if !rejections.isEmpty {
+            guard refreshed else { return .wait }
+            // Jellyfin can reuse the same session ID when a player reconnects.
+            let listedIDs = Set(sessions.map(\.id))
+            for (id, state) in rejections where state == .awaitingDisappearance && !listedIDs.contains(id) {
+                rejections[id] = .canRetry
+            }
+        }
+        let candidates = sessions.filter { session in
+            let rejection = rejections[session.id]
+            return (rejection == nil || rejection == .canRetry)
+                && (lastDelivery == nil || lastDelivery?.client == session.destinationID)
+        }
+        guard let session = destination.session(in: candidates) else { return .wait }
+        if let lastDelivery {
+            if let item = session.nowPlaying, playing(item) { return .confirmed }
+            if now - lastDelivery.time <= .seconds(8) { return .wait }
+        }
+        return .send(session)
+    }
+
+    mutating func record(_ error: Error?, for session: JellyfinSession, at now: ContinuousClock.Instant) {
+        if let failure = error as? JellyfinAPI.Failure, case .status(404) = failure {
+            rejections[session.id] = rejections[session.id] == nil ? .awaitingDisappearance : .exhausted
+        } else {
+            // A lost response can still mean the player received Play (or Shuffle).
+            lastDelivery = (session.destinationID, now)
+        }
+    }
+}
+
+extension JellyfinSession {
+    var destinationID: String { deviceID.map { "device:" + $0 } ?? "session:" + id }
+}
+
+/// Each TV has independent choices for the Jellyfin accounts used on this remote.
+struct JellyfinTargetPreferences: Equatable {
+    struct Choice: Codable, Equatable {
+        let clientID: String
+        let onSelectedTV: Bool?
+    }
+
+    private var choices: [String: [String: Choice]]
+    private static let key = "jellyfin.explicitTargets.v3"
+
+    init(defaults: UserDefaults = .standard) {
+        if let data = defaults.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode([String: [String: Choice]].self, from: data) {
+            choices = saved
+            return
+        }
+        choices = [:]
+        // v2 held explicit client IDs but did not record whether that client was on the TV.
+        // v1 also held inferred destinations and cannot establish a picker choice.
+        let legacy = defaults.dictionary(forKey: "jellyfin.explicitTargets.v2") as? [String: String] ?? [:]
+        for (key, clientID) in legacy {
+            guard let slash = key.lastIndex(of: "/") else { continue }
+            let account = String(key[..<slash])
+            let tvID = String(key[key.index(after: slash)...])
+            choices[tvID, default: [:]][account] = Choice(clientID: clientID, onSelectedTV: nil)
+        }
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(choices), forKey: Self.key)
+    }
+
+    subscript(server: String, user: String, tvID: String?) -> Choice? {
+        get { choices[tvID ?? ""]?[server + "/" + user] }
+        set {
+            let key = tvID ?? ""
+            choices[key, default: [:]][server + "/" + user] = newValue
+            if choices[key]?.isEmpty == true { choices.removeValue(forKey: key) }
+        }
+    }
+
+    mutating func observe(_ sessions: [JellyfinSession], server: String, user: String) {
+        let account = server + "/" + user
+        for (tvID, accounts) in choices {
+            // Only enrich an older choice. A backgrounded TV can keep reporting its pre-move address.
+            guard let choice = accounts[account], choice.onSelectedTV == nil,
+                  let at = tvID.firstIndex(of: "@"),
+                  let session = sessions.first(where: { $0.destinationID == choice.clientID }),
+                  session.isAt(String(tvID[tvID.index(after: at)...])) else { continue }
+            choices[tvID]?[account] = Choice(clientID: choice.clientID, onSelectedTV: true)
+        }
+    }
+
+    /// Read all moves from the same snapshot so an address reused in the same sync cannot inherit a choice.
+    mutating func reconcileTVs(_ changes: TVDeviceChanges) {
+        let prior = choices
+        for id in changes.removed.union(changes.moves.keys).union(changes.moves.values) { choices.removeValue(forKey: id) }
+        for (old, new) in changes.moves {
+            if changes.duplicates.contains(new), let existing = prior[new] {
+                choices[new] = existing.merging(prior[old] ?? [:]) { _, source in source }
+            } else {
+                choices[new] = prior[old]
+            }
+        }
+    }
+}

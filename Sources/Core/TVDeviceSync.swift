@@ -1,10 +1,17 @@
 import Foundation
 
+/// Changes to local preferences keyed by a saved TV's network address.
+struct TVDeviceChanges {
+    var removed: Set<String> = []
+    var moves: [String: String] = [:]
+    var duplicates: Set<String> = []
+}
+
 /// Shared devices carry addresses and names; pairing and control modes stay local.
 @MainActor
 enum TVDeviceSync {
     static func merge(_ shared: [TVDevice], preserving local: [TVDevice],
-                      modes: RemoteModePreferences) -> [TVDevice] {
+                      modes: RemoteModePreferences, didReconcile: (TVDeviceChanges) -> Void = { _ in }) -> [TVDevice] {
         let matches = previousDevices(for: shared, from: local)
         var moves: [String: String] = [:]
         var replaced: Set<String> = []
@@ -28,6 +35,8 @@ enum TVDeviceSync {
             return tv
         }
         modes.apply(moves: moves, clearing: replaced, keepingDestinationModes: duplicates)
+        let removed = Set(local.map(\.id)).subtracting(merged.map(\.id))
+        didReconcile(TVDeviceChanges(removed: removed.union(replaced), moves: moves, duplicates: duplicates))
         return merged
     }
 
@@ -93,7 +102,8 @@ enum TVDeviceSync {
     /// Follow occupied addresses only when the completed scan locates each displaced
     /// profile by hardware. Apply the entire move together so a swap keeps both pairings.
     static func recover(_ selected: TVDevice, at address: TVDevice, saved: [TVDevice],
-                        discovered: [TVDevice], modes: RemoteModePreferences) -> [TVDevice]? {
+                        discovered: [TVDevice], modes: RemoteModePreferences,
+                        didReconcile: (TVDeviceChanges) -> Void = { _ in }) -> [TVDevice]? {
         guard saved.contains(where: { $0.id == selected.id }), selected.brand == address.brand,
               selected.host != address.host, selected.hardwareMatches(address) != false else { return nil }
         var updated: [String: TVDevice] = [:]
@@ -125,7 +135,9 @@ enum TVDeviceSync {
             source = occupant
             destination = next
         }
-        modes.apply(moves: updated.mapValues(\.id), clearing: [], keepingDestinationModes: duplicates)
+        let moves = updated.mapValues(\.id)
+        modes.apply(moves: moves, clearing: [], keepingDestinationModes: duplicates)
+        didReconcile(TVDeviceChanges(moves: moves, duplicates: duplicates))
         return saved.compactMap { duplicates.contains($0.id) ? nil : updated[$0.id] ?? $0 }
     }
 

@@ -6,7 +6,9 @@ import Observation
 final class AppModel: TVDriverDelegate {
     private(set) var devices: [TVDevice]
     let hadLocalPairingAtLaunch: Bool
-    private(set) var currentID: String? = DeviceStore.currentID
+    private(set) var currentID: String? = DeviceStore.currentID {
+        didSet { if currentID != oldValue { jellyfin.cancelPlayback() } }
+    }
     private(set) var state: ConnectionState = .idle
     private(set) var supportsCursor = false
     private(set) var installedApps: [TVApp]?
@@ -155,7 +157,7 @@ final class AppModel: TVDriverDelegate {
         guard let shared = DeviceStore.loadShared() else { return }
         let mine = devices
         let previous = current
-        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes)
+        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes, didReconcile: jellyfin.reconcileTVs)
         DeviceStore.saveLocally(devices)
         guard let previous else { return }
         let matches = TVDeviceSync.previousDevices(for: shared, from: mine)
@@ -190,6 +192,7 @@ final class AppModel: TVDriverDelegate {
                       expected.hardwareMatches(saved) == true else { return false }
                 if currentID == saved.id { clearSelection() }
                 remoteModes.forget(saved.id)
+                jellyfin.reconcileTVs(TVDeviceChanges(removed: [saved.id]))
                 devices.remove(at: index)
                 selected = device.withoutCredentials
             } else {
@@ -217,6 +220,7 @@ final class AppModel: TVDriverDelegate {
 
     func forget(_ device: TVDevice) {
         remoteModes.forget(device.id)
+        jellyfin.reconcileTVs(TVDeviceChanges(removed: [device.id]))
         devices.removeAll { $0.id == device.id }
         DeviceStore.save(devices)
         if device.id == currentID { clearSelection() }
@@ -419,7 +423,8 @@ final class AppModel: TVDriverDelegate {
 
     private func move(_ device: TVDevice, to match: TVDevice) {
         guard let recovered = TVDeviceSync.recover(device, at: match, saved: devices,
-                                                   discovered: discovery.completedResults?.map(\.device) ?? [], modes: remoteModes),
+                                                   discovered: discovery.completedResults?.map(\.device) ?? [], modes: remoteModes,
+                                                   didReconcile: jellyfin.reconcileTVs),
               let moved = recovered.first(where: { $0.id == match.id }) else { return }
         devices = recovered
         DeviceStore.save(devices)
@@ -667,13 +672,13 @@ final class AppModel: TVDriverDelegate {
 
     /// Returns false when there's no paired TV to send it to.
     @discardableResult
-    func launch(_ app: TVApp) -> Bool {
-        guard let driver, current?.hasCredentials == true else { return false }
+    func launch(_ app: TVApp, isCurrent: @escaping @MainActor () -> Bool = { true }) -> Bool {
+        guard isCurrent(), let driver, current?.hasCredentials == true else { return false }
         if isConnectionPaused { reconnect() }
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
-        driver.launch(app)
+        driver.launch(TVAppLaunch(app: app, isCurrent: isCurrent))
         return true
     }
 

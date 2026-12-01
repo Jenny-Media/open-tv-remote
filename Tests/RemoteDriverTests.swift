@@ -104,14 +104,17 @@ struct RemoteDriverTests {
         #expect(!model.select(replacement))
         #expect(model.devices == [saved])
 
+        #expect(model.jellyfin.deviceChanges.isEmpty)
         if chooseReplacement {
             #expect(model.select(replacement, replacing: saved))
+            #expect(model.jellyfin.deviceChanges.last?.removed == [saved.id])
             await waitUntil { model.state == .connected }
             #expect(model.devices == [replacement])
             #expect(model.remoteControlMode == .standard)
         } else {
             LocalHTTP.deviceInfo = Data("<device-info><serial-number>OLD10</serial-number></device-info>".utf8)
             #expect(model.select(moved))
+            #expect(model.jellyfin.deviceChanges.last?.moves == [saved.id: moved.id])
             await waitUntil { model.state == .connected }
             #expect(model.devices == [moved])
             #expect(model.remoteControlMode == .eyesFree)
@@ -489,6 +492,38 @@ struct RemoteDriverTests {
 
         #expect(model.current?.id == bedroom.id)
         #expect(model.allApps.map(\.app.launchID) == ["200"])
+    }
+
+    @Test(arguments: [true, false])
+    func lgChecksPlaybackDestinationWhenRegistrationFinishes(_ canceled: Bool) throws {
+        LocalWebSocket.instances = []
+        let driver = LGDriver(device: TVDevice(name: "LG", brand: .lg, host: "192.0.2.10", token: "paired"))
+        defer { driver.disconnect() }
+        var currentDestination = "Living Room"
+        let app = TVApp(name: "Jellyfin", launchID: "org.jellyfin.webos")
+        driver.launch(TVAppLaunch(app: app, isCurrent: { currentDestination == "Living Room" }))
+        let control = try #require(LocalWebSocket.instances.last)
+        if canceled { currentDestination = "Bedroom" }
+        control.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
+        let launches = control.sent.compactMap(JSON.parse).filter { $0["uri"] as? String == "ssap://system.launcher/launch" }
+        #expect(launches.count == (canceled ? 0 : 1))
+    }
+
+    @Test func rokuChecksPlaybackDestinationAfterEarlierKeysFinish() async {
+        LocalHTTP.reset()
+        let driver = RokuDriver(device: TVDevice(name: "Roku", brand: .roku, host: "192.0.2.10"))
+        defer { driver.disconnect(); LocalHTTP.reset() }
+        var currentDestination = "Living Room"
+        driver.send(.home)
+        await waitUntil { LocalHTTP.completions["/keypress/Home"] != nil }
+        driver.launch(TVAppLaunch(app: TVApp(name: "Jellyfin", launchID: "592369"),
+                                  isCurrent: { currentDestination == "Living Room" }))
+        currentDestination = "Bedroom"
+        driver.launch(TVApp(name: "Explicit app shortcut", launchID: "12"))
+        LocalHTTP.complete("/keypress/Home")
+        await waitUntil { LocalHTTP.completions["/launch/12"] != nil }
+        #expect(!LocalHTTP.started.contains("/launch/592369"))
+        LocalHTTP.complete("/launch/12")
     }
 
     @Test func rokuDisconnectInvalidatesEveryQueuedNormalCommandAndOldResponse() async {

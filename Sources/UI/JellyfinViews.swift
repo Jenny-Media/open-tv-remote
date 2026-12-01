@@ -115,7 +115,7 @@ struct JellyfinRows: View {
                     ForEach(jellyfin.resume) { item in
                         Button {
                             Haptics.tap()
-                            jellyfin.play(item, resume: true, on: model.current) { model.launch($0) }
+                            jellyfin.play(item, resume: true, on: model.current, launch: model.launch(_:isCurrent:))
                         } label: {
                             Card(item: item, title: item.seriesName ?? item.name,
                                  subtitle: item.type == "Episode" ? item.label : nil, progress: item.progress)
@@ -123,7 +123,7 @@ struct JellyfinRows: View {
                         .buttonStyle(PressScaleStyle())
                         .contextMenu {
                             Button("Play from the beginning", systemImage: "backward.end") {
-                                jellyfin.play(item, resume: false, on: model.current) { model.launch($0) }
+                                jellyfin.play(item, resume: false, on: model.current, launch: model.launch(_:isCurrent:))
                             }
                             PinButton(item: item.pinTarget)
                         }
@@ -141,7 +141,7 @@ struct JellyfinRows: View {
                     }
                 }
             }
-            if jellyfin.sessions.count > 1 {
+            if !jellyfin.sessions.isEmpty || jellyfin.destination(for: model.current).selectedClient != nil {
                 SessionPicker()
             }
         }
@@ -211,7 +211,7 @@ private struct Card: View {
     }
 }
 
-/// Which Jellyfin app to control when more than one is open.
+/// Pick a Jellyfin client or return to the selected TV.
 private struct SessionPicker: View {
     @Environment(AppModel.self) private var model
 
@@ -219,6 +219,9 @@ private struct SessionPicker: View {
         let jellyfin = model.jellyfin
         let target = jellyfin.target(for: model.current)
         Menu {
+            if model.current != nil {
+                Button("Use selected TV") { jellyfin.choose(nil, for: model.current) }
+            }
             ForEach(jellyfin.sessions) { session in
                 Button(session.title) { jellyfin.choose(session, for: model.current) }
             }
@@ -335,7 +338,7 @@ private struct Poster: View {
 
     private func play(resume: Bool) {
         Haptics.tap()
-        model.jellyfin.play(item, resume: resume, on: model.current) { model.launch($0) }
+        model.jellyfin.play(item, resume: resume, on: model.current, launch: model.launch(_:isCurrent:))
     }
 }
 
@@ -385,10 +388,10 @@ private struct SeriesView: View {
             Section {
                 HStack(spacing: 10) {
                     bigButton(String(localized: "Next episode"), systemImage: "play.fill", filled: true) {
-                        model.jellyfin.playNext(in: series, on: model.current) { model.launch($0) }
+                        model.jellyfin.playNext(in: series, on: model.current, launch: model.launch(_:isCurrent:))
                     }
                     bigButton(String(localized: "Shuffle"), systemImage: "shuffle", filled: false) {
-                        model.jellyfin.shuffle(series, on: model.current) { model.launch($0) }
+                        model.jellyfin.shuffle(series, on: model.current, launch: model.launch(_:isCurrent:))
                     }
                 }
                 .listRowInsets(EdgeInsets())
@@ -552,7 +555,7 @@ private struct ItemRow: View {
 
     private func play(resume: Bool) {
         Haptics.tap()
-        model.jellyfin.play(item, resume: resume, on: model.current) { app in model.launch(app) }
+        model.jellyfin.play(item, resume: resume, on: model.current, launch: model.launch(_:isCurrent:))
     }
 }
 
@@ -575,7 +578,7 @@ struct JellyfinStatusBar: View {
         }
         .task(id: jellyfin.playStatus) {
             if case .sent = jellyfin.playStatus {
-                try? await Task.sleep(for: .seconds(3))
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 jellyfin.clearStatus()
             }
         }

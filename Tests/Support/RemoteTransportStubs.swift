@@ -1,6 +1,10 @@
 // Host-only substitutes for the networking types. These never open sockets.
 import Foundation
 
+final class LocalTrustDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    override init() { preconditionFailure("Host tests must not open a Jellyfin network session.") }
+}
+
 @MainActor
 final class LocalWebSocket {
     static var instances: [LocalWebSocket] = []

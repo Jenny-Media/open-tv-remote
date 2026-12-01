@@ -18,7 +18,7 @@ final class LGDriver: TVDriver {
     private var playing = true
     /// Presses made while (re)connecting or before the pointer socket is up.
     private var pendingKeys: [RemoteKey] = []
-    private var pendingLaunch: TVApp?
+    private var pendingLaunch: TVAppLaunch?
     private var pendingButtons: [String] = []
     private var requestingPointer = false
     private var pointerRequestID: String?
@@ -352,14 +352,15 @@ final class LGDriver: TVDriver {
         request("ssap://com.webos.service.ime/insertText", ["text": text, "replace": 0]) != nil
     }
 
-    func launch(_ app: TVApp) {
+    func launch(_ launch: TVAppLaunch) {
+        guard launch.isCurrent() else { return }
         guard state == .connected else {
             guard device.token != nil else { return }
-            pendingLaunch = app
+            pendingLaunch = launch
             if socket == nil { open(secure: true, prompting: false) }
             return
         }
-        request("ssap://system.launcher/launch", ["id": app.launchID])
+        request("ssap://system.launcher/launch", ["id": launch.app.launchID])
     }
 
     func installedApps() async -> [TVApp]? {

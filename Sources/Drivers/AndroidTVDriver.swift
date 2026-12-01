@@ -23,7 +23,7 @@ final class AndroidTVDriver: TVDriver {
     private var pairing: TLSChannel?
     private var pendingKeys: [RemoteKey] = []
     /// An app launch requested while (re)connecting; the TV drops idle sessions, so this is common.
-    private var pendingLaunch: TVApp?
+    private var pendingLaunch: TVAppLaunch?
     /// Package name of the app in the foreground, as reported by the TV.
     private(set) var currentApp: String? {
         didSet {
@@ -325,16 +325,17 @@ final class AndroidTVDriver: TVDriver {
         return true
     }
 
-    func launch(_ app: TVApp) {
+    func launch(_ launch: TVAppLaunch) {
+        guard launch.isCurrent() else { return }
         guard state == .connected else {
             if device.isPaired {
-                pendingLaunch = app
+                pendingLaunch = launch
                 openRemote()
             }
             return
         }
         var m = ProtoWriter()
-        m.message(90) { $0.string(1, app.launchID) }
+        m.message(90) { $0.string(1, launch.app.launchID) }
         remote?.send(m)
     }
 

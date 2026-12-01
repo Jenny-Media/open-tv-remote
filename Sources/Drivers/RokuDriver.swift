@@ -157,8 +157,8 @@ final class RokuDriver: TVDriver {
         return true
     }
 
-    func launch(_ app: TVApp) {
-        enqueue("launch/\(app.launchID)")
+    func launch(_ launch: TVAppLaunch) {
+        enqueue("launch/\(launch.app.launchID)", isCurrent: launch.isCurrent)
     }
 
     func installedApps() async -> [TVApp]? {
@@ -169,7 +169,8 @@ final class RokuDriver: TVDriver {
     }
 
     @discardableResult
-    private func enqueue(_ path: String, key: RemoteKey? = nil, request: RemoteInputRequest? = nil) -> Task<Void, Never> {
+    private func enqueue(_ path: String, key: RemoteKey? = nil, request: RemoteInputRequest? = nil,
+                         isCurrent: @escaping @MainActor () -> Bool = { true }) -> Task<Void, Never> {
         if device.rokuIdentity != nil, state != .connecting, state != .connected { connect() }
         let previous = queue
         let token = generation
@@ -184,6 +185,7 @@ final class RokuDriver: TVDriver {
                 await self.deviceInfoTask?.value
                 guard !Task.isCancelled, token == self.generation, self.state == .connected else { return }
             }
+            guard isCurrent() else { return }
             if let key, self.keyName(key) == nil { return }
             if let repeatAvailability, repeatAvailability != self.availabilityGeneration { return }
             if let request {
