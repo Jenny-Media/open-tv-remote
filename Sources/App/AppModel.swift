@@ -425,6 +425,7 @@ final class AppModel: TVDriverDelegate {
     #if DEBUG
     private(set) var demoInputCount = 0
     private(set) var demoLastInput = "None"
+    private(set) var demoInputHistory: [String] = []
 
     private func recordDemoInput(_ key: RemoteKey) {
         recordDemoInput(key.accessibilityName)
@@ -434,6 +435,9 @@ final class AppModel: TVDriverDelegate {
         guard DemoMode.isEnabled else { return }
         demoInputCount += 1
         demoLastInput = input
+        if UserDefaults.standard.bool(forKey: "demoInputHistory") {
+            demoInputHistory.append(input)
+        }
     }
     #endif
 
@@ -460,6 +464,28 @@ final class AppModel: TVDriverDelegate {
     }
 
     func supports(_ key: RemoteKey) -> Bool { driver?.supports(key) ?? true }
+
+    #if os(iOS)
+    var keyboardNavigationUsesSeparateTransport: Bool { driver is LGDriver }
+
+    func dispatchKeyboardInput(_ command: LiveKeyboardCommand) {
+        switch command {
+        case let .insert(text): type(text)
+        case .delete: typeDelete()
+        case .submit: typeReturn()
+        case .clear: typeClear()
+        case let .press(key): press(key)
+        }
+    }
+
+    func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
+        guard remoteCommandsAvailable, !isConnectionPaused, let driver = driver as? LGDriver else { return false }
+        guard await driver.sendKeyboardNavigation(key, request: request), self.driver === driver,
+              remoteCommandsAvailable, !isConnectionPaused else { return false }
+        remoteActivity.noteInteraction()
+        return true
+    }
+    #endif
 
     func sendCursor(_ command: CursorCommand, request: RemoteInputRequest) async -> Bool {
         guard remoteInputAvailable, !isConnectionPaused, !request.isCancelled, !Task.isCancelled,

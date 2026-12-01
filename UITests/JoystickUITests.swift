@@ -1102,9 +1102,8 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(log.label, "1:Play or pause")
 
         selectMode("keyboard", title: "Keyboard")
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["tabletopKeyboardSheet"].isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
         XCTAssertTrue(play.isHittable)
         XCTAssertTrue(volume.isHittable)
         play.tap()
@@ -1115,10 +1114,51 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, additionalArguments: ["-padMode", "standard"])
         selectMode("keyboard", title: "Keyboard")
         assertLiveKeyboard(capture: "Duo Tabletop keyboard")
-        XCTAssertTrue(app.buttons["tabletopKeyboardSheet"].isHittable)
+        XCTAssertFalse(app.buttons["Done"].exists)
+        XCTAssertFalse(app.buttons["tabletopKeyboardSheet"].exists)
         XCTAssertTrue(app.buttons["tabletopTVSelection"].isHittable)
         XCTAssertTrue(app.buttons["Play or pause"].isHittable)
         assertTabletopDirectionPadOnRight(minimumGap: 60)
+    }
+
+    func testTabletopNavigationKeepsFollowingLiveTextInOrderDuringReconnect() throws {
+        try requireDuoPosture("tabletop")
+        for title in ["Back", "Home"] {
+            launch(openMode: false, additionalArguments: [
+                "-padMode", "keyboard", "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "3200",
+                "-demoInputHistory", "YES",
+            ])
+            let keyboard = app.keyboards.firstMatch
+            let picker = app.buttons["tabletopTVSelection"]
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            app.buttons[title].tap()
+            XCTAssertTrue(picker.label.contains("Connecting"))
+            tapSystemKey("z", on: keyboard)
+            tapSystemKey("x", on: keyboard)
+            XCTAssertEqual(keyboardLog.label, "0:None")
+
+            let dispatched = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", "\(title), z, x"), object: keyboardLog)
+            XCTAssertEqual(XCTWaiter.wait(for: [dispatched], timeout: 6), .completed)
+            XCTAssertEqual(keyboardLog.label, "3:x")
+            app.terminate()
+        }
+    }
+
+    func testTabletopKeyboardShortcutStaysInline() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
+        let shortcut = app.buttons["remoteKeyboardShortcut"].firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        shortcut.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
+        app.buttons["remoteNativeKeyboardToggle"].tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        shortcut.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
     }
 
     func testTabletopKeepsRecoveryActionsAboveTheControls() throws {
@@ -1210,10 +1250,8 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, logInput: false, additionalArguments: [
             "-padMode", "keyboard", "-demoRokuPlayer", "YES", "-demoShortTabletopCompanionWidth", "375",
         ])
-        let done = app.buttons["Done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        done.tap()
-        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
         XCTAssertTrue(app.buttons["tabletopTVSelection"].isHittable)
         XCTAssertFalse(app.buttons["Volume up"].exists)
         XCTAssertFalse(app.buttons["TV Tuner"].exists)
@@ -1225,44 +1263,89 @@ final class JoystickUITests: XCTestCase {
         captureKeyboard("Duo Tabletop Roku keyboard controls at 375 points")
     }
 
-    func testTabletopNavigationStaysBelowTheHingeAcrossModes() throws {
+    private let duoCaptureModes = [
+        (id: "standard", title: "Directional pad", file: "directional-pad"),
+        (id: "keypad", title: "Number pad", file: "number-pad"),
+        (id: "eyesFree", title: "Eyes-free", file: "joystick"),
+        (id: "cursor", title: "Cursor", file: "cursor"),
+        (id: "keyboard", title: "Keyboard", file: "keyboard"),
+    ]
+
+    func testTabletopNavigationStaysFixedAcrossModes() throws {
         try requireDuoPosture("tabletop")
         launch(openMode: false, logInput: false, additionalArguments: [
             "-demoLGCursor", "YES", "-padMode", "standard",
         ])
+        let picker = app.buttons["tabletopTVSelection"]
         let back = app.buttons["Back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertTrue(back.isHittable)
         let navigation = back.frame.union(app.buttons["Home"].frame)
-        assertTabletopTVControls(above: navigation)
+        XCTAssertLessThan(picker.frame.maxY, navigation.minY)
         let ok = app.buttons["OK"]
         XCTAssertTrue(ok.isHittable)
         XCTAssertGreaterThan(ok.frame.width, 77)
         XCTAssertGreaterThan(ok.frame.minY, navigation.maxY)
-        captureKeyboard("Duo Tabletop directional pad and TV controls")
 
-        for (id, title) in [("keypad", "Number pad"), ("eyesFree", "Eyes-free"),
-                            ("cursor", "Cursor"), ("keyboard", "Keyboard"), ("standard", "Directional pad")] {
-            selectMode(id, title: title)
-            if id == "keyboard" {
-                let done = app.buttons["Done"]
-                XCTAssertTrue(done.waitForExistence(timeout: 5))
-                done.tap()
-                XCTAssertTrue(done.waitForNonExistence(timeout: 5))
-            }
+        for mode in duoCaptureModes {
+            if mode.id != "standard" { selectMode(mode.id, title: mode.title) }
+            assertDuoCaptureMode(mode.id)
             assertTabletopNavigationUnchanged(from: navigation)
-            assertTabletopTVControls(above: navigation)
-            if id == "keyboard" { captureKeyboard("Duo Tabletop keyboard mode and TV controls") }
+            assertTabletopTVControls(below: navigation)
+            captureKeyboard("tabletop-\(mode.file)")
+            if mode.id == "keyboard" {
+                let keyboard = app.keyboards.firstMatch
+                XCTAssertLessThanOrEqual(navigation.maxY, keyboard.frame.minY + 1)
+                app.buttons["remoteNativeKeyboardToggle"].tap()
+                XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+                assertTabletopNavigationUnchanged(from: navigation)
+            }
         }
+        selectMode("standard", title: "Directional pad")
+        assertTabletopNavigationUnchanged(from: navigation)
     }
 
-    private func assertTabletopTVControls(above navigation: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+    private func assertTabletopTVControls(below navigation: CGRect, file: StaticString = #filePath, line: UInt = #line) {
         for label in ["Menu", "Input", "Info", "Search", "Channel up", "Channel down", "Volume up", "Volume down",
                       "Mute", "Rewind", "Play or pause", "Fast forward"] {
             let buttons = app.buttons.matching(identifier: label)
             XCTAssertEqual(buttons.count, 1, "\(label) should appear once", file: file, line: line)
             let button = buttons.firstMatch
             XCTAssertTrue(button.isHittable, "\(label) should be reachable", file: file, line: line)
-            XCTAssertLessThan(button.frame.maxY, navigation.minY, "\(label) should be above the hinge", file: file, line: line)
+            XCTAssertGreaterThan(button.frame.minY, navigation.maxY, "\(label) should be below navigation", file: file, line: line)
+        }
+    }
+
+    func testCaptureAllFullyOpenPortraitDuoModes() throws {
+        try requireDuoPosture("flat-portrait")
+        launch(openMode: false, logInput: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "standard"])
+        XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(window.width, 600)
+        XCTAssertGreaterThan(window.height, window.width)
+        XCTAssertFalse(app.buttons["tabletopTVSelection"].exists)
+        for mode in duoCaptureModes {
+            if mode.id != "standard" { selectMode(mode.id, title: mode.title) }
+            assertDuoCaptureMode(mode.id)
+            captureKeyboard("expanded-portrait-\(mode.file)")
+        }
+    }
+
+    private func assertDuoCaptureMode(_ mode: String) {
+        let active: XCUIElement
+        switch mode {
+        case "standard": active = app.buttons["OK"]
+        case "keypad": active = app.buttons["0"]
+        case "eyesFree": active = stick
+        case "cursor": active = app.descendants(matching: .any)["lgCursorTouchpad"].firstMatch
+        default: active = app.keyboards.firstMatch
+        }
+        XCTAssertTrue(active.waitForExistence(timeout: 5), mode)
+        if mode == "keyboard" {
+            XCTAssertFalse(app.buttons["Done"].exists)
+            XCTAssertTrue(active.keys.matching(NSPredicate(format: "label ==[c] %@", "q")).firstMatch.isHittable)
+        } else {
+            XCTAssertTrue(active.isHittable, mode)
         }
     }
 
@@ -1278,19 +1361,21 @@ final class JoystickUITests: XCTestCase {
         let navigation = back.frame.union(app.buttons["Home"].frame)
         selectMode("keyboard", title: "Keyboard")
         assertLiveKeyboard(capture: "Short Tabletop keyboard")
-        assertTabletopNavigationUnchanged(from: navigation)
-        XCTAssertTrue(app.buttons["tabletopKeyboardSheet"].isHittable)
+        XCTAssertFalse(app.buttons["Done"].exists)
         assertShortTabletopCompanionFits()
+        app.buttons["remoteNativeKeyboardToggle"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        assertTabletopNavigationUnchanged(from: navigation)
     }
 
-    func testLiveKeyboardSheetKeepsOKAndClearInOrderWithReconnectingText() throws {
+    func testTabletopKeyboardKeepsOKAndClearInOrderWithReconnectingText() throws {
         try requireStandardIPhone()
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
 
-        for (buttonID, lastCommand) in [("liveKeyboardSheetOK", "OK"), ("liveKeyboardSheetClear", "Delete")] {
+        for (buttonID, lastCommand) in [("OK", "OK"), ("Clear typed text", "Delete")] {
             launch(openMode: false, additionalArguments: [
                 "-padMode", "keyboard", "-demoShortTabletop", "YES",
                 "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "3000",
@@ -1298,15 +1383,13 @@ final class JoystickUITests: XCTestCase {
             let keyboard = app.keyboards.firstMatch
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             tapSystemKey("q", on: keyboard)
-            let reconnecting = app.staticTexts["Reconnecting to your TV…"]
-            XCTAssertTrue(reconnecting.exists)
             let button = app.buttons[buttonID]
             XCTAssertTrue(button.isHittable)
             button.tap()
-            XCTAssertTrue(reconnecting.waitForNonExistence(timeout: 5))
-            app.buttons["Done"].tap()
-            XCTAssertTrue(app.staticTexts["Connected"].waitForExistence(timeout: 5))
-            XCTAssertEqual(keyboardLog.label, "2:\(lastCommand)")
+            let dispatched = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2:\(lastCommand)"),
+                                                       object: keyboardLog)
+            XCTAssertEqual(XCTWaiter.wait(for: [dispatched], timeout: 5), .completed)
+            XCTAssertFalse(app.buttons["Done"].exists)
             app.terminate()
         }
     }
@@ -1320,18 +1403,128 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, logInput: false, additionalArguments: [
             "-padMode", "keyboard", "-demoShortTabletop", "YES", "-demoShortTabletopCompanionWidth", "375",
         ])
-        let done = app.buttons["Done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        done.tap()
-        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["tabletopKeyboardSheet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
         XCTAssertTrue(app.buttons["Volume up"].isHittable)
         XCTAssertTrue(app.buttons["Left"].isHittable)
         XCTAssertLessThan(app.buttons["Play or pause"].frame.maxY, app.buttons["Left"].frame.minY)
         assertShortTabletopCompanionFits(width: 375)
     }
 
-    func testShortTabletopKeepsTheBufferedDraftAfterLayoutChange() throws {
+    func testShortTabletopKeepsTheBufferedDraftInlineUntilSend() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, additionalArguments: [
+            "-padMode", "keyboard", "-demoShortTabletop", "YES", "-demoBufferedKeyboard", "YES",
+        ])
+        assertInlineTabletopDraft(capture: "Short Tabletop buffered draft")
+    }
+
+    func testTabletopKeepsTheBufferedDraftInlineUntilSend() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, additionalArguments: ["-padMode", "keyboard", "-demoBufferedKeyboard", "YES"])
+        assertInlineTabletopDraft(capture: "Duo Tabletop buffered draft")
+    }
+
+    func testTabletopClearsTheFailedSendMessageWhenLeavingKeyboardMode() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, additionalArguments: [
+            "-padMode", "keyboard", "-demoBufferedKeyboard", "YES", "-demoConnectionPaused", "YES",
+            "-demoConnectionDelayMS", "5500",
+        ])
+        let field = app.textFields["Search or type…"]
+        let send = app.buttons["Send text"]
+        let error = app.staticTexts["Couldn’t send text. Check your TV connection and try again."]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("A draft")
+        send.tap()
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isEnabled)
+
+        selectMode("standard", title: "Directional pad")
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        selectMode("keyboard", title: "Keyboard")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertFalse(error.exists)
+    }
+
+    func testBufferedTabletopDisablesNavigationDuringReconnectButKeepsClearAvailable() throws {
+        try requireDuoPosture("tabletop")
+        launch(openMode: false, additionalArguments: [
+            "-padMode", "keyboard", "-demoBufferedKeyboard", "YES", "-demoConnectionPaused", "YES",
+            "-demoConnectionDelayMS", "5500",
+        ])
+        let field = app.textFields["Search or type…"]
+        let clear = app.buttons["Clear typed text"]
+        let send = app.buttons["Send text"]
+        let ok = app.buttons["OK"]
+        let home = app.buttons["Home"]
+        let menu = app.buttons["Menu"]
+        let input = app.buttons["Input"]
+        let picker = app.buttons["tabletopTVSelection"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("First draft")
+        clear.tap()
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertFalse(picker.label.contains("Connecting"))
+
+        field.typeText("Second draft")
+        ok.tap()
+        let connecting = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Connecting"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [connecting], timeout: 3), .completed)
+        XCTAssertFalse(ok.isEnabled)
+        XCTAssertFalse(app.buttons["Right"].isEnabled)
+        XCTAssertFalse(home.isEnabled)
+        XCTAssertFalse(menu.isEnabled)
+        XCTAssertFalse(input.isEnabled)
+        XCTAssertTrue(clear.isEnabled)
+        menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        clear.tap()
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(keyboardLog.label, "0:None")
+
+        let connected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Connected"), object: picker)
+        XCTAssertEqual(XCTWaiter.wait(for: [connected], timeout: 8), .completed)
+        XCTAssertTrue(ok.isEnabled)
+        XCTAssertTrue(home.isEnabled)
+        XCTAssertTrue(menu.isEnabled)
+        XCTAssertTrue(input.isEnabled)
+        XCTAssertEqual(keyboardLog.label, "0:None")
+        ok.tap()
+        XCTAssertEqual(keyboardLog.label, "1:OK")
+    }
+
+    private func assertInlineTabletopDraft(capture: String) {
+        let field = app.textFields["Search or type…"]
+        let keyboard = app.keyboards.firstMatch
+        let send = app.buttons["Send text"]
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.isHittable)
+        XCTAssertTrue(app.buttons["OK"].isHittable)
+        XCTAssertFalse(app.buttons["Done"].exists)
+        XCTAssertFalse(send.isEnabled)
+        field.typeText("Nature documentaries")
+        XCTAssertEqual(keyboardLog.label, "0:None")
+        captureKeyboard(capture)
+        let toggle = app.buttons["remoteNativeKeyboardToggle"]
+        toggle.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Nature documentaries")
+        toggle.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        send.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(keyboardLog.label, "1:Nature documentaries")
+    }
+
+    func testEnteringTabletopMovesTheOpenDraftInline() throws {
         try requireStandardIPhone()
         let device = XCUIDevice.shared
         let original = device.orientation
@@ -1340,9 +1533,16 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, additionalArguments: [
             "-padMode", "keyboard", "-demoShortTabletop", "YES", "-demoBufferedKeyboard", "YES",
         ])
-        assertBufferedDraftThroughLayoutChange(changeLayout: {
-            device.orientation = .portrait
-        }, reopen: app.buttons["tabletopKeyboardSheet"], capture: "Buffered draft after a simulated Tabletop transition")
+        let field = app.textFields["Search or type…"]
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        field.typeText("Nature")
+        device.orientation = .portrait
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(field.isHittable)
+        XCTAssertEqual(field.value as? String, "Nature")
+        XCTAssertTrue(app.buttons["Send text"].isHittable)
+        XCTAssertEqual(keyboardLog.label, "0:None")
     }
 
     private func assertTabletopNavigationUnchanged(from original: CGRect, file: StaticString = #filePath, line: UInt = #line) {
@@ -1496,6 +1696,21 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, additionalArguments: ["-padMode", "standard"])
         selectMode("keyboard", title: "Keyboard")
         assertLiveKeyboard(capture: "Duo fully open portrait keyboard")
+    }
+
+    func testFlatPortraitDuoReopensTheHiddenKeyboardFromGestureModes() throws {
+        try requireDuoPosture("flat-portrait")
+        launch(openMode: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "standard"])
+        selectMode("keyboard", title: "Keyboard")
+        let keyboard = app.keyboards.firstMatch
+        for (id, title) in [("cursor", "Cursor"), ("eyesFree", "Eyes-free")] {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            app.buttons["remoteNativeKeyboardToggle"].tap()
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            selectMode(id, title: title)
+            selectMode("keyboard", title: "Keyboard")
+            assertDuoCaptureMode("keyboard")
+        }
     }
 
     private func assertLiveKeyboard(capture: String, expectedInputCount: Int = 1) {
