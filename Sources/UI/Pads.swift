@@ -52,6 +52,7 @@ struct Wedge: InsettableShape {
 
 struct DPadView: View {
     @Environment(AppModel.self) private var model
+    var enabled = true
     var onPress: ((RemoteKey) -> Void)?
 
     private let directions: [(key: RemoteKey, angle: Double, symbol: String)] = [
@@ -75,19 +76,19 @@ struct DPadView: View {
                     .padding(-6)
 
                 ForEach(directions, id: \.angle) { d in
-                    KeyCap(shape: Wedge(direction: .degrees(d.angle)), accessibilityLabel: d.key.accessibilityName,
+                    KeyCap(shape: Wedge(direction: .degrees(d.angle)), enabled: enabled, accessibilityLabel: d.key.accessibilityName,
                            repeatAction: model.repeatAction(for: d.key)) {
                         (onPress ?? model.press)(d.key)
                     } label: {
                         Image(systemName: d.symbol)
                             .font(.system(size: arrowSize, weight: .bold))
-                            .foregroundStyle(Theme.secondary)
+                            .foregroundStyle(Theme.secondary.opacity(enabled ? 1 : 0.5))
                             .offset(x: cos(d.angle * .pi / 180) * iconDistance,
                                     y: sin(d.angle * .pi / 180) * iconDistance)
                     }
                 }
 
-                KeyCap(shape: Circle(), accessibilityLabel: "OK") {
+                KeyCap(shape: Circle(), enabled: enabled, accessibilityLabel: "OK") {
                     (onPress ?? model.press)(.select)
                 } label: {
                     Text("OK").font(.system(size: okSize, weight: .bold, design: .rounded))

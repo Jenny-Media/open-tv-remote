@@ -262,11 +262,15 @@ private struct Pager: View {
 
     var body: some View {
         Group {
-            if locksRemotePage && !isTabletop {
+            #if os(iOS)
+            pages
+            #else
+            if locksRemotePage {
                 remote
             } else {
                 pages
             }
+            #endif
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsPageSwitcher {
@@ -280,17 +284,13 @@ private struct Pager: View {
         .onChange(of: isBook, initial: true) { _, book in
             if book { bookPage = stored == 1 ? .watch : .remote }
         }
+        #if os(iOS)
+        .onChange(of: model.remoteControlMode) { _, _ in hidesNativeKeyboard = false }
+        #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
         .onPreferenceChange(RemotePaneControlsKey.self) { showsPaneControls = $0 }
         .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar && remoteIsActive, showsVolume: !showsPaneControls,
-                                  openKeyboard: {
-                                      if isTabletop {
-                                          model.selectRemoteMode(.keyboard)
-                                          hidesNativeKeyboard = false
-                                      } else {
-                                          model.showKeyboardShortcut()
-                                      }
-                                  },
+                                  openKeyboard: openKeyboardShortcut,
                                   openApps: {
                                       if isBook { bookPage.showApps() }
                                       else { model.showingApps = true }
@@ -302,11 +302,23 @@ private struct Pager: View {
         #if os(iOS)
         RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive },
                      bookPage: $bookPage, windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard,
+                     openKeyboardShortcut: openKeyboardShortcut,
                      hidesNativeKeyboard: $hidesNativeKeyboard)
         #else
         RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive }, bookPage: $bookPage)
         #endif
     }
+
+    #if os(iOS)
+    private func openKeyboardShortcut() {
+        if isTabletop {
+            model.selectRemoteMode(.keyboard)
+            hidesNativeKeyboard = false
+        } else {
+            model.showKeyboardShortcut()
+        }
+    }
+    #endif
 
     private var pages: some View {
         ScrollView(.horizontal) {
@@ -314,7 +326,7 @@ private struct Pager: View {
                 remote
                     .containerRelativeFrame(.horizontal)
                     .id(0)
-                if !isBook && !(isTabletop && locksRemotePage) {
+                if !isBook && !locksRemotePage {
                     WatchScreen()
                         .containerRelativeFrame(.horizontal)
                         .id(1)

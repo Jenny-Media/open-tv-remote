@@ -53,9 +53,11 @@ struct RemoteScreen: View {
     @AppStorage("duo.bookRemoteOnRight") private var bookRemoteOnRight = false
     @AppStorage("ipad.remoteOnRight") private var tabletRemoteOnRight = false
     @State private var tabletopHeaderHeight: CGFloat = 64
+    @State private var tabletopControlsHeight: CGFloat = 0
     @State private var tabletopNavigationPress: RemoteNavigationPress?
     @FocusState private var tabletopDraftFocused: Bool
     @State private var tabletopDraftSendFailed = false
+    var openKeyboardShortcut: () -> Void
     @Binding var hidesNativeKeyboard: Bool
     @State private var liveKeyboardInput = LiveKeyboardInput()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -92,14 +94,19 @@ struct RemoteScreen: View {
             #endif
         }
         .onDisappear { model.typed = "" }
-        .onChange(of: mode) { oldMode, _ in
+        .onChange(of: mode) { oldMode, newMode in
             if oldMode == .keyboard { model.typed = "" }
             #if os(iOS)
-            hidesNativeKeyboard = false
             if oldMode == .keyboard { focused = true }
+            else if newMode == .keyboard { focused = false }
             #endif
         }
         .onChange(of: focused) { _, _ in heldHardwareKeys.removeAll() }
+        #if os(iOS)
+        .onChange(of: model.state) { _, state in
+            if state == .connecting && usesBufferedTabletopKeyboard { heldHardwareKeys.removeAll() }
+        }
+        #endif
         .onChange(of: model.remoteCommandsAvailable) { _, _ in heldHardwareKeys.removeAll() }
     }
 
@@ -194,7 +201,7 @@ struct RemoteScreen: View {
     }
 
     private func sendNativeKeyboardControl(_ command: NativeRemoteKeyboard.Command) {
-        if nativeKeyboardIsActive { liveKeyboardInput.send(command, to: model) }
+        if model.typesLive && nativeKeyboardIsActive { liveKeyboardInput.send(command, to: model) }
         else { command.send(to: model) }
     }
 
@@ -527,6 +534,7 @@ struct RemoteScreen: View {
 
     private func tabletopCompanion(keyboard: Bool) -> some View {
         let recovery = StatusBanner.content(for: model)
+        let bufferedTyping = keyboard && !model.typesLive
         let pickerLayout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
@@ -546,10 +554,12 @@ struct RemoteScreen: View {
             .fixedSize(horizontal: false, vertical: true)
 
             navigationRow(enabled: model.remoteControlMode.isGestureMode
-                          ? model.remoteInputAvailable && pageIsActive() : model.remoteCommandsAvailable) { key in
+                          ? model.remoteInputAvailable && pageIsActive()
+                          : model.remoteCommandsAvailable && (!bufferedTyping || model.state != .connecting)) { key in
                 if model.remoteControlMode.isGestureMode {
                     tabletopNavigationPress = RemoteNavigationPress(key: key)
                 } else {
+                    guard !bufferedTyping || acceptBufferedTabletopNavigation() else { return }
                     sendNavigation(key)
                 }
             }
@@ -557,6 +567,11 @@ struct RemoteScreen: View {
             .padding(.vertical, 4)
 
             GeometryReader { geometry in
+                let height = geometry.size.height
+                let contentOverflows = tabletopHeaderHeight + 8 + tabletopControlsHeight + 12 > height
+                // When the draft crowds the shortcuts, align the input controls at a whole row.
+                let bottomPadding = bufferedTyping && recovery == nil && contentOverflows
+                    ? max(12, height - tabletopControlsHeight) : 12
                 ScrollView {
                     VStack(spacing: 8) {
                         tabletopTVStatus(recovering: recovery != nil)
@@ -565,13 +580,16 @@ struct RemoteScreen: View {
                             }
                         if keyboard {
                             tabletopKeyboardControls(in: geometry.size)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                    tabletopControlsHeight = $0
+                                }
                         } else if model.current != nil {
                             TVControls()
                                 .frame(maxWidth: 440)
                                 .padding(.horizontal, 20)
                         }
                     }
-                    .padding(.bottom, 12)
+                    .padding(.bottom, bottomPadding)
                     // Keep the connected TV controls near the hinge even when the status changes.
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height,
                            alignment: recovery == nil ? .bottom : .top)
@@ -580,7 +598,7 @@ struct RemoteScreen: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .id(recovery != nil)
             }
-            if keyboard && !model.typesLive {
+            if bufferedTyping {
                 tabletopDraftEntry
                     .frame(maxWidth: 480)
                     .padding(.horizontal, 20)
@@ -641,8 +659,11 @@ struct RemoteScreen: View {
 
     private func tabletopDirectionPad(size: CGFloat) -> some View {
         VStack(spacing: 8) {
-            DPadView { sendNativeKeyboardControl(.press($0)) }
-                .frame(width: size, height: size)
+            DPadView(enabled: model.typesLive || model.state != .connecting) { key in
+                guard model.typesLive || acceptBufferedTabletopNavigation() else { return }
+                sendNativeKeyboardControl(.press(key))
+            }
+            .frame(width: size, height: size)
             KeyboardClearButton { sendNativeKeyboardControl(.clear) }
                 .frame(width: 64, height: 44)
                 .frame(width: max(168, size))
@@ -654,6 +675,19 @@ struct RemoteScreen: View {
                     }
                 }
         }
+    }
+
+    private func acceptBufferedTabletopNavigation() -> Bool {
+        guard model.state != .connecting else { return false }
+        guard model.state == .connected, !model.isConnectionPaused else {
+            model.reconnect()
+            return false
+        }
+        return true
+    }
+
+    private var usesBufferedTabletopKeyboard: Bool {
+        mode == .keyboard && !model.typesLive && windowLayoutWithoutKeyboard?.arrangement == .tabletop
     }
 
     private var tabletopDraftEntry: some View {
@@ -718,7 +752,7 @@ struct RemoteScreen: View {
             }
             if recovering { StatusBanner(showsAction: false) }
             if !usesSystemToolbar {
-                TopBar(showsTVSelection: false, openKeyboard: showTabletopKeyboard)
+                TopBar(showsTVSelection: false, openKeyboard: openKeyboardShortcut)
             }
         }
         .frame(maxWidth: 440)
@@ -755,12 +789,6 @@ struct RemoteScreen: View {
         .overlay(alignment: .bottomTrailing) {
             if mode != .keyboard { inputLog }
         }
-    }
-
-    private func showTabletopKeyboard() {
-        model.selectRemoteMode(.keyboard)
-        hidesNativeKeyboard = false
-        if !model.typesLive { tabletopDraftFocused = true }
     }
 
     private var shortcutColumn: some View {
@@ -1018,10 +1046,17 @@ struct RemoteScreen: View {
             }
         }
         if press.characters == "k" {
+            #if os(iOS)
+            openKeyboardShortcut()
+            #else
             model.showKeyboardShortcut()
+            #endif
             return .handled
         }
         guard let key else { return .ignored }
+        #if os(iOS)
+        if usesBufferedTabletopKeyboard && !acceptBufferedTabletopNavigation() { return .ignored }
+        #endif
         model.press(key)
         return .handled
     }
