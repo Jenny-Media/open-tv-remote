@@ -172,13 +172,13 @@ struct JellyfinDestinationTests {
         prefs.save(to: defaults)
 
         prefs = JellyfinTargetPreferences(defaults: defaults)
-        prefs.reconcileTVs(removing: [tv.id], moving: [tv.id: newID])
+        prefs.reconcileTVs(TVDeviceChanges(removed: [tv.id], moves: [tv.id: newID]))
         #expect(prefs["server", "a", newID] == remote)
         #expect(prefs["server", "b", newID] == local)
         #expect(prefs["second", "a", newID] == local)
         #expect(prefs["stale", "a", newID] == nil)
         #expect(prefs["server", "a", tv.id] == nil)
-        prefs.reconcileTVs(removing: [newID], moving: [:])
+        prefs.reconcileTVs(TVDeviceChanges(removed: [newID]))
         prefs.save(to: defaults)
         let restored = JellyfinTargetPreferences(defaults: defaults)
         #expect(restored["server", "a", newID] == nil)
@@ -193,7 +193,8 @@ struct JellyfinDestinationTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let selected = TVDevice(name: "Living Room", brand: .lg, host: livingRoom)
-        let other = TVDevice(name: "Bedroom", brand: .roku, host: bedroom)
+        let other = TVDevice(name: "Bedroom", brand: .roku, host: bedroom,
+                             rokuIdentity: .init(serialNumber: "BEDROOM", deviceID: nil))
         let forgotten = TVDevice(name: "Den", brand: .androidTV, host: "192.0.2.35")
         var moved = other
         moved.host = "192.0.2.30"
@@ -202,16 +203,69 @@ struct JellyfinDestinationTests {
         var prefs = JellyfinTargetPreferences(defaults: defaults)
         prefs["server", "user", other.id] = choice
         prefs["server", "user", forgotten.id] = choice
-        var moves: [String: String] = [:]
-        let adopted = TVDeviceSync.merge([selected, moved], preserving: local, modes: RemoteModePreferences(defaults: defaults)) {
-            moves[$0] = $1
+        _ = TVDeviceSync.merge([selected, moved], preserving: local, modes: RemoteModePreferences(defaults: defaults)) {
+            prefs.reconcileTVs($0)
         }
-        let removed = Set(local.map(\.id)).subtracting(adopted.map(\.id))
-        prefs.reconcileTVs(removing: removed, moving: moves)
         #expect(prefs["server", "user", moved.id] == choice)
         #expect(prefs["server", "user", other.id] == nil)
         #expect(prefs["server", "user", forgotten.id] == nil)
         #expect(prefs["server", "user", selected.id] == nil)
+    }
+
+    @Test @MainActor func hardwareSwapsAndReplacementsReconcileEveryPlayerChoice() {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let modes = RemoteModePreferences(defaults: defaults)
+        let a = TVDevice(name: "Samsung TV", brand: .samsung, host: livingRoom, macAddress: "02:00:00:00:00:01")
+        let b = TVDevice(name: a.name, brand: a.brand, host: bedroom, macAddress: "02:00:00:00:00:02")
+        var newA = a
+        newA.host = b.host
+        var newB = b
+        newB.host = a.host
+        let aPlayer = JellyfinTargetPreferences.Choice(clientID: "device:a", onSelectedTV: true)
+        let bPlayer = JellyfinTargetPreferences.Choice(clientID: "device:b", onSelectedTV: false)
+        for discovery in [false, true] {
+            var prefs = JellyfinTargetPreferences(defaults: defaults)
+            prefs["server", "user", a.id] = aPlayer
+            prefs["server", "user", b.id] = bPlayer
+            let shared = [newA, newB]
+            if discovery {
+                _ = TVDeviceSync.recover(a, at: newA, saved: [a, b], discovered: shared, modes: modes) {
+                    prefs.reconcileTVs($0)
+                }
+            } else {
+                _ = TVDeviceSync.merge(shared, preserving: [a, b], modes: modes) { prefs.reconcileTVs($0) }
+            }
+            #expect(prefs["server", "user", newA.id] == aPlayer)
+            #expect(prefs["server", "user", newB.id] == bPlayer)
+            var replacement = newA
+            replacement.macAddress = "02:00:00:00:00:03"
+            _ = TVDeviceSync.merge([replacement, newB], preserving: shared, modes: modes) { prefs.reconcileTVs($0) }
+            #expect(prefs["server", "user", replacement.id] == nil)
+            #expect(prefs["server", "user", newB.id] == bPlayer)
+        }
+    }
+
+    @Test @MainActor func verifiedDuplicateConsolidationKeepsChoicesForBothAccounts() {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = TVDevice(name: "Samsung TV", brand: .samsung, host: livingRoom, token: "paired", macAddress: "02:00:00:00:00:01")
+        var duplicate = a.withoutCredentials
+        duplicate.host = bedroom
+        let oldChoice = JellyfinTargetPreferences.Choice(clientID: "device:a", onSelectedTV: true)
+        let newChoice = JellyfinTargetPreferences.Choice(clientID: "device:b", onSelectedTV: false)
+        var prefs = JellyfinTargetPreferences(defaults: defaults)
+        prefs["server", "account1", a.id] = oldChoice
+        prefs["server", "account1", duplicate.id] = newChoice
+        prefs["server", "account2", duplicate.id] = newChoice
+        _ = TVDeviceSync.merge([duplicate], preserving: [a, duplicate], modes: RemoteModePreferences(defaults: defaults)) {
+            prefs.reconcileTVs($0)
+        }
+        #expect(prefs["server", "account1", duplicate.id] == oldChoice)
+        #expect(prefs["server", "account2", duplicate.id] == newChoice)
+        #expect(prefs["server", "account1", a.id] == nil)
     }
 
     @Test func oldExplicitChoicesLearnTheirLocationOnlyFromTheirOwnClient() {
@@ -232,7 +286,7 @@ struct JellyfinDestinationTests {
         prefs.observe([local], server: server, user: "account")
         #expect(prefs[server, "account", tv.id]?.onSelectedTV == true)
         let moved = TVDevice(name: tv.name, brand: tv.brand, host: "192.0.2.30")
-        prefs.reconcileTVs(removing: [], moving: [tv.id: moved.id])
+        prefs.reconcileTVs(TVDeviceChanges(moves: [tv.id: moved.id]))
         prefs.observe([local], server: server, user: "account") // Old address remains listed until expiry.
         prefs.observe([], server: server, user: "account")
         let saved = prefs[server, "account", moved.id]

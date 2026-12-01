@@ -153,57 +153,95 @@ final class AppModel: TVDriverDelegate {
     }
 
     /// Takes the TV list from the user's other devices, keeping this device's pairing for each TV.
-    /// A TV that moved to a new address elsewhere is matched by name, so it stays paired here.
     private func adoptSharedDevices() {
         guard let shared = DeviceStore.loadShared() else { return }
         let mine = devices
         let previous = current
-        var moves: [String: String] = [:]
-        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes) { moves[$0] = $1 }
-        let removed = Set(mine.map(\.id)).subtracting(devices.map(\.id))
-        jellyfin.reconcileTVs(removing: removed, moving: moves)
-        DeviceStore.save(devices)
-        guard let previous, current == nil else { return }
-        if let moved = devices.first(where: { $0.brand == previous.brand && $0.name == previous.name }) {
-            activate(moved, isRelocation: true)
+        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes, didReconcile: jellyfin.reconcileTVs)
+        DeviceStore.saveLocally(devices)
+        guard let previous else { return }
+        let matches = TVDeviceSync.previousDevices(for: shared, from: mine)
+        let sameHardware = devices.filter { $0.brand == previous.brand && previous.hardwareMatches($0) == true }
+        let selected = devices.first(where: { matches[$0.id]?.id == previous.id })
+            ?? (sameHardware.count == 1 ? sameHardware.first : nil)
+        if let selected {
+            if selected.id != previous.id || selected.token != previous.token || selected.isPaired != previous.isPaired {
+                activate(selected, isRelocation: true)
+            } else if let identity = selected.rokuIdentity, identity != previous.rokuIdentity {
+                (driver as? RokuDriver)?.adoptSavedIdentity(identity)
+            }
         } else {
-            forget(previous)
+            if current == nil { remoteModes.forget(previous.id) }
+            clearSelection()
         }
     }
 
     // MARK: Devices
 
-    func select(_ device: TVDevice) {
+    func showsDiscoveredTV(_ device: TVDevice) -> Bool {
+        !devices.contains { $0.id == device.id && $0.hardwareMatches(device) != false }
+    }
+
+    @discardableResult
+    func select(_ device: TVDevice, replacing expected: TVDevice? = nil) -> Bool {
+        var selected = device
+        if let index = devices.firstIndex(where: { $0.id == device.id }) {
+            let saved = devices[index]
+            if saved.hardwareMatches(device) == false {
+                guard let expected, expected.id == saved.id,
+                      expected.hardwareMatches(saved) == true else { return false }
+                if currentID == saved.id { clearSelection() }
+                remoteModes.forget(saved.id)
+                jellyfin.reconcileTVs(TVDeviceChanges(removed: [saved.id]))
+                devices.remove(at: index)
+                selected = device.withoutCredentials
+            } else {
+                selected = saved
+            }
+        }
         if device.id != currentID { Haptics.selection() }
         #if os(iOS)
         remoteActivity.resume(device.id)
         #endif
         if !devices.contains(where: { $0.id == device.id }) {
-            devices.append(device)
+            let originals = devices.filter { $0.brand == device.brand && $0.hardwareMatches(device) == true }
+            if originals.count == 1, let original = originals.first,
+               !devices.contains(where: { $0.host == device.host }) {
+                if currentID != original.id { resetKeyboardPad() }
+                move(original, to: selected)
+                return true
+            }
+            devices.append(selected)
             DeviceStore.save(devices)
         }
-        activate(devices.first { $0.id == device.id } ?? device)
+        activate(selected)
+        return true
     }
 
     func forget(_ device: TVDevice) {
         remoteModes.forget(device.id)
-        jellyfin.reconcileTVs(removing: [device.id])
+        jellyfin.reconcileTVs(TVDeviceChanges(removed: [device.id]))
         devices.removeAll { $0.id == device.id }
         DeviceStore.save(devices)
-        if device.id == currentID {
-            resetKeyboardPad()
-            pairingFeedback.cancel()
-            driver?.disconnect()
-            driver = nil
-            currentID = nil
-            remoteControlMode = .standard
-            #if os(iOS)
-            remoteActivity.selectionChanged(to: nil)
-            #endif
-            DeviceStore.currentID = nil
-            state = .idle
-            installedApps = nil
-        }
+        if device.id == currentID { clearSelection() }
+    }
+
+    private func clearSelection() {
+        resetKeyboardPad()
+        pairingFeedback.cancel()
+        relocateTask?.cancel()
+        relocateTask = nil
+        isRelocating = false
+        driver?.disconnect()
+        driver = nil
+        currentID = nil
+        remoteControlMode = .standard
+        #if os(iOS)
+        remoteActivity.selectionChanged(to: nil)
+        #endif
+        DeviceStore.currentID = nil
+        state = .idle
+        installedApps = nil
     }
 
     private func activate(_ device: TVDevice, isRelocation: Bool = false) {
@@ -359,44 +397,37 @@ final class AppModel: TVDriverDelegate {
         #endif
     }
 
-    /// Routers hand out new addresses. If a saved TV stops answering, look for one with the same
-    /// brand and name elsewhere on the network and move it there. Pairing survives the move.
+    /// Wait for the full scan so a second TV with the same default name can be detected.
     private func relocate(_ device: TVDevice) {
         guard relocateTask == nil, !relocationAttempted else { return }
         relocationAttempted = true
         isRelocating = true
         relocateTask = Task {
             defer {
-                isRelocating = false
-                relocateTask = nil
+                if !Task.isCancelled {
+                    isRelocating = false
+                    relocateTask = nil
+                }
             }
             if !discovery.isScanning { discovery.start() }
-            for _ in 0..<20 {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, currentID == device.id else { return }
-                if let match = discovery.found.first(where: {
-                    $0.brand == device.brand && $0.name == device.name && $0.host != device.host
-                }) {
-                    move(device, to: match.host)
-                    return
-                }
-                if !discovery.isScanning { return }
+            repeat {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard currentID == device.id, case .failed = state else { return }
+            } while discovery.isScanning
+            if let current, let found = discovery.completedResults,
+               let match = TVDeviceSync.relocation(of: current, from: devices, to: found.map(\.device)) {
+                move(current, to: match)
             }
         }
     }
 
-    private func move(_ device: TVDevice, to host: String) {
-        var moved = device
-        moved.host = host
-        devices.removeAll { $0.id == moved.id }
-        if let i = devices.firstIndex(where: { $0.id == device.id }) {
-            devices[i] = moved
-        } else {
-            devices.append(moved)
-        }
+    private func move(_ device: TVDevice, to match: TVDevice) {
+        guard let recovered = TVDeviceSync.recover(device, at: match, saved: devices,
+                                                   discovered: discovery.completedResults?.map(\.device) ?? [], modes: remoteModes,
+                                                   didReconcile: jellyfin.reconcileTVs),
+              let moved = recovered.first(where: { $0.id == match.id }) else { return }
+        devices = recovered
         DeviceStore.save(devices)
-        remoteModes.move(from: device.id, to: moved.id)
-        jellyfin.reconcileTVs(moving: [device.id: moved.id])
         activate(moved, isRelocation: true)
     }
 
@@ -540,13 +571,17 @@ final class AppModel: TVDriverDelegate {
 
     private var canSendKeyboardPadText: Bool { state == .connected && !isConnectionPaused }
 
-    /// Keep the draft when a send cannot start, and count only accepted text for Clear.
-    func submitKeyboardPadText(_ text: String) -> Bool {
+    func submitKeyboardDraft(_ text: String) -> Bool {
         guard canSendKeyboardPadText else {
             reconnect()
             return false
         }
-        guard !text.isEmpty, sendText(text) else { return false }
+        return !text.isEmpty && sendText(text)
+    }
+
+    /// Count accepted keyboard-pad text for Clear. Quick keyboard submissions have their own draft.
+    func submitKeyboardPadText(_ text: String) -> Bool {
+        guard submitKeyboardDraft(text) else { return false }
         cancelPendingTypeDelete()
         typed = typesLive ? typed + text : ""
         #if DEBUG
@@ -687,10 +722,9 @@ final class AppModel: TVDriverDelegate {
     }
 
     func refreshApps() async {
-        guard let driver else { return }
-        if let apps = await driver.installedApps() {
-            installedApps = apps
-        }
+        guard let driver, let apps = await driver.installedApps(),
+              driver === self.driver else { return }
+        installedApps = apps
     }
 
     // MARK: TVDriverDelegate
@@ -711,8 +745,16 @@ final class AppModel: TVDriverDelegate {
     }
 
     func driver(_ driver: TVDriver, didUpdateDevice device: TVDevice) {
-        guard let i = devices.firstIndex(where: { $0.id == device.id }) else { return }
-        devices[i] = device
+        guard driver === self.driver, let i = devices.firstIndex(where: { $0.id == device.id }) else { return }
+        let saved = devices[i]
+        if saved.hardwareMatches(device) == false {
+            clearSelection()
+            return
+        }
+        var updated = device
+        updated.macAddress = TVDevice.normalizedMACAddress(device.macAddress) ?? TVDevice.normalizedMACAddress(saved.macAddress)
+        updated.rokuIdentity = device.rokuIdentity?.preservingMissingFields(from: saved.rokuIdentity) ?? saved.rokuIdentity
+        devices[i] = updated
         DeviceStore.save(devices)
     }
 

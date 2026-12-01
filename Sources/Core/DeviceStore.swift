@@ -11,10 +11,14 @@ enum DeviceStore {
         return devices
     }
 
-    static func save(_ devices: [TVDevice]) {
+    static func saveLocally(_ devices: [TVDevice]) {
         if let data = try? JSONEncoder().encode(devices) {
             UserDefaults.standard.set(data, forKey: devicesKey)
         }
+    }
+
+    static func save(_ devices: [TVDevice]) {
+        saveLocally(devices)
         CloudSettings.set(CloudSettings.encode(devices.map(\.withoutCredentials)), forKey: CloudSettings.devices)
     }
 

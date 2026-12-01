@@ -143,9 +143,15 @@ struct JellyfinTargetPreferences: Equatable {
     }
 
     /// Read all moves from the same snapshot so an address reused in the same sync cannot inherit a choice.
-    mutating func reconcileTVs(removing removed: Set<String>, moving moves: [String: String]) {
+    mutating func reconcileTVs(_ changes: TVDeviceChanges) {
         let prior = choices
-        for id in removed.union(moves.keys).union(moves.values) { choices.removeValue(forKey: id) }
-        for (old, new) in moves { choices[new] = prior[old] }
+        for id in changes.removed.union(changes.moves.keys).union(changes.moves.values) { choices.removeValue(forKey: id) }
+        for (old, new) in changes.moves {
+            if changes.duplicates.contains(new), let existing = prior[new] {
+                choices[new] = existing.merging(prior[old] ?? [:]) { _, source in source }
+            } else {
+                choices[new] = prior[old]
+            }
+        }
     }
 }

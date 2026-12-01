@@ -2,16 +2,6 @@ import Foundation
 import Network
 import Observation
 
-struct DiscoveredTV: Identifiable, Hashable {
-    var id: String { "\(brand.rawValue)@\(host)" }
-    var name: String
-    let brand: TVBrand
-    let host: String
-    var model: String?
-
-    var device: TVDevice { TVDevice(name: name, brand: brand, host: host, model: model) }
-}
-
 /// Finds TVs three ways, all of them passive — nothing here shows up on a TV screen:
 ///  1. Bonjour (`_androidtvremote2._tcp`) for Google TV / Android TV.
 ///  2. SSDP for Roku, Samsung and LG. (iOS only allows this with Apple's multicast
@@ -20,8 +10,10 @@ struct DiscoveredTV: Identifiable, Hashable {
 @MainActor
 @Observable
 final class Discovery {
-    private(set) var found: [DiscoveredTV] = []
-    private(set) var isScanning = false
+    private var scan = DiscoveryScan()
+    var found: [DiscoveredTV] { scan.found }
+    var completedResults: [DiscoveredTV]? { scan.completed && !localNetworkDenied ? scan.found : nil }
+    var isScanning: Bool { scan.id != nil && !scan.completed && !localNetworkDenied }
     /// iOS local network permission was declined (or hasn't been answered yet).
     private(set) var localNetworkDenied = false
 
@@ -29,92 +21,75 @@ final class Discovery {
     @ObservationIgnored private var fallbackTask: Task<Void, Never>?
     @ObservationIgnored private var probeTask: Task<Void, Never>?
     @ObservationIgnored private var probesStarted = false
-    @ObservationIgnored private var resolving: Set<String> = []
 
     /// Bonjour starts first because it's what surfaces the local network permission prompt.
     /// The SSDP/port probes wait until the browser is ready — probing while the prompt is
     /// still up would just fail and miss every TV.
     func start() {
         stop()
-        isScanning = true
         probesStarted = false
-        startBonjour()
+        let id = scan.begin()
+        startBonjour(id)
         fallbackTask = Task {
             // If the browser never reports ready (no Wi-Fi, Bonjour hiccup), probe anyway.
             try? await Task.sleep(for: .seconds(2.5))
             guard !Task.isCancelled else { return }
-            startProbes()
+            startProbes(id)
         }
     }
 
     func stop() {
+        scan.stop()
         browser?.cancel()
         browser = nil
         fallbackTask?.cancel()
         fallbackTask = nil
         probeTask?.cancel()
         probeTask = nil
-        isScanning = false
     }
 
-    private func startProbes() {
-        guard !probesStarted, browser != nil else { return }
-        if localNetworkDenied {
-            isScanning = false
-            return
-        }
+    private func startProbes(_ id: UUID) {
+        guard scan.id == id, !probesStarted, browser != nil else { return }
+        guard !localNetworkDenied else { return }
         probesStarted = true
-        isScanning = true
         fallbackTask?.cancel()
         probeTask = Task {
-            async let ssdp: Void = runSSDP()
-            async let sweep: Void = runSweep()
+            async let ssdp: Void = runSSDP(id)
+            async let sweep: Void = runSweep(id)
             _ = await (ssdp, sweep)
-            if !Task.isCancelled { isScanning = false }
-        }
-    }
-
-    private func add(_ tv: DiscoveredTV) {
-        if let i = found.firstIndex(where: { $0.id == tv.id }) {
-            // Prefer a real name over a placeholder.
-            if found[i].name.hasPrefix(found[i].brand.shortName) && !tv.name.hasPrefix(tv.brand.shortName) {
-                found[i].name = tv.name
-            }
-            if found[i].model == nil { found[i].model = tv.model }
-        } else {
-            found.append(tv)
-            found.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            guard !Task.isCancelled, scan.id == id else { return }
+            scan.finish(id)
         }
     }
 
     // MARK: Bonjour
 
-    private func startBonjour() {
+    private func startBonjour(_ id: UUID) {
         let browser = NWBrowser(for: .bonjour(type: "_androidtvremote2._tcp", domain: nil), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             MainActor.assumeIsolated {
+                guard let self, self.scan.id == id else { return }
                 for result in results {
                     if case .service(let name, _, _, _) = result.endpoint {
-                        self?.resolve(result.endpoint, name: name)
+                        self.resolve(result.endpoint, name: name, scanID: id)
                     }
                 }
             }
         }
         browser.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.scan.id == id else { return }
                 switch state {
                 case .ready:
                     self.localNetworkDenied = false
-                    self.startProbes()
+                    self.startProbes(id)
                 case .waiting(let error):
                     // kDNSServiceErr_PolicyDenied: local network access is off for this app.
                     if case .dns(let code) = error, code == -65570 {
                         self.localNetworkDenied = true
-                        if !self.probesStarted { self.isScanning = false }
                     }
                 case .failed:
-                    self.startProbes()
+                    self.startProbes(id)
                 default:
                     break
                 }
@@ -125,23 +100,24 @@ final class Discovery {
     }
 
     /// Bonjour gives us a service name; open (and immediately drop) a plain TCP socket to learn its IP.
-    private func resolve(_ endpoint: NWEndpoint, name: String) {
-        guard !resolving.contains(name) else { return }
-        resolving.insert(name)
+    private func resolve(_ endpoint: NWEndpoint, name: String, scanID: UUID) {
+        guard scan.startResolving(name, from: scanID) else { return }
         let params = NWParameters.tcp
         (params.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
         let connection = NWConnection(to: endpoint, using: params)
         connection.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
+                guard let self, self.scan.id == scanID else { return }
                 switch state {
                 case .ready:
                     if case .hostPort(let host, _)? = connection.currentPath?.remoteEndpoint {
                         let ip = Self.string(host)
-                        self?.add(DiscoveredTV(name: name, brand: .androidTV, host: ip))
+                        self.scan.add(DiscoveredTV(name: name, brand: .androidTV, host: ip), from: scanID)
                     }
                     connection.cancel()
                 case .failed, .cancelled:
-                    self?.resolving.remove(name)
+                    connection.stateUpdateHandler = nil
+                    self.scan.endResolving(name, from: scanID)
                 default:
                     break
                 }
@@ -164,14 +140,15 @@ final class Discovery {
 
     // MARK: SSDP
 
-    private func runSSDP() async {
+    private func runSSDP(_ id: UUID) async {
         let responses = await Task.detached { SSDP.search(timeout: 3) }.value
+        guard !Task.isCancelled, scan.id == id else { return }
         await withTaskGroup(of: DiscoveredTV?.self) { group in
             for r in responses {
                 group.addTask { await Self.identify(ssdp: r) }
             }
             for await tv in group {
-                if let tv { add(tv) }
+                if let tv { scan.add(tv, from: id) }
             }
         }
     }
@@ -197,7 +174,7 @@ final class Discovery {
 
     // MARK: Subnet sweep
 
-    private func runSweep() async {
+    private func runSweep(_ id: UUID) async {
         let hosts = LocalNetwork.subnetHosts()
         guard !hosts.isEmpty else { return }
         for batch in stride(from: 0, to: hosts.count, by: 48).map({ Array(hosts[$0..<min($0 + 48, hosts.count)]) }) {
@@ -207,7 +184,7 @@ final class Discovery {
                     group.addTask { await Self.probe(host) }
                 }
                 for await tv in group {
-                    if let tv { add(tv) }
+                    if let tv { scan.add(tv, from: id) }
                 }
             }
         }
@@ -241,7 +218,8 @@ final class Discovery {
         let name = XMLText.first("user-device-name", in: data)
             ?? XMLText.first("friendly-device-name", in: data)
             ?? "Roku"
-        return DiscoveredTV(name: name, brand: .roku, host: host, model: XMLText.first("model-name", in: data))
+        return DiscoveredTV(name: name, brand: .roku, host: host, model: XMLText.first("model-name", in: data),
+                            rokuIdentity: RokuDriver.identity(in: data))
     }
 
     nonisolated private static func samsungInfo(_ host: String) async -> DiscoveredTV? {
@@ -249,7 +227,8 @@ final class Discovery {
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         let info = json["device"] as? [String: Any]
         let name = (info?["name"] as? String) ?? (json["name"] as? String) ?? "Samsung TV"
-        return DiscoveredTV(name: XMLText.unescape(name), brand: .samsung, host: host, model: info?["modelName"] as? String)
+        let mac = TVDevice.normalizedMACAddress(info?["wifiMac"] as? String)
+        return DiscoveredTV(name: XMLText.unescape(name), brand: .samsung, host: host, model: info?["modelName"] as? String, macAddress: mac)
     }
 }
 

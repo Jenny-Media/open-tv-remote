@@ -47,6 +47,7 @@ final class LocalWebSocket {
 
 @MainActor
 enum LocalHTTP {
+    static var getResponse: ((URL, TimeInterval) async -> Data?)?
     static var started: [String] = []
     static var completions: [String: CheckedContinuation<Int?, Never>] = [:]
     static var deviceInfo = Data("<device-info/>".utf8)
@@ -55,6 +56,7 @@ enum LocalHTTP {
     private(set) static var deviceInfoRequest: CheckedContinuation<Data?, Never>?
 
     static func get(_ url: URL, timeout: TimeInterval = 3) async -> Data? {
+        if let getResponse { return await getResponse(url, timeout) }
         if url.path == "/query/device-info" {
             deviceInfoReads += 1
             if delaysDeviceInfo {
@@ -75,6 +77,7 @@ enum LocalHTTP {
         deviceInfoRequest = nil
     }
     static func reset() {
+        getResponse = nil
         for completion in completions.values { completion.resume(returning: nil) }
         completions = [:]
         started = []
@@ -98,9 +101,10 @@ enum JSON {
     }
 }
 
-enum WakeOnLAN {
+@MainActor enum WakeOnLAN {
+    static var wakeHosts: [String] = []
     static func macBytes(_ mac: String) -> [UInt8]? { nil }
     static func wake(mac: String, host: String) {
-        preconditionFailure("Host transport tests must not send wake packets.")
+        wakeHosts.append(host)
     }
 }

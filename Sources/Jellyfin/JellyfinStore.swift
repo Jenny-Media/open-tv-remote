@@ -251,9 +251,9 @@ final class JellyfinStore {
         selectedTargets[server.id, server.userID, tv?.id] = choice
     }
 
-    func reconcileTVs(removing removed: Set<String> = [], moving moves: [String: String] = [:]) {
-        guard !removed.isEmpty || !moves.isEmpty else { return }
-        selectedTargets.reconcileTVs(removing: removed, moving: moves)
+    func reconcileTVs(_ changes: TVDeviceChanges) {
+        guard !changes.removed.isEmpty || !changes.moves.isEmpty else { return }
+        selectedTargets.reconcileTVs(changes)
     }
 
     func cancelPlayback() {
