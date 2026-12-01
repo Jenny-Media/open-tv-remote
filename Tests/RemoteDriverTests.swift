@@ -76,22 +76,130 @@ struct RemoteDriverTests {
         }
     }
 
-    @Test func connectingToADifferentRokuAtTheSavedAddressDeselectsIt() async {
+    @Test(arguments: [true, false])
+    func mismatchedRokuPreservesTheProfileUntilTheUserChoosesADevice(chooseReplacement: Bool) async {
         LocalHTTP.reset()
         let model = AppModel()
-        defer {
-            model.sceneDidEnterBackground()
-            DeviceStore.currentID = nil
-            LocalHTTP.reset()
-        }
         let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10",
                              rokuIdentity: TVDevice.RokuIdentity(serialNumber: "OLD10", deviceID: nil))
+        var replacement = saved
+        replacement.rokuIdentity = TVDevice.RokuIdentity(serialNumber: "NEW20", deviceID: nil)
+        var moved = saved
+        moved.host = "192.0.2.20"
+        defer {
+            model.forget(saved)
+            model.forget(moved)
+            LocalHTTP.reset()
+        }
         LocalHTTP.deviceInfo = Data("<device-info><serial-number>NEW20</serial-number></device-info>".utf8)
         model.select(saved)
+        model.selectRemoteMode(.eyesFree)
         await waitUntil { model.currentID == nil }
         #expect(model.state == .idle)
-        #expect(model.devices.count == 1)
-        #expect(model.devices.first?.rokuIdentity == TVDevice.RokuIdentity(serialNumber: "NEW20", deviceID: nil))
+        #expect(model.devices == [saved])
+        #expect(RemoteModePreferences().mode(for: saved.id) == .eyesFree)
+        #expect(!model.showsDiscoveredTV(saved))
+        #expect(model.showsDiscoveredTV(replacement))
+        #expect(!model.select(replacement))
+        #expect(model.devices == [saved])
+
+        if chooseReplacement {
+            #expect(model.select(replacement, replacing: saved))
+            await waitUntil { model.state == .connected }
+            #expect(model.devices == [replacement])
+            #expect(model.remoteControlMode == .standard)
+        } else {
+            LocalHTTP.deviceInfo = Data("<device-info><serial-number>OLD10</serial-number></device-info>".utf8)
+            #expect(model.select(moved))
+            await waitUntil { model.state == .connected }
+            #expect(model.devices == [moved])
+            #expect(model.remoteControlMode == .eyesFree)
+            #expect(model.showsDiscoveredTV(replacement))
+        }
+    }
+
+    @Test func lateRokuDeviceInfoKeepsIdentityLearnedFromCloud() async {
+        LocalHTTP.reset()
+        LocalHTTP.delaysDeviceInfo = true
+        let model = AppModel()
+        let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.33")
+        defer {
+            DeviceStore.shared = nil
+            model.forget(saved)
+            LocalHTTP.reset()
+        }
+        model.select(saved)
+        await waitUntil { LocalHTTP.deviceInfoRequest != nil }
+        var shared = saved
+        shared.rokuIdentity = TVDevice.RokuIdentity(serialNumber: "SERIAL33", deviceID: nil)
+        DeviceStore.shared = [shared]
+        NotificationCenter.default.post(name: CloudSettings.didChange, object: nil,
+                                        userInfo: ["keys": [CloudSettings.devices]])
+        #expect(model.current?.rokuIdentity == shared.rokuIdentity)
+        LocalHTTP.deviceInfo = Data("<device-info><model-name>Roku player</model-name></device-info>".utf8)
+        LocalHTTP.completeDeviceInfo()
+        await waitUntil { model.state == .connected }
+        #expect(model.current?.model == "Roku player")
+        #expect(model.current?.rokuIdentity == shared.rokuIdentity)
+    }
+
+    @Test func quickKeyboardOnFailedRokuReconnectsWithoutDispatchingUntilRetry() async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let roku = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.34")
+        defer { model.forget(roku); LocalHTTP.reset() }
+        LocalHTTP.getResponse = { _, _ in nil }
+        model.select(roku)
+        await waitUntil { if case .failed = model.state { true } else { false } }
+
+        LocalHTTP.getResponse = nil
+        LocalHTTP.delaysDeviceInfo = true
+        #expect(!model.submitKeyboardDraft("Z"))
+        await waitUntil { LocalHTTP.deviceInfoRequest != nil }
+        LocalHTTP.completeDeviceInfo()
+        await waitUntil { model.state == .connected }
+        #expect(LocalHTTP.started.isEmpty)
+        #expect(model.submitKeyboardDraft("Z"))
+        await waitUntil { LocalHTTP.started == ["/keypress/Lit_Z"] }
+        LocalHTTP.complete("/keypress/Lit_Z")
+        #expect(model.typed.isEmpty)
+    }
+
+    @Test func quickKeyboardOnConnectingLGWaitsForRegistrationAndExplicitRetry() throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let lg = TVDevice(name: "LG TV", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(lg) }
+        model.select(lg)
+        let socket = try #require(LocalWebSocket.instances.first)
+        #expect(model.state == .connecting)
+        #expect(!model.submitKeyboardDraft("Z"))
+        socket.onText?(#"{"id":"register_0","type":"registered","payload":{}}"#)
+        #expect(model.state == .connected)
+        #expect(!socket.sent.contains { $0.contains("insertText") })
+        #expect(model.submitKeyboardDraft("Z"))
+        #expect(socket.sent.filter { $0.contains("insertText") }.count == 1)
+        #expect(model.typed.isEmpty)
+    }
+
+    @Test func quickKeyboardOnIdleSamsungReconnectsAndWaitsForExplicitRetry() throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let samsung = TVDevice(name: "Samsung TV", brand: .samsung, host: "192.0.2.36", token: "fixture")
+        defer { model.forget(samsung) }
+        model.select(samsung)
+        let first = try #require(LocalWebSocket.instances.first)
+        first.onText?(#"{"event":"ms.channel.connect"}"#)
+        first.peerClosed()
+        #expect(model.state == .idle)
+        #expect(!model.submitKeyboardDraft("Z"))
+        let second = try #require(LocalWebSocket.instances.last)
+        #expect(second !== first)
+        second.onText?(#"{"event":"ms.channel.connect"}"#)
+        #expect(!second.sent.contains { $0.contains("SendInputString") })
+        #expect(model.submitKeyboardDraft("Z"))
+        #expect(second.sent.filter { $0.contains("SendInputString") }.count == 1)
+        #expect(model.typed.isEmpty)
     }
 
     @Test(arguments: [true, false], [nil, "Saved Remote"] as [String?])

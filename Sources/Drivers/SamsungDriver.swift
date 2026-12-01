@@ -207,7 +207,7 @@ final class SamsungDriver: TVDriver {
     }
 
     private func wake() {
-        guard let mac = device.macAddress else { return }
+        guard let mac = TVDevice.normalizedMACAddress(device.macAddress) else { return }
         WakeOnLAN.wake(mac: mac, host: device.host)
         socket?.close()
         socket = nil
@@ -222,7 +222,7 @@ final class SamsungDriver: TVDriver {
         Task {
             try? await Task.sleep(for: .seconds(3))
             guard wakeAttempts > 0, socket == nil, state == .connecting else { return }
-            if let mac = device.macAddress { WakeOnLAN.wake(mac: mac, host: device.host) }
+            if let mac = TVDevice.normalizedMACAddress(device.macAddress) { WakeOnLAN.wake(mac: mac, host: device.host) }
             open(prompting: false)
         }
     }
@@ -244,7 +244,7 @@ final class SamsungDriver: TVDriver {
     private func refreshInfo() {
         Task {
             guard let info = await deviceInfo(),
-                  let mac = info["wifiMac"] as? String, WakeOnLAN.macBytes(mac) != nil,
+                  let mac = TVDevice.normalizedMACAddress(info["wifiMac"] as? String),
                   mac != device.macAddress else { return }
             device.macAddress = mac
             delegate?.driver(self, didUpdateDevice: device)

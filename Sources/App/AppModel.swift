@@ -156,32 +156,61 @@ final class AppModel: TVDriverDelegate {
         let mine = devices
         let previous = current
         devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes)
-        DeviceStore.save(devices)
+        DeviceStore.saveLocally(devices)
         guard let previous else { return }
-        if let current {
-            if previous.hardwareMatches(current) == false { clearSelection() }
-            return
-        }
-        if let match = TVDeviceSync.relocation(of: previous, from: mine, to: shared),
-           let moved = devices.first(where: { $0.id == match.id }) {
-            activate(moved, isRelocation: true)
+        let matches = TVDeviceSync.previousDevices(for: shared, from: mine)
+        let sameHardware = devices.filter { $0.brand == previous.brand && previous.hardwareMatches($0) == true }
+        let selected = devices.first(where: { matches[$0.id]?.id == previous.id })
+            ?? (sameHardware.count == 1 ? sameHardware.first : nil)
+        if let selected {
+            if selected.id != previous.id || selected.token != previous.token || selected.isPaired != previous.isPaired {
+                activate(selected, isRelocation: true)
+            }
         } else {
-            forget(previous)
+            if current == nil { remoteModes.forget(previous.id) }
+            clearSelection()
         }
     }
 
     // MARK: Devices
 
-    func select(_ device: TVDevice) {
+    func showsDiscoveredTV(_ device: TVDevice) -> Bool {
+        !devices.contains { $0.id == device.id && $0.hardwareMatches(device) != false }
+    }
+
+    @discardableResult
+    func select(_ device: TVDevice, replacing expected: TVDevice? = nil) -> Bool {
+        var selected = device
+        if let index = devices.firstIndex(where: { $0.id == device.id }) {
+            let saved = devices[index]
+            if saved.hardwareMatches(device) == false {
+                guard let expected, expected.id == saved.id,
+                      expected.hardwareMatches(saved) == true else { return false }
+                if currentID == saved.id { clearSelection() }
+                remoteModes.forget(saved.id)
+                devices.remove(at: index)
+                selected = device.withoutCredentials
+            } else {
+                selected = saved
+            }
+        }
         if device.id != currentID { Haptics.selection() }
         #if os(iOS)
         remoteActivity.resume(device.id)
         #endif
         if !devices.contains(where: { $0.id == device.id }) {
-            devices.append(device)
+            let originals = devices.filter { $0.brand == device.brand && $0.hardwareMatches(device) == true }
+            if originals.count == 1, let original = originals.first,
+               !devices.contains(where: { $0.host == device.host }) {
+                if currentID != original.id { resetKeyboardPad() }
+                move(original, to: selected)
+                return true
+            }
+            devices.append(selected)
             DeviceStore.save(devices)
         }
-        activate(devices.first { $0.id == device.id } ?? device)
+        activate(selected)
+        return true
     }
 
     func forget(_ device: TVDevice) {
@@ -387,15 +416,11 @@ final class AppModel: TVDriverDelegate {
     }
 
     private func move(_ device: TVDevice, to match: TVDevice) {
-        var moved = device
-        moved.host = match.host
-        moved.macAddress = match.macAddress ?? device.macAddress
-        moved.rokuIdentity = match.rokuIdentity?.preservingMissingFields(from: device.rokuIdentity) ?? device.rokuIdentity
-        guard let i = devices.firstIndex(where: { $0.id == device.id }),
-              !devices.contains(where: { $0.host == moved.host }) else { return }
-        devices[i] = moved
+        guard let recovered = TVDeviceSync.recover(device, at: match, saved: devices,
+                                                   discovered: discovery.completedResults?.map(\.device) ?? [], modes: remoteModes),
+              let moved = recovered.first(where: { $0.id == match.id }) else { return }
+        devices = recovered
         DeviceStore.save(devices)
-        remoteModes.move(from: device.id, to: moved.id)
         activate(moved, isRelocation: true)
     }
 
@@ -539,13 +564,17 @@ final class AppModel: TVDriverDelegate {
 
     private var canSendKeyboardPadText: Bool { state == .connected && !isConnectionPaused }
 
-    /// Keep the draft when a send cannot start, and count only accepted text for Clear.
-    func submitKeyboardPadText(_ text: String) -> Bool {
+    func submitKeyboardDraft(_ text: String) -> Bool {
         guard canSendKeyboardPadText else {
             reconnect()
             return false
         }
-        guard !text.isEmpty, sendText(text) else { return false }
+        return !text.isEmpty && sendText(text)
+    }
+
+    /// Count accepted keyboard-pad text for Clear. Quick keyboard submissions have their own draft.
+    func submitKeyboardPadText(_ text: String) -> Bool {
+        guard submitKeyboardDraft(text) else { return false }
         cancelPendingTypeDelete()
         typed = typesLive ? typed + text : ""
         #if DEBUG
@@ -710,14 +739,15 @@ final class AppModel: TVDriverDelegate {
 
     func driver(_ driver: TVDriver, didUpdateDevice device: TVDevice) {
         guard driver === self.driver, let i = devices.firstIndex(where: { $0.id == device.id }) else { return }
-        if devices[i].hardwareMatches(device) == false {
-            devices[i] = device.withoutCredentials
-            DeviceStore.save(devices)
-            remoteModes.forget(device.id)
+        let saved = devices[i]
+        if saved.hardwareMatches(device) == false {
             clearSelection()
             return
         }
-        devices[i] = device
+        var updated = device
+        updated.macAddress = TVDevice.normalizedMACAddress(device.macAddress) ?? TVDevice.normalizedMACAddress(saved.macAddress)
+        updated.rokuIdentity = device.rokuIdentity?.preservingMissingFields(from: saved.rokuIdentity) ?? saved.rokuIdentity
+        devices[i] = updated
         DeviceStore.save(devices)
     }
 

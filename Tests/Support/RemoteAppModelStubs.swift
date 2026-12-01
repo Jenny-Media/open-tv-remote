@@ -6,8 +6,11 @@ typealias AndroidTVDriver = DemoDriver
 @MainActor enum DeviceStore {
     static var currentID: String?
     static func load() -> [TVDevice] { [] }
-    static func loadShared() -> [TVDevice]? { nil }
-    static func save(_ devices: [TVDevice]) {}
+    static var shared: [TVDevice]?
+    static var didSave: (([TVDevice], Bool) -> Void)?
+    static func loadShared() -> [TVDevice]? { shared }
+    static func saveLocally(_ devices: [TVDevice]) { didSave?(devices, false) }
+    static func save(_ devices: [TVDevice]) { didSave?(devices, true) }
 }
 
 @MainActor enum CloudSettings {

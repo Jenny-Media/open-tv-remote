@@ -336,7 +336,7 @@ struct KeyboardSheet: View {
         guard returnsOnTV ? model.canReturnOnTV : !text.isEmpty else { return }
         if playsFeedback { Haptics.tap() }
         if !text.isEmpty {
-            let accepted = continuesPadEditing ? model.submitKeyboardPadText(text) : model.sendText(text)
+            let accepted = continuesPadEditing ? model.submitKeyboardPadText(text) : model.submitKeyboardDraft(text)
             guard accepted else {
                 sendFailed = true
                 return

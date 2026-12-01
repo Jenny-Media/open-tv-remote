@@ -41,6 +41,46 @@
         }
       }
     },
+    "A different TV is using this address. Replacing the saved TV removes its pairing and remote mode.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ein anderer Fernseher verwendet diese Adresse. Wenn du den gespeicherten Fernseher ersetzt, werden seine Kopplung und sein Fernbedienungsmodus gelöscht."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otro televisor está usando esta dirección. Si reemplazas el televisor guardado, se eliminarán su vinculación y su modo de control remoto."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このアドレスは別のテレビが使用しています。保存済みのテレビを置き換えると、そのテレビのペアリングとリモコンモードの設定が削除されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 TV가 이 주소를 사용하고 있어요. 저장된 TV를 교체하면 해당 TV의 페어링과 리모컨 모드 설정이 삭제돼요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一台电视正在使用此地址。替换已保存的电视将清除其配对信息和遥控模式设置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一台電視正在使用此位址。取代已儲存的電視會清除其配對資訊和遙控器模式設定。"
+          }
+        }
+      }
+    },
     "Adapted from selfh.st": {
       "localizations": {
         "de": {
@@ -7124,6 +7164,86 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "遙控器"
+          }
+        }
+      }
+    },
+    "Replace": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ersetzen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Reemplazar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "置き換える"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "교체"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "替换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "取代"
+          }
+        }
+      }
+    },
+    "Replace saved TV?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gespeicherten Fernseher ersetzen?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "¿Reemplazar el televisor guardado?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "保存済みのテレビを置き換えますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "저장된 TV를 교체할까요?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要替换已保存的电视吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "要取代已儲存的電視嗎？"
           }
         }
       }

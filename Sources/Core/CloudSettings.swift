@@ -106,7 +106,11 @@ enum CloudSettings {
         case jellyfinPins:
             return union(JellyfinStore.Pin.self, local, cloud) { "\($0.server)/\($0.item.id)" }
         case devices:
-            return union(TVDevice.self, local, cloud, by: \.id)
+            guard let localData = local as? Data, let cloudData = cloud as? Data,
+                  let mine = try? JSONDecoder().decode([TVDevice].self, from: localData),
+                  let theirs = try? JSONDecoder().decode([TVDevice].self, from: cloudData) else { return cloud }
+            let joined = TVDeviceSync.firstJoin(theirs, local: mine)
+            return joined.count == theirs.count ? cloud : encode(joined) ?? cloud
         default:
             return cloud
         }

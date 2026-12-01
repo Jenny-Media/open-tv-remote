@@ -200,6 +200,115 @@ struct TVDeviceSyncTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func hardwareSwapsMoveBothPairingsAndModesInEitherOrder(reverse: Bool) {
+        withPreferences { modes, _ in
+            let a = TVDevice(name: "Samsung TV", brand: .samsung, host: "192.0.2.1", token: "a",
+                             samsungClientName: "A client", macAddress: "02:00:00:00:00:01")
+            let b = TVDevice(name: a.name, brand: a.brand, host: "192.0.2.2", token: "b",
+                             samsungClientName: "B client", macAddress: "02:00:00:00:00:02")
+            var newA = a.withoutCredentials
+            var newB = b.withoutCredentials
+            newA.host = b.host
+            newB.host = a.host
+            modes.save(.keyboard, for: a.id)
+            modes.save(.eyesFree, for: b.id)
+            let incoming = reverse ? [newB, newA] : [newA, newB]
+            let result = TVDeviceSync.merge(incoming, preserving: [a, b], modes: modes)
+            #expect(result.first { $0.id == newA.id }?.token == a.token)
+            #expect(result.first { $0.id == newB.id }?.samsungClientName == b.samsungClientName)
+            #expect(modes.mode(for: newA.id) == .keyboard)
+            #expect(modes.mode(for: newB.id) == .eyesFree)
+        }
+    }
+
+    @Test func anIncompleteNewOccupantCannotClaimPairingFromVerifiedHardwareAtANewAddress() {
+        withPreferences { modes, _ in
+            let original = TVDevice(name: "Den", brand: .samsung, host: "192.0.2.1",
+                                    token: "pairing", macAddress: "02:00:00:00:00:01")
+            let occupant = TVDevice(name: "Other TV", brand: .samsung, host: original.host)
+            var moved = original.withoutCredentials
+            moved.host = "192.0.2.2"
+            modes.save(.eyesFree, for: original.id)
+            let incoming = [occupant, moved]
+            let result = TVDeviceSync.merge(incoming, preserving: [original], modes: modes)
+            #expect(result.first?.token == nil)
+            #expect(result.last?.token == original.token)
+            #expect(modes.mode(for: occupant.id) == .standard)
+            #expect(modes.mode(for: moved.id) == .eyesFree)
+            #expect(TVDeviceSync.relocation(of: original, from: [original], to: incoming) == moved)
+        }
+    }
+
+    @Test func firstJoinDoesNotAppendAnOldAddressForKnownHardwareOrDiscardAnUnverifiedNamesake() {
+        let a = TVDevice(name: "Den", brand: .samsung, host: "192.0.2.1", macAddress: "02:00:00:00:00:01")
+        var moved = a
+        moved.host = "192.0.2.2"
+        let namesake = TVDevice(name: a.name, brand: a.brand, host: "192.0.2.3")
+        #expect(TVDeviceSync.firstJoin([moved], local: [a, namesake]) == [moved, namesake])
+    }
+
+    @Test func discoveryRecoversAnAddressSwapOnlyWhenBothTVsAreLocated() {
+        withPreferences { modes, _ in
+            let a = TVDevice(name: "A", brand: .samsung, host: "192.0.2.1", token: "a", macAddress: "02:00:00:00:00:01")
+            let b = TVDevice(name: "B", brand: .samsung, host: "192.0.2.2", token: "b", macAddress: "02:00:00:00:00:02")
+            var newA = a.withoutCredentials
+            var newB = b.withoutCredentials
+            newA.host = b.host
+            newB.host = a.host
+            modes.save(.keyboard, for: a.id)
+            modes.save(.eyesFree, for: b.id)
+            #expect(TVDeviceSync.recover(a, at: newA, saved: [a, b], discovered: [newA], modes: modes) == nil)
+            #expect(modes.mode(for: a.id) == .keyboard)
+            let recovered = TVDeviceSync.recover(a, at: newA, saved: [a, b], discovered: [newA, newB], modes: modes)
+            #expect(recovered?.map(\.id) == [newA.id, newB.id])
+            #expect(recovered?.map(\.token) == [a.token, b.token])
+            #expect(modes.mode(for: newA.id) == .keyboard)
+            #expect(modes.mode(for: newB.id) == .eyesFree)
+        }
+    }
+
+    @Test func discoveryConsolidatesAnAlreadySavedCopyOfTheSameHardware() {
+        withPreferences { modes, _ in
+            let a = TVDevice(name: "A", brand: .samsung, host: "192.0.2.1", token: "token", macAddress: "02:00:00:00:00:01")
+            var copy = a.withoutCredentials
+            copy.host = "192.0.2.2"
+            modes.save(.eyesFree, for: a.id)
+            let saved = [copy, a]
+            #expect(TVDeviceSync.relocation(of: a, from: saved, to: [copy]) == copy)
+            let recovered = TVDeviceSync.recover(a, at: copy, saved: saved, discovered: [copy], modes: modes)
+            #expect(recovered?.map(\.id) == [copy.id])
+            #expect(recovered?.first?.token == a.token)
+            #expect(modes.mode(for: copy.id) == .eyesFree)
+        }
+    }
+
+    @Test func anExistingUnpairedDuplicateKeepsTheOlderLocalPairingAndDestinationMode() {
+        withPreferences { modes, _ in
+            let paired = TVDevice(name: "Den", brand: .samsung, host: "192.0.2.1", token: "token", macAddress: "02:00:00:00:00:01")
+            var current = paired.withoutCredentials
+            current.host = "192.0.2.2"
+            modes.save(.keyboard, for: current.id)
+            let local = [paired, current]
+            let shared = TVDeviceSync.firstJoin([current], local: local)
+            #expect(shared == [current])
+            let result = TVDeviceSync.merge(shared, preserving: local, modes: modes)
+            #expect(result.map(\.id) == [current.id])
+            #expect(result.first?.token == paired.token)
+            #expect(modes.mode(for: current.id) == .keyboard)
+        }
+    }
+
+    @Test func incomingPlaceholderMACPreservesTheLastValidLocalAddress() {
+        withPreferences { modes, _ in
+            let local = TVDevice(name: "Samsung TV", brand: .samsung, host: "192.0.2.1", token: "local",
+                                 macAddress: "02:00:00:00:00:01")
+            var placeholder = local.withoutCredentials
+            placeholder.macAddress = "00:00:00:00:00:00"
+            #expect(TVDeviceSync.merge([placeholder], preserving: [local], modes: modes) == [local])
+        }
+    }
+
     @Test func renamingAtTheSameAddressKeepsTheMode() {
         withPreferences { modes, _ in
             let local = TVDevice(name: "Old name", brand: .lg, host: "192.0.2.10", token: "local-test-token")
@@ -225,5 +334,61 @@ struct TVDeviceSyncTests {
             #expect(modes.mode(for: "unrelated-tv") == .keyboard)
             #expect(modes.mode(for: local.id) == .standard)
         }
+    }
+}
+
+// AppModel transport and persistence fixtures are shared by the serialized driver suite.
+extension RemoteDriverTests {
+    @Test(arguments: ["00:00:00:00:00:00", "01:00:5e:00:00:01", "02-AA-00-00-00-02"])
+    func samsungRefreshKeepsOnlyAValidMAC(_ reported: String) async {
+        let original = "02:00:00:00:00:01"
+        let device = TVDevice(name: "Den", brand: .samsung, host: "192.0.2.8", token: "paired", macAddress: original)
+        let driver = SamsungDriver(device: device)
+        var didRead = false
+        LocalHTTP.getResponse = { _, _ in
+            didRead = true
+            return Data("{\"device\":{\"wifiMac\":\"\(reported)\"}}".utf8)
+        }
+        defer { driver.disconnect(); LocalHTTP.reset() }
+        driver.connect()
+        LocalWebSocket.instances.last?.onText?("{\"event\":\"ms.channel.connect\"}")
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !didRead, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(didRead)
+        await Task.yield()
+        #expect(driver.device.macAddress == (TVDevice.normalizedMACAddress(reported) ?? original))
+    }
+
+    @Test func adoptingAnOlderClientListPreservesLocalIdentityWithoutPublishingItBack() {
+        let model = AppModel()
+        let known = TVDevice(name: "Roku", brand: .roku, host: "192.0.2.88",
+                             rokuIdentity: .init(serialNumber: "KNOWN", deviceID: nil))
+        model.select(known)
+        defer {
+            DeviceStore.didSave = nil
+            DeviceStore.shared = nil
+            model.sceneDidEnterBackground()
+            DeviceStore.currentID = nil
+        }
+        var sharedWrites = 0
+        var localWrites: [[TVDevice]] = []
+        DeviceStore.didSave = { devices, shared in
+            if shared { sharedWrites += 1 } else { localWrites.append(devices) }
+        }
+        var legacy = known
+        legacy.rokuIdentity = nil
+        DeviceStore.shared = [legacy]
+        func notify() {
+            NotificationCenter.default.post(name: CloudSettings.didChange, object: nil,
+                                            userInfo: ["keys": [CloudSettings.devices]])
+        }
+        notify()
+        #expect(localWrites.last == [known])
+        #expect(sharedWrites == 0)
+        DeviceStore.shared = []
+        notify()
+        #expect(model.currentID == nil)
+        #expect(localWrites.last == [])
+        #expect(sharedWrites == 0)
     }
 }
