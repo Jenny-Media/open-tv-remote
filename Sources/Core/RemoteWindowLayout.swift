@@ -1,6 +1,6 @@
 import Foundation
 
-struct RemoteWindowLayout {
+struct RemoteWindowLayout: Equatable {
     enum Arrangement: Equatable {
         case compact
         case book

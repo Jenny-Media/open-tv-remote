@@ -1,6 +1,12 @@
 import SwiftUI
 
+struct RemoteNavigationPress: Equatable {
+    let key: RemoteKey
+    private let id = UUID()
+}
+
 struct RemoteNavigationRow: View {
+    static let baseHeight: CGFloat = 54
     @Environment(\.remoteControlScale) private var controlScale
     @Binding var selection: RemoteControlMode
     var modes: [RemoteControlMode]
@@ -14,7 +20,7 @@ struct RemoteNavigationRow: View {
             RemoteModePicker(selection: $selection, modes: modes)
             navigationButton("Home", symbol: "house.fill", action: home)
         }
-        .frame(height: 54 * controlScale)
+        .frame(height: Self.baseHeight * controlScale)
     }
 
     private func navigationButton(_ title: LocalizedStringResource, symbol: String, action: @escaping () -> Void) -> some View {
@@ -22,7 +28,7 @@ struct RemoteNavigationRow: View {
             Image(systemName: symbol)
                 .font(.system(size: 19 * controlScale, weight: .semibold))
                 .foregroundStyle(Theme.label)
-                .frame(width: 48 * controlScale, height: 54 * controlScale)
+                .frame(width: 48 * controlScale, height: Self.baseHeight * controlScale)
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
         }
         .buttonStyle(.plain)

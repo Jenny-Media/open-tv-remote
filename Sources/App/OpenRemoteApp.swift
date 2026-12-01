@@ -208,11 +208,24 @@ struct RootView: View {
 @available(iOS 27.1, *)
 private struct DuoPager: View {
     @Environment(\.toolbarVerticalEdge) private var toolbarEdge
+    @Environment(AppModel.self) private var model
+    @State private var windowLayoutWithoutKeyboard: RemoteWindowLayout?
 
     var body: some View {
-        GeometryReader { geometry in
-            Pager(usesSystemToolbar: toolbarEdge != nil,
-                  isBook: geometry.duoWindowLayout().arrangement == .book)
+        let bottomInset: CGFloat = model.remoteControlMode.isGestureMode ? 0 : PageSwitcher.height + 4
+        ZStack(alignment: .top) {
+            // Measure the fold outside the scrolling pager, including the area behind the keyboard.
+            Color.clear
+                .onGeometryChange(for: RemoteWindowLayout.self) { geometry in
+                    geometry.duoWindowLayout(bottomInset: bottomInset)
+                } action: { windowLayoutWithoutKeyboard = $0 }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+                .allowsHitTesting(false)
+            GeometryReader { geometry in
+                Pager(usesSystemToolbar: toolbarEdge != nil,
+                      isBook: (windowLayoutWithoutKeyboard ?? geometry.duoWindowLayout()).arrangement == .book,
+                      windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard)
+            }
         }
     }
 }
@@ -226,22 +239,37 @@ private struct Pager: View {
     @State private var bookPage = BookCompanionPage.remote
     #if os(iOS)
     @State private var showsPaneControls = false
+    @State private var hidesNativeKeyboard = false
     #endif
     var usesSystemToolbar = false
     var isBook = false
+    var windowLayoutWithoutKeyboard: RemoteWindowLayout?
 
     private var remoteIsActive: Bool { isBook || (page ?? 0) == 0 }
+    private var isTabletop: Bool { windowLayoutWithoutKeyboard?.arrangement == .tabletop }
+    private var locksRemotePage: Bool { model.remoteControlMode.isGestureMode && remoteIsActive }
+
+    private var showsPageSwitcher: Bool {
+        guard !isBook, !locksRemotePage else { return false }
+        #if os(iOS)
+        if isTabletop && remoteIsActive &&
+            model.remoteControlMode == .keyboard && model.remoteCommandsAvailable && !hidesNativeKeyboard {
+            return false
+        }
+        #endif
+        return true
+    }
 
     var body: some View {
         Group {
-            if model.remoteControlMode.isGestureMode && remoteIsActive {
+            if locksRemotePage && !isTabletop {
                 remote
             } else {
                 pages
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !isBook && (!model.remoteControlMode.isGestureMode || !remoteIsActive) {
+            if showsPageSwitcher {
                 PageSwitcher(page: Binding { page ?? 0 } set: { new in withAnimation(.snappy) { page = new } })
             }
         }
@@ -255,6 +283,14 @@ private struct Pager: View {
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
         .onPreferenceChange(RemotePaneControlsKey.self) { showsPaneControls = $0 }
         .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar && remoteIsActive, showsVolume: !showsPaneControls,
+                                  openKeyboard: {
+                                      if isTabletop {
+                                          model.selectRemoteMode(.keyboard)
+                                          hidesNativeKeyboard = false
+                                      } else {
+                                          model.showKeyboardShortcut()
+                                      }
+                                  },
                                   openApps: {
                                       if isBook { bookPage.showApps() }
                                       else { model.showingApps = true }
@@ -263,7 +299,13 @@ private struct Pager: View {
     }
 
     private var remote: some View {
+        #if os(iOS)
+        RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive },
+                     bookPage: $bookPage, windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard,
+                     hidesNativeKeyboard: $hidesNativeKeyboard)
+        #else
         RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive }, bookPage: $bookPage)
+        #endif
     }
 
     private var pages: some View {
@@ -272,7 +314,7 @@ private struct Pager: View {
                 remote
                     .containerRelativeFrame(.horizontal)
                     .id(0)
-                if !isBook {
+                if !isBook && !(isTabletop && locksRemotePage) {
                     WatchScreen()
                         .containerRelativeFrame(.horizontal)
                         .id(1)
@@ -300,6 +342,7 @@ private struct DuoRemoteToolbar: ViewModifier {
     @Environment(AppModel.self) private var model
     let isVisible: Bool
     let showsVolume: Bool
+    let openKeyboard: () -> Void
     let openApps: () -> Void
 
     @ViewBuilder
@@ -334,7 +377,8 @@ private struct DuoRemoteToolbar: ViewModifier {
         .visibilityPriority(.high)
 
         ToolbarItem(placement: .topBarTrailing) {
-            Button("Keyboard", systemImage: "keyboard", action: model.showKeyboardShortcut)
+            Button("Keyboard", systemImage: "keyboard", action: openKeyboard)
+                .accessibilityIdentifier("remoteKeyboardShortcut")
         }
 
         if model.current != nil {

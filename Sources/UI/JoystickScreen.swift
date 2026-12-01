@@ -5,12 +5,15 @@ struct JoystickScreen: View {
 
     var compactHeight = false
     var adaptiveBackBar = false
+    var showsNavigation = true
+    var navigationPress: RemoteNavigationPress?
     var pageIsActive: () -> Bool = { true }
 
     var body: some View {
         JoystickControls(tvName: model.current?.name ?? String(localized: "No TV selected"), enabled: model.remoteInputAvailable && pageIsActive(),
                          sessionID: model.currentID, inputLog: inputLog, compactHeight: compactHeight,
-                         adaptiveBackBar: adaptiveBackBar,
+                         adaptiveBackBar: adaptiveBackBar, showsNavigation: showsNavigation,
+                         navigationPress: navigationPress,
                          mode: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
                          modes: model.availableRemoteModes) { key, request in
             guard model.remoteInputAvailable, pageIsActive(), model.remoteControlMode == .eyesFree,
@@ -52,6 +55,8 @@ private struct JoystickControls: View {
     let inputLog: String?
     let compactHeight: Bool
     let adaptiveBackBar: Bool
+    let showsNavigation: Bool
+    let navigationPress: RemoteNavigationPress?
     @Binding var mode: RemoteControlMode
     let modes: [RemoteControlMode]
     @State private var input = JoystickGesture()
@@ -60,7 +65,7 @@ private struct JoystickControls: View {
     @State private var ignoreUntilLift = false
 
     init(tvName: String, enabled: Bool, sessionID: String?, inputLog: String? = nil, compactHeight: Bool = false,
-         adaptiveBackBar: Bool = false,
+         adaptiveBackBar: Bool = false, showsNavigation: Bool = true, navigationPress: RemoteNavigationPress? = nil,
          mode: Binding<RemoteControlMode> = .constant(.eyesFree), modes: [RemoteControlMode] = RemoteControlMode.allCases,
          send: @escaping (RemoteKey, RemoteInputRequest) async -> Void) {
         self.tvName = tvName
@@ -69,6 +74,8 @@ private struct JoystickControls: View {
         self.inputLog = inputLog
         self.compactHeight = compactHeight
         self.adaptiveBackBar = adaptiveBackBar
+        self.showsNavigation = showsNavigation
+        self.navigationPress = navigationPress
         self._mode = mode
         self.modes = modes
         _sender = State(initialValue: JoystickSender(send: send))
@@ -76,8 +83,10 @@ private struct JoystickControls: View {
 
     var body: some View {
         RemoteModeLayout(spacing: adaptiveBackBar ? 16 : 12) {
-            RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
-                                back: { press(.back) }, home: { press(.home) })
+            if showsNavigation {
+                RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
+                                    back: { press(.back) }, home: { press(.home) })
+            }
         } controls: {
             joystickSurface
         }
@@ -89,6 +98,9 @@ private struct JoystickControls: View {
             if !active { endContact() }
         }
         .onChange(of: enabled) { _, _ in cancel() }
+        .onChange(of: navigationPress) { _, request in
+            if let request { press(request.key) }
+        }
         .onChange(of: sessionID) { _, _ in cancel() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { cancel() } }
         .onDisappear { cancel() }
