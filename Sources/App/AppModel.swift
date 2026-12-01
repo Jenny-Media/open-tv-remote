@@ -465,6 +465,18 @@ final class AppModel: TVDriverDelegate {
 
     func supports(_ key: RemoteKey) -> Bool { driver?.supports(key) ?? true }
 
+    #if os(iOS)
+    var keyboardNavigationUsesSeparateTransport: Bool { driver is LGDriver }
+
+    func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
+        guard remoteCommandsAvailable, !isConnectionPaused, let driver = driver as? LGDriver else { return false }
+        guard await driver.sendKeyboardNavigation(key, request: request), self.driver === driver,
+              remoteCommandsAvailable, !isConnectionPaused else { return false }
+        remoteActivity.noteInteraction()
+        return true
+    }
+    #endif
+
     func sendCursor(_ command: CursorCommand, request: RemoteInputRequest) async -> Bool {
         guard remoteInputAvailable, !isConnectionPaused, !request.isCancelled, !Task.isCancelled,
               let driver, driver.supportsCursor, remoteControlMode == .cursor else { return false }

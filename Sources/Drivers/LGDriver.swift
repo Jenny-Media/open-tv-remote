@@ -233,18 +233,28 @@ final class LGDriver: TVDriver {
     }
 
     func sendInteractive(_ key: RemoteKey, request: RemoteInputRequest) async {
-        guard state == .connected, request.canDispatch, let controlSocket = socket else { return }
         if key == .backspace {
+            guard state == .connected, request.canDispatch, let controlSocket = socket else { return }
             let (_, message) = requestMessage("ssap://com.webos.service.ime/deleteCharacters", ["count": 1])
             await controlSocket.sendAndWait(json: message, beginDispatch: request.beginDispatch)
             return
         }
-        guard let name = Self.buttonName(key) else { return }
+        _ = await sendPointerButton(key, request: request)
+    }
+
+    func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
+        guard key == .back || key == .home else { return false }
+        return await sendPointerButton(key, request: request)
+    }
+
+    private func sendPointerButton(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
+        guard state == .connected, request.canDispatch, let controlSocket = socket,
+              let name = Self.buttonName(key) else { return false }
+        let packet = "type:button\nname:\(name)\n\n"
         // The cap's initial tap can recover the pointer. Repeats use a ready socket only.
         if request.requiresCurrentConnection {
-            guard let pointer, pointer.isReady else { return }
-            await pointer.sendAndWait("type:button\nname:\(name)\n\n", beginDispatch: request.beginDispatch)
-            return
+            guard let pointer else { return false }
+            return await pointer.sendReportingResult(packet, beginDispatch: request.beginDispatch)
         }
         let deliberate = key == .select || key == .back || key == .home
         let deadline = ContinuousClock.now + .seconds(4)
@@ -254,9 +264,9 @@ final class LGDriver: TVDriver {
         while state == .connected, socket === controlSocket, request.canDispatch {
             if let pointer {
                 if pointer.isReady {
-                    guard !discardRecoveryDirection else { return }
-                    await pointer.sendAndWait("type:button\nname:\(name)\n\n", beginDispatch: request.beginDispatch)
-                    return
+                    guard !discardRecoveryDirection else { return false }
+                    let sent = await pointer.sendReportingResult(packet, beginDispatch: request.beginDispatch)
+                    return sent && socket === controlSocket && self.pointer === pointer && request.canDispatch
                 }
             } else {
                 if !deliberate { discardRecoveryDirection = true }
@@ -276,10 +286,11 @@ final class LGDriver: TVDriver {
                 // Make navigation unavailable without erasing credentials or reporting
                 // a failed primary address, which would trigger network rediscovery.
                 disconnect()
-                return
+                return false
             }
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return false }
         }
+        return false
     }
 
     var supportsCursor: Bool { true }

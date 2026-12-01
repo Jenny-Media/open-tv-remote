@@ -887,6 +887,42 @@ struct RemoteDriverTests {
         }
     }
 
+    @Test(arguments: [RemoteKey.back, .home])
+    func lgKeyboardNavigationWaitsBeforeFollowingText(_ key: RemoteKey) async {
+        LocalWebSocket.delayedOpenPaths = ["/pointer"]
+        let (driver, control, pointer) = connectLG()
+        defer {
+            driver.disconnect()
+            LocalWebSocket.delayedOpenPaths = []
+        }
+
+        let before = control.sent.count
+        var waiting = false
+        let batch = Task {
+            waiting = true
+            guard await driver.sendKeyboardNavigation(key, request: RemoteInputRequest()) else { return false }
+            return driver.sendText("z") && driver.sendText("x")
+        }
+        await waitUntil { waiting }
+        #expect(control.sent.count == before)
+        #expect(pointer.sent.isEmpty)
+
+        pointer.completeHandshake()
+        #expect(await batch.value)
+        let name = key == .back ? "BACK" : "HOME"
+        #expect(pointer.sent == ["type:button\nname:\(name)\n\n"])
+        let payloads = control.sent.dropFirst(before).compactMap(JSON.parse).compactMap { $0["payload"] as? [String: Any] }
+        #expect(payloads.compactMap { $0["text"] as? String } == ["z", "x"])
+    }
+
+    @Test func lgKeyboardNavigationReportsFailedSend() async {
+        let (driver, _, pointer) = connectLG()
+        defer { driver.disconnect() }
+        pointer.sendSucceeds = false
+        #expect(await !driver.sendKeyboardNavigation(.back, request: RemoteInputRequest()))
+        #expect(pointer.sent.isEmpty)
+    }
+
     @Test func lgSelectRecoversWhenThePointerItWasWaitingForCloses() async {
         LocalWebSocket.instances = []
         LocalWebSocket.delayedOpenPaths = ["/pointer"]

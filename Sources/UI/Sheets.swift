@@ -178,7 +178,7 @@ struct KeyboardSheet: View {
         #if os(iOS)
         .background {
             if tracksLiveText {
-                RemoteLiveKeyboardInput(input: $liveKeyboardInput, isActive: { liveKeyboardIsActive }) { dismiss() }
+                RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { liveKeyboardIsActive }) { dismiss() }
             }
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize && continuesPadEditing

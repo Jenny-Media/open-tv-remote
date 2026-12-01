@@ -1,11 +1,14 @@
 #if os(iOS)
+import Observation
 import SwiftUI
 import UIKit
 
 /// Keeps deliberate keyboard actions in order while this presentation reconnects.
 @MainActor
-struct LiveKeyboardInput {
+@Observable
+final class LiveKeyboardInput {
     private var pending: Pending?
+    @ObservationIgnored private var drainTask: Task<Void, Never>?
 
     private struct Pending {
         let deviceID: String
@@ -15,19 +18,26 @@ struct LiveKeyboardInput {
 
     var hasPending: Bool { pending != nil }
 
-    mutating func cancel() {
+    func cancel() {
+        drainTask?.cancel()
+        drainTask = nil
         pending = nil
     }
 
-    mutating func send(_ command: NativeRemoteKeyboard.Command, to model: AppModel) {
+    func send(_ command: NativeRemoteKeyboard.Command, to model: AppModel) {
         guard let deviceID = model.currentID else { return }
         if model.isConnectionPaused {
+            cancel()
             pending = Pending(deviceID: deviceID, deadline: .now + .seconds(4), commands: [command])
             model.reconnect()
             flush(to: model)
         } else if model.state.isConnected {
             flush(to: model)
-            command.send(to: model)
+            if let pending {
+                if pending.commands.count < 64 { self.pending?.commands.append(command) }
+            } else {
+                command.send(to: model)
+            }
         } else if model.state == .connecting, let pending,
                   pending.deviceID == deviceID, pending.deadline > .now {
             if pending.commands.count < 64 {
@@ -42,23 +52,48 @@ struct LiveKeyboardInput {
         }
     }
 
-    mutating func flush(to model: AppModel) {
+    func flush(to model: AppModel) {
         guard let pending else { return }
         guard model.currentID == pending.deviceID, pending.deadline > .now, !model.isConnectionPaused else {
             cancel()
             return
         }
-        guard model.state != .connecting else { return }
-        cancel()
-        if model.state.isConnected {
+        if model.state == .connecting && drainTask == nil { return }
+        guard model.state.isConnected else {
+            cancel()
+            return
+        }
+        guard drainTask == nil else { return }
+        if model.keyboardNavigationUsesSeparateTransport && pending.commands.contains(where: { $0.navigationKey != nil }) {
+            drainTask = Task { [weak self] in
+                await self?.drain(to: model, deviceID: pending.deviceID, deadline: pending.deadline)
+            }
+        } else {
+            cancel()
             for command in pending.commands { command.send(to: model) }
+        }
+    }
+
+    private func drain(to model: AppModel, deviceID: String, deadline: ContinuousClock.Instant) async {
+        let request = RemoteInputRequest(deadline: deadline) {
+            model.currentID == deviceID && model.state.isConnected && !model.isConnectionPaused &&
+                model.remoteCommandsAvailable && model.remoteControlMode == .keyboard
+        }
+        defer { if !Task.isCancelled { cancel() } }
+        while request.canDispatch, let command = pending?.commands.first {
+            pending?.commands.removeFirst()
+            if let key = command.navigationKey {
+                guard await model.sendKeyboardNavigation(key, request: request) else { return }
+            } else {
+                command.send(to: model)
+            }
         }
     }
 }
 
 struct RemoteLiveKeyboardInput: View {
     @Environment(AppModel.self) private var model
-    @Binding var input: LiveKeyboardInput
+    let input: LiveKeyboardInput
     let isActive: () -> Bool
     var onDismiss: () -> Void = {}
 
@@ -92,6 +127,14 @@ struct NativeRemoteKeyboard: UIViewRepresentable {
         case submit
         case clear
         case press(RemoteKey)
+
+        var navigationKey: RemoteKey? {
+            switch self {
+            case .press(.back): .back
+            case .press(.home): .home
+            default: nil
+            }
+        }
 
         @MainActor func send(to model: AppModel) {
             switch self {

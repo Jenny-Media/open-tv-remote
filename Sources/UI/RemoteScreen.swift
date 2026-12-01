@@ -270,7 +270,7 @@ struct RemoteScreen: View {
             // The keyboard changes the available height. Keep its responder outside the layout's identity.
             .background(alignment: .topLeading) {
                 if showsNativeKeyboard {
-                    RemoteLiveKeyboardInput(input: $liveKeyboardInput, isActive: { nativeKeyboardIsActive }) { hidesNativeKeyboard = true }
+                    RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { nativeKeyboardIsActive }) { hidesNativeKeyboard = true }
                 }
             }
             .onChange(of: geometry.size.width > 0 && usesKeyboardSheet && pageIsActive(), initial: true) { _, isActive in
