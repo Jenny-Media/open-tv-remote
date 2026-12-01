@@ -635,11 +635,12 @@ struct RemoteScreen: View {
         let heightForPad = viewport.height - tabletopHeaderHeight - 72
         let sideBySideSize = max(minimumPadSize, min(210, controlsWidth - tvControlsWidth - minimumGap, heightForPad))
         let stackedSize = min(210, controlsWidth, max(minimumPadSize, heightForPad - (model.current == nil ? 0 : 176)))
+        let tvControls = TVControls(blocksMenuAndInputDuringReconnect: !model.typesLive)
         return VStack(spacing: 12) {
             if model.current != nil {
                 if fitsSideBySide {
                     HStack(spacing: 0) {
-                        TVControls()
+                        tvControls
                             .frame(width: tvControlsWidth)
                             .environment(\.layoutDirection, layoutDirection)
                         Spacer(minLength: minimumGap)
@@ -651,7 +652,7 @@ struct RemoteScreen: View {
                     .environment(\.layoutDirection, .leftToRight)
                 } else {
                     VStack(spacing: 12) {
-                        TVControls()
+                        tvControls
                         tabletopDirectionPad(size: stackedSize)
                     }
                 }
@@ -1167,6 +1168,7 @@ private struct TVControls: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var content: Content = .all
     var showsSectionTitles = true
+    var blocksMenuAndInputDuringReconnect = false
 
     private static let menu = Control(key: .menu, symbol: "line.3.horizontal")
     private static let input = Control(key: .input, symbol: "rectangle.portrait.and.arrow.right")
@@ -1296,10 +1298,17 @@ private struct TVControls: View {
     private func buttons(_ controls: [Control], height: CGFloat? = nil) -> some View {
         ForEach(controls, id: \.key) { item in
             RemoteKeyButton(key: item.key, symbol: item.symbol, repeats: item.repeats,
-                            label: item.key == .input && model.current?.brand == .roku ? String(localized: "TV Tuner") : nil)
-                .frame(minWidth: Self.minimumKeyWidth)
-                .frame(height: height ?? 48 * controlScale)
+                            label: item.key == .input && model.current?.brand == .roku ? String(localized: "TV Tuner") : nil) {
+                if acceptsPress(item.key) { model.press(item.key) }
+            }
+            .disabled(!acceptsPress(item.key))
+            .frame(minWidth: Self.minimumKeyWidth)
+            .frame(height: height ?? 48 * controlScale)
         }
+    }
+
+    private func acceptsPress(_ key: RemoteKey) -> Bool {
+        !blocksMenuAndInputDuringReconnect || model.state != .connecting || (key != .menu && key != .input)
     }
 }
 

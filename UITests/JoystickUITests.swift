@@ -1439,6 +1439,8 @@ final class JoystickUITests: XCTestCase {
         let send = app.buttons["Send text"]
         let ok = app.buttons["OK"]
         let home = app.buttons["Home"]
+        let menu = app.buttons["Menu"]
+        let input = app.buttons["Input"]
         let picker = app.buttons["tabletopTVSelection"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText("First draft")
@@ -1454,7 +1456,11 @@ final class JoystickUITests: XCTestCase {
         XCTAssertFalse(ok.isEnabled)
         XCTAssertFalse(app.buttons["Right"].isEnabled)
         XCTAssertFalse(home.isEnabled)
+        XCTAssertFalse(menu.isEnabled)
+        XCTAssertFalse(input.isEnabled)
         XCTAssertTrue(clear.isEnabled)
+        menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         clear.tap()
         XCTAssertFalse(send.isEnabled)
         XCTAssertEqual(keyboardLog.label, "0:None")
@@ -1464,6 +1470,8 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [connected], timeout: 8), .completed)
         XCTAssertTrue(ok.isEnabled)
         XCTAssertTrue(home.isEnabled)
+        XCTAssertTrue(menu.isEnabled)
+        XCTAssertTrue(input.isEnabled)
         XCTAssertEqual(keyboardLog.label, "0:None")
         ok.tap()
         XCTAssertEqual(keyboardLog.label, "1:OK")
