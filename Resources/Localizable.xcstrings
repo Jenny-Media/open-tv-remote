@@ -5887,6 +5887,46 @@
         }
       }
     },
+    "Open Jellyfin on the device you want to use, then choose it on the Watch tab.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffne Jellyfin auf dem gewünschten Gerät und wähle es dann im Tab „Ansehen“ aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre Jellyfin en el dispositivo que quieras usar y selecciónalo en la pestaña Ver."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使いたいデバイスでJellyfinを開き、「視聴」タブでそのデバイスを選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용할 기기에서 Jellyfin을 연 다음 ‘시청’ 탭에서 해당 기기를 선택하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在要使用的设备上打开 Jellyfin，然后到“观看”标签页选择该设备。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在想使用的裝置上開啟 Jellyfin，然後到「觀看」分頁選擇該裝置。"
+          }
+        }
+      }
+    },
     "Open Jellyfin on your TV, then try again.": {
       "localizations": {
         "de": {
@@ -10005,6 +10045,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "使用指標"
+          }
+        }
+      }
+    },
+    "Use selected TV": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausgewählten Fernseher verwenden"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar el televisor seleccionado"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択中のテレビを使う"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택한 TV 사용"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用当前选中的电视"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用目前選取的電視"
           }
         }
       }

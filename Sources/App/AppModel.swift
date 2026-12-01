@@ -6,7 +6,9 @@ import Observation
 final class AppModel: TVDriverDelegate {
     private(set) var devices: [TVDevice]
     let hadLocalPairingAtLaunch: Bool
-    private(set) var currentID: String? = DeviceStore.currentID
+    private(set) var currentID: String? = DeviceStore.currentID {
+        didSet { if currentID != oldValue { jellyfin.cancelPlayback() } }
+    }
     private(set) var state: ConnectionState = .idle
     private(set) var supportsCursor = false
     private(set) var installedApps: [TVApp]?

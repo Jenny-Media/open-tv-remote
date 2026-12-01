@@ -141,7 +141,7 @@ struct JellyfinRows: View {
                     }
                 }
             }
-            if jellyfin.sessions.count > 1 {
+            if !jellyfin.sessions.isEmpty || jellyfin.destination(for: model.current).selectedClient != nil {
                 SessionPicker()
             }
         }
@@ -211,7 +211,7 @@ private struct Card: View {
     }
 }
 
-/// Which Jellyfin app to control when more than one is open.
+/// Pick a Jellyfin client or return to the selected TV.
 private struct SessionPicker: View {
     @Environment(AppModel.self) private var model
 
@@ -219,6 +219,9 @@ private struct SessionPicker: View {
         let jellyfin = model.jellyfin
         let target = jellyfin.target(for: model.current)
         Menu {
+            if model.current != nil {
+                Button("Use selected TV") { jellyfin.choose(nil, for: model.current) }
+            }
             ForEach(jellyfin.sessions) { session in
                 Button(session.title) { jellyfin.choose(session, for: model.current) }
             }
@@ -575,7 +578,7 @@ struct JellyfinStatusBar: View {
         }
         .task(id: jellyfin.playStatus) {
             if case .sent = jellyfin.playStatus {
-                try? await Task.sleep(for: .seconds(3))
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 jellyfin.clearStatus()
             }
         }

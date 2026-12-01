@@ -58,11 +58,21 @@ final class JellyfinStore {
     var isEnabled = UserDefaults.standard.bool(forKey: Keys.enabled) {
         didSet {
             CloudSettings.set(isEnabled, forKey: Keys.enabled)
-            if !isEnabled { cancelSignIn() }
+            if !isEnabled {
+                cancelSignIn()
+                cancelPlayback()
+            }
         }
     }
 
-    private(set) var server: Server? = Keys.loadServer()
+    private(set) var server: Server? = Keys.loadServer() {
+        didSet {
+            if server != oldValue {
+                cancelPlayback()
+                sessions = []
+            }
+        }
+    }
     private(set) var found: [Found] = []
     private(set) var isScanning = false
     private(set) var quickConnectCode: String?
@@ -71,6 +81,9 @@ final class JellyfinStore {
     private(set) var sessions: [JellyfinSession] = []
     private(set) var playStatus: PlayStatus = .idle
     private var attempt: Task<Void, Never>?
+    private var selectedTargets = Keys.targets {
+        didSet { Keys.targets = selectedTargets }
+    }
     /// Rows on the remote screen.
     private(set) var resume: [JellyfinItem] = []
     private(set) var libraries: [JellyfinItem] = []
@@ -191,7 +204,6 @@ final class JellyfinStore {
         if let server { Keychain.setToken(nil, for: server.id) }
         server = nil
         Keys.saveServer(nil)
-        sessions = []
         resume = []
         libraries = []
     }
@@ -209,26 +221,33 @@ final class JellyfinStore {
     // MARK: Playing on the TV
 
     func refreshSessions() async {
-        guard let api, let server else { return }
-        sessions = (try? await api.sessions(user: server.userID)) ?? sessions
+        guard let api, let server, let fresh = try? await api.sessions(user: server.userID),
+              !Task.isCancelled, self.server == server else { return }
+        sessions = fresh
     }
 
-    /// The Jellyfin session that belongs to this TV: the one connecting from its address, the one the
-    /// user picked before, or the only one.
+    private func targetKey(for tv: TVDevice?) -> String? {
+        server.map { "\($0.id)/\($0.userID)/\(tv?.id ?? "")" }
+    }
+
+    func destination(for tv: TVDevice?) -> JellyfinDestination {
+        JellyfinDestination(tvHost: tv?.host, selectedClient: targetKey(for: tv).flatMap { selectedTargets[$0] })
+    }
+
     func target(for tv: TVDevice?) -> JellyfinSession? {
-        if let tv {
-            let here = sessions.filter { $0.isAt(tv.host) }
-            if let match = here.first(where: { $0.nowPlaying != nil }) ?? here.first { return match }
-            if let device = Keys.targets[tv.id], let match = sessions.first(where: { $0.deviceID == device }) {
-                return match
-            }
-        }
-        return sessions.count == 1 ? sessions[0] : nil
+        destination(for: tv).session(in: sessions)
     }
 
-    func choose(_ session: JellyfinSession, for tv: TVDevice?) {
-        guard let tv, let device = session.deviceID else { return }
-        Keys.targets[tv.id] = device
+    func choose(_ session: JellyfinSession?, for tv: TVDevice?) {
+        guard let key = targetKey(for: tv), selectedTargets[key] != session?.destinationID else { return }
+        cancelPlayback()
+        selectedTargets[key] = session?.destinationID
+    }
+
+    func cancelPlayback() {
+        attempt?.cancel()
+        attempt = nil
+        playStatus = .idle
     }
 
     /// Plays an item on the TV's Jellyfin app, opening the app first if it isn't running.
@@ -241,8 +260,11 @@ final class JellyfinStore {
     /// Plays the next unwatched episode of a series, resuming it if it was started.
     func playNext(in series: JellyfinItem, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool) {
         guard let api, let user = server?.userID else { return }
-        Task {
-            guard let next = try? await api.nextUp(user: user, series: series.id) else {
+        cancelPlayback()
+        attempt = Task {
+            let next = try? await api.nextUp(user: user, series: series.id)
+            guard !Task.isCancelled else { return }
+            guard let next else {
                 // Everything watched (or never started): start from the first episode.
                 perform(series.name, on: tv, launch: launch, playing: { $0.seriesID == series.id }) { api, session in
                     try await api.play([series.id], on: session)
@@ -269,21 +291,23 @@ final class JellyfinStore {
                          playing: @escaping (JellyfinItem) -> Bool,
                          command: @escaping (JellyfinAPI, String) async throws -> Void) {
         guard let api else { return }
-        attempt?.cancel()
+        cancelPlayback()
+        var destination = destination(for: tv)
         attempt = Task {
             await refreshSessions()
+            guard !Task.isCancelled else { return }
+            let session = destination.session(in: sessions)
             let app = tv.flatMap { Self.launchApp(for: $0.brand) }
-            if target(for: tv)?.nowPlaying == nil {
-                guard let tv, let app else {
-                    playStatus = .failed(String(localized: "Open Jellyfin on your TV, then try again."))
-                    return
-                }
+            if destination.shouldOpenApp(for: session), let tv, let app {
                 guard launch(app) else {
                     playStatus = .failed(String(localized: "\(tv.name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself."))
                     return
                 }
                 playStatus = .openingApp
                 try? await Task.sleep(for: .seconds(4))
+            } else if session == nil {
+                playStatus = .failed(String(localized: "Open Jellyfin on the device you want to use, then choose it on the Watch tab."))
+                return
             }
             let clock = ContinuousClock()
             let deadline = clock.now + .seconds(45)
@@ -291,11 +315,13 @@ final class JellyfinStore {
             var lastError: Error?
             while clock.now < deadline, !Task.isCancelled {
                 await refreshSessions()
-                if let session = target(for: tv) {
+                guard !Task.isCancelled else { return }
+                if let session = destination.session(in: sessions) {
+                    // Keep retries on the client that received the first command.
+                    destination.selectedClient = session.destinationID
                     if lastSent != nil, let item = session.nowPlaying, playing(item) {
-                        choose(session, for: tv)
                         playStatus = .sent(name, shuffled: shuffled)
-                        try? await Task.sleep(for: .seconds(5))
+                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
                         await refreshHome()
                         return
                     }
@@ -306,6 +332,7 @@ final class JellyfinStore {
                         } catch {
                             lastError = error
                         }
+                        guard !Task.isCancelled else { return }
                         lastSent = clock.now
                         playStatus = .starting(name, shuffled: shuffled)
                     }
@@ -384,7 +411,6 @@ final class JellyfinStore {
             let previous = server
             server = Keys.loadServer()
             if server != previous {
-                sessions = []
                 resume = []
                 libraries = []
                 Task { await refreshHome() }
@@ -409,7 +435,8 @@ final class JellyfinStore {
 private enum Keys {
     static let enabled = CloudSettings.jellyfinEnabled
     static let server = CloudSettings.jellyfinServer
-    static let targetsKey = "jellyfin.targets.v1"
+    // v1 also saved inferred destinations after playback, so it cannot establish user intent.
+    static let targetsKey = "jellyfin.explicitTargets.v2"
     static let deviceKey = "jellyfin.deviceID"
     static let pinsKey = CloudSettings.jellyfinPins
 
@@ -436,7 +463,7 @@ private enum Keys {
         CloudSettings.set(value.flatMap { CloudSettings.encode($0) }, forKey: server)
     }
 
-    /// TV id → Jellyfin device id of the app running on that TV.
+    /// Server, account, and optional remote TV → client explicitly selected in the picker.
     static var targets: [String: String] {
         get { UserDefaults.standard.dictionary(forKey: targetsKey) as? [String: String] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: targetsKey) }
