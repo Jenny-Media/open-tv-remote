@@ -165,6 +165,8 @@ final class AppModel: TVDriverDelegate {
         if let selected {
             if selected.id != previous.id || selected.token != previous.token || selected.isPaired != previous.isPaired {
                 activate(selected, isRelocation: true)
+            } else if let identity = selected.rokuIdentity, identity != previous.rokuIdentity {
+                (driver as? RokuDriver)?.adoptSavedIdentity(identity)
             }
         } else {
             if current == nil { remoteModes.forget(previous.id) }

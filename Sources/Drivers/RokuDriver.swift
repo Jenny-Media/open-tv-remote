@@ -25,6 +25,7 @@ final class RokuDriver: TVDriver {
     private var base: URL { URL(string: "http://\(device.host):8060")! }
     /// Keypresses must arrive in order, so they go through one serial chain.
     @ObservationIgnored private var queue: Task<Void, Never>?
+    @ObservationIgnored private var deviceInfoTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var availabilityGeneration = 0
     @ObservationIgnored private var needsDeviceInfoRetry = false
@@ -36,22 +37,30 @@ final class RokuDriver: TVDriver {
 
     func connect() {
         generation += 1
+        deviceInfoTask?.cancel()
         needsDeviceInfoRetry = false
         state = .connecting
+        readDeviceInfo(isRetry: false)
+    }
+
+    private func readDeviceInfo(isRetry: Bool) {
         let token = generation
-        Task {
-            let data = await LocalHTTP.get(base.appending(path: "query/device-info"), timeout: 4)
-            guard token == generation else { return }
-            guard let data else {
-                needsDeviceInfoRetry = true
+        let url = base.appending(path: "query/device-info")
+        deviceInfoTask = Task { [weak self] in
+            let data = await LocalHTTP.get(url, timeout: 4)
+            guard let self, token == generation else { return }
+            deviceInfoTask = nil
+            guard let data, let info = RokuDeviceInfo.parse(data),
+                  device.rokuIdentity == nil || info.identity != nil else {
+                needsDeviceInfoRetry = !isRetry && device.rokuIdentity == nil
                 if state == .connecting {
                     state = .failed(String(localized: "Couldn't reach the Roku. Is it on and connected to the same local network?"))
                 }
                 retryDeviceInfoIfReachable()
                 return
             }
-            applyDeviceInfo(data)
-            state = .connected
+            applyDeviceInfo(info)
+            if token == generation, !isRetry || state == .connecting { state = .connected }
         }
     }
 
@@ -59,32 +68,43 @@ final class RokuDriver: TVDriver {
         guard needsDeviceInfoRetry, state == .connected else { return }
         // Consume the retry before starting it so successful commands can keep flowing.
         needsDeviceInfoRetry = false
-        let token = generation
-        let url = base.appending(path: "query/device-info")
-        Task { [weak self] in
-            guard let data = await LocalHTTP.get(url, timeout: 4),
-                  let self, token == generation else { return }
-            applyDeviceInfo(data)
+        readDeviceInfo(isRetry: true)
+    }
+
+    func adoptSavedIdentity(_ identity: TVDevice.RokuIdentity) {
+        let wasUnidentified = device.rokuIdentity == nil
+        device.rokuIdentity = identity
+        if wasUnidentified, state == .connected {
+            if deviceInfoTask != nil { state = .connecting }
+            else { connect() }
         }
     }
 
-    private func applyDeviceInfo(_ data: Data) {
+    private func applyDeviceInfo(_ info: RokuDeviceInfo) {
+        let identity = info.identity
+        if let identity, device.rokuIdentity?.matches(identity) == false {
+            var occupant = device
+            occupant.rokuIdentity = identity
+            disconnect()
+            delegate?.driver(self, didUpdateDevice: occupant)
+            return
+        }
         var capabilities = keyCapabilities
-        if let isTV = XMLText.first("is-tv", in: data).flatMap(Bool.init) {
+        if let isTV = info.fields["is-tv"].flatMap(Bool.init) {
             capabilities.isTV = isTV
         }
-        if let volume = XMLText.first("supports-audio-volume-control", in: data).flatMap(Bool.init) {
+        if let volume = info.fields["supports-audio-volume-control"].flatMap(Bool.init) {
             capabilities.playerVolume = volume
         }
         if capabilities != keyCapabilities {
             keyCapabilities = capabilities
         }
         var updated = device
-        if let name = XMLText.first("user-device-name", in: data) ?? XMLText.first("friendly-device-name", in: data) {
+        if let name = info.fields["user-device-name"] ?? info.fields["friendly-device-name"] {
             updated.name = name
         }
-        updated.model = XMLText.first("model-name", in: data) ?? device.model
-        if let identity = Self.identity(in: data) {
+        updated.model = info.fields["model-name"] ?? device.model
+        if let identity {
             updated.rokuIdentity = identity.preservingMissingFields(from: device.rokuIdentity)
         }
         if updated != device {
@@ -94,8 +114,7 @@ final class RokuDriver: TVDriver {
     }
 
     nonisolated static func identity(in info: Data) -> TVDevice.RokuIdentity? {
-        TVDevice.RokuIdentity(serialNumber: XMLText.first("serial-number", in: info),
-                              deviceID: XMLText.first("device-id", in: info))
+        RokuDeviceInfo.parse(info)?.identity
     }
 
     func pair() { connect() }
@@ -103,6 +122,8 @@ final class RokuDriver: TVDriver {
 
     func disconnect() {
         generation += 1
+        deviceInfoTask?.cancel()
+        deviceInfoTask = nil
         needsDeviceInfoRetry = false
         queue?.cancel()
         state = .idle
@@ -149,6 +170,7 @@ final class RokuDriver: TVDriver {
 
     @discardableResult
     private func enqueue(_ path: String, key: RemoteKey? = nil, request: RemoteInputRequest? = nil) -> Task<Void, Never> {
+        if device.rokuIdentity != nil, state != .connecting, state != .connected { connect() }
         let previous = queue
         let token = generation
         // An active hold can resume, but a queued repeat belongs to the connection it entered on.
@@ -158,6 +180,10 @@ final class RokuDriver: TVDriver {
         let operation = Task { @MainActor [weak self] in
             await previous?.value
             guard let self, !Task.isCancelled, token == self.generation else { return }
+            if self.device.rokuIdentity != nil {
+                await self.deviceInfoTask?.value
+                guard !Task.isCancelled, token == self.generation, self.state == .connected else { return }
+            }
             if let key, self.keyName(key) == nil { return }
             if let repeatAvailability, repeatAvailability != self.availabilityGeneration { return }
             if let request {
@@ -165,6 +191,8 @@ final class RokuDriver: TVDriver {
             }
             let status = await LocalHTTP.post(url, timeout: request == nil ? 3 : 2)
             guard !Task.isCancelled, token == self.generation else { return }
+            // Sync can supply a fingerprint while a command from an unidentified Roku is in flight.
+            guard self.device.rokuIdentity == nil || self.state == .connected else { return }
             switch status {
             case 200?, 202?, 204?:
                 guard request?.isCancelled != true else { return }
@@ -208,6 +236,42 @@ final class RokuDriver: TVDriver {
         case .enter: "Enter"
         case .digit(let n): "Lit_\(n)"
         }
+    }
+}
+
+/// ECP device information consists of fields directly inside the device-info element.
+private final class RokuDeviceInfo: NSObject, XMLParserDelegate {
+    private(set) var fields: [String: String] = [:]
+    private var depth = 0
+    private var text = ""
+    var identity: TVDevice.RokuIdentity? {
+        .init(serialNumber: fields["serial-number"], deviceID: fields["device-id"])
+    }
+
+    static func parse(_ data: Data) -> RokuDeviceInfo? {
+        let info = RokuDeviceInfo()
+        let parser = XMLParser(data: data)
+        parser.delegate = info
+        return parser.parse() && parser.parserError == nil ? info : nil
+    }
+
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                attributes: [String: String] = [:]) {
+        if depth == 0, name != "device-info" { parser.abortParsing(); return }
+        depth += 1
+        if depth == 2 { text = "" }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if depth == 2 { text += string }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+        if depth == 2 {
+            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty { fields[name] = value }
+        }
+        depth -= 1
     }
 }
 

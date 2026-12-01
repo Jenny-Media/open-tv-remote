@@ -48,6 +48,7 @@ struct RemoteDriverTests {
             LocalHTTP.reset()
         }
         if scenario == .alreadySaved {
+            LocalHTTP.deviceInfo = Data("<device-info><serial-number>BEDROOM20</serial-number></device-info>".utf8)
             model.select(candidate.device)
             await waitUntil { model.state == .connected }
         }
@@ -118,6 +119,93 @@ struct RemoteDriverTests {
         }
     }
 
+    enum RokuProbeReply: CaseIterable { case matching, complementary, conflicting, disconnected }
+
+    @Test(arguments: RokuProbeReply.allCases)
+    func savedRokuWaitsForDeviceInfoBeforeDispatchingCommands(_ reply: RokuProbeReply) async {
+        LocalHTTP.reset()
+        LocalHTTP.delaysDeviceInfo = true
+        let model = AppModel()
+        let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.30",
+                             rokuIdentity: .init(serialNumber: "OLD30", deviceID: nil))
+        defer { model.forget(saved); LocalHTTP.reset() }
+        model.select(saved)
+        await waitUntil { LocalHTTP.deviceInfoRequest != nil }
+        model.press(.home)
+        model.type("Z")
+        #expect(model.launch(TVApp(name: "Fixture", launchID: "123")))
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(LocalHTTP.started.isEmpty)
+        // If a premature Home was sent, let it return 200 just as a different Roku would.
+        if LocalHTTP.completions["/keypress/Home"] != nil {
+            LocalHTTP.complete("/keypress/Home")
+            await Task.yield()
+        }
+        #expect(model.state == .connecting)
+        #expect(!model.submitKeyboardDraft("Z"))
+
+        switch reply {
+        case .matching: LocalHTTP.deviceInfo = Data("<device-info><serial-number>OLD30</serial-number></device-info>".utf8)
+        case .complementary: LocalHTTP.deviceInfo = Data("<device-info><device-id>DEVICE30</device-id></device-info>".utf8)
+        case .conflicting: LocalHTTP.deviceInfo = Data("<device-info><serial-number>OTHER</serial-number></device-info>".utf8)
+        case .disconnected: model.sceneDidEnterBackground()
+        }
+        LocalHTTP.completeDeviceInfo()
+        switch reply {
+        case .conflicting, .disconnected:
+            if reply == .conflicting { await waitUntil { model.currentID == nil } }
+            try? await Task.sleep(for: .milliseconds(20))
+            #expect(model.state == .idle)
+            #expect(model.devices == [saved])
+            #expect(LocalHTTP.started.isEmpty)
+        case .matching, .complementary:
+            await waitUntil { model.state == .connected }
+            let expected = ["/keypress/Home", "/keypress/Lit_Z", "/launch/123"]
+            for path in expected {
+                await waitUntil { LocalHTTP.completions[path] != nil }
+                LocalHTTP.complete(path)
+            }
+            #expect(LocalHTTP.started == expected)
+            #expect(model.current?.rokuIdentity == (reply == .complementary
+                ? .init(serialNumber: "OLD30", deviceID: "DEVICE30") : saved.rokuIdentity))
+        }
+        #expect(LocalHTTP.deviceInfoReads == 1)
+    }
+
+    @Test(arguments: [nil, "", "<device-info/>", "<device-info><serial-number>UNKNOWN</serial-number></device-info>",
+                      "<html><serial-number>OLD32</serial-number></html>",
+                      "<device-info><serial-number>OLD32</serial-number>"] as [String?])
+    func savedRokuRetriesAFailedProbeOnlyForNewInput(_ invalidReply: String?) async {
+        LocalHTTP.reset()
+        LocalHTTP.delaysDeviceInfo = true
+        let model = AppModel()
+        let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.32",
+                             rokuIdentity: .init(serialNumber: "OLD32", deviceID: nil))
+        defer { model.forget(saved); LocalHTTP.reset() }
+        model.select(saved)
+        await waitUntil { LocalHTTP.deviceInfoRequest != nil }
+        model.press(.home)
+        if let invalidReply { LocalHTTP.deviceInfo = Data(invalidReply.utf8) }
+        LocalHTTP.completeDeviceInfo(success: invalidReply != nil)
+        await waitUntil { if case .failed = model.state { true } else { false } }
+        #expect(LocalHTTP.started.isEmpty)
+        #expect(!model.submitKeyboardDraft("Z"))
+        model.press(.select)
+        await waitUntil { LocalHTTP.deviceInfoRequest != nil }
+        #expect(LocalHTTP.deviceInfoReads == 2)
+        #expect(LocalHTTP.started.isEmpty)
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>OLD32</serial-number></device-info>".utf8)
+        LocalHTTP.completeDeviceInfo()
+        await waitUntil { LocalHTTP.completions["/keypress/Select"] != nil }
+        LocalHTTP.complete("/keypress/Select")
+        #expect(model.state == .connected)
+        #expect(model.submitKeyboardDraft("Z"))
+        await waitUntil { LocalHTTP.completions["/keypress/Lit_Z"] != nil }
+        LocalHTTP.complete("/keypress/Lit_Z")
+        #expect(LocalHTTP.started == ["/keypress/Select", "/keypress/Lit_Z"])
+        #expect(LocalHTTP.deviceInfoReads == 2)
+    }
+
     @Test func lateRokuDeviceInfoKeepsIdentityLearnedFromCloud() async {
         LocalHTTP.reset()
         LocalHTTP.delaysDeviceInfo = true
@@ -130,15 +218,34 @@ struct RemoteDriverTests {
         }
         model.select(saved)
         await waitUntil { LocalHTTP.deviceInfoRequest != nil }
+        model.press(.home)
+        await waitUntil { LocalHTTP.completions["/keypress/Home"] != nil }
         var shared = saved
         shared.rokuIdentity = TVDevice.RokuIdentity(serialNumber: "SERIAL33", deviceID: nil)
         DeviceStore.shared = [shared]
         NotificationCenter.default.post(name: CloudSettings.didChange, object: nil,
                                         userInfo: ["keys": [CloudSettings.devices]])
         #expect(model.current?.rokuIdentity == shared.rokuIdentity)
+        LocalHTTP.complete("/keypress/Home")
+        model.press(.back)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(LocalHTTP.started == ["/keypress/Home"])
+        #expect(model.state == .connecting)
         LocalHTTP.deviceInfo = Data("<device-info><model-name>Roku player</model-name></device-info>".utf8)
         LocalHTTP.completeDeviceInfo()
+        await waitUntil { if case .failed = model.state { true } else { false } }
+        #expect(LocalHTTP.started == ["/keypress/Home"])
+        #expect(model.current?.rokuIdentity == shared.rokuIdentity)
+
+        model.press(.select)
+        await waitUntil { LocalHTTP.deviceInfoRequest != nil }
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>SERIAL33</serial-number><model-name>Roku player</model-name></device-info>".utf8)
+        LocalHTTP.completeDeviceInfo()
         await waitUntil { model.state == .connected }
+        await waitUntil { LocalHTTP.completions["/keypress/Select"] != nil }
+        LocalHTTP.complete("/keypress/Select")
+        #expect(LocalHTTP.started == ["/keypress/Home", "/keypress/Select"])
+        #expect(LocalHTTP.deviceInfoReads == 2)
         #expect(model.current?.model == "Roku player")
         #expect(model.current?.rokuIdentity == shared.rokuIdentity)
     }
