@@ -26,6 +26,56 @@ struct JellyfinDestinationTests {
         #expect(!noTV.shouldOpenApp(for: nil))
     }
 
+    @Test func missingAutomaticSessionRetriesOnlyOnTheSelectedTV() {
+        let stale = client("Expired", host: livingRoom)
+        let replaced = client("New", host: livingRoom, playing: true)
+        let elsewhere = client("Bedroom", host: bedroom, playing: true)
+        let start = ContinuousClock.now
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
+        let playing: (JellyfinItem) -> Bool = { $0.id == "movie" }
+        #expect(attempt.next(in: [elsewhere, stale], refreshed: true, at: start, playing: playing) == .send(stale))
+        attempt.record(JellyfinAPI.Failure.status(404), for: stale, at: start)
+
+        let poll = start + .seconds(2)
+        #expect(attempt.next(in: [stale, elsewhere], refreshed: true, at: poll, playing: playing) == .wait)
+        let sessions = [stale, elsewhere, replaced]
+        #expect(attempt.next(in: sessions, refreshed: false, at: poll, playing: playing) == .wait)
+        // Even a matching NowPlayingItem cannot confirm a POST rejected by the server.
+        #expect(attempt.next(in: sessions, refreshed: true, at: poll, playing: playing) == .send(replaced))
+        attempt.record(nil, for: replaced, at: poll)
+        #expect(attempt.next(in: sessions, refreshed: true, at: poll, playing: playing) == .confirmed)
+    }
+
+    @Test func missingExplicitSessionWaitsForTheChosenClient() {
+        let stale = client("Expired", host: bedroom, device: "chosen")
+        let other = client("Living room", host: livingRoom)
+        let renewed = client("New", host: bedroom, device: "chosen")
+        let start = ContinuousClock.now
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: stale.destinationID))
+        #expect(attempt.next(in: [other, stale], refreshed: true, at: start) { _ in false } == .send(stale))
+        attempt.record(JellyfinAPI.Failure.status(404), for: stale, at: start)
+        #expect(attempt.next(in: [stale, other], refreshed: true, at: start) { _ in false } == .wait)
+        #expect(attempt.next(in: [stale, other, renewed], refreshed: true, at: start) { _ in false } == .send(renewed))
+    }
+
+    @Test(arguments: [nil, .unreachable, .status(500)] as [JellyfinAPI.Failure?])
+    func possibleDeliveryKeepsTheClientAndResendInterval(_ response: JellyfinAPI.Failure?) {
+        let first = client("Original", host: livingRoom, device: "player")
+        let other = client("Other", host: livingRoom, playing: true)
+        let elsewhere = client("Moved", host: bedroom, device: "player")
+        let renewed = client("Renewed", host: livingRoom, device: "player")
+        let start = ContinuousClock.now
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
+        attempt.record(response, for: first, at: start)
+        #expect(attempt.next(in: [other, first], refreshed: true, at: start + .seconds(2)) { _ in true } == .wait)
+        let later = start + .seconds(9)
+        #expect(attempt.next(in: [other, elsewhere], refreshed: true, at: later) { _ in true } == .wait)
+        #expect(attempt.next(in: [other, first], refreshed: true, at: later) { _ in true } == .send(first))
+        attempt.record(JellyfinAPI.Failure.status(404), for: first, at: later)
+        #expect(attempt.next(in: [first, other], refreshed: true, at: later) { _ in true } == .wait)
+        #expect(attempt.next(in: [first, other, renewed], refreshed: true, at: later) { _ in true } == .send(renewed))
+    }
+
     @Test func chosenRoomWinsAndNeverOpensTheOtherTV() {
         let local = client("Living Room", host: livingRoom, playing: true)
         let chosen = client("Bedroom", host: bedroom, device: "bedroom-client")

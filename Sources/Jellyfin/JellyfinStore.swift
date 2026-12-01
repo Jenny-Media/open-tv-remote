@@ -222,11 +222,13 @@ final class JellyfinStore {
 
     // MARK: Playing on the TV
 
-    func refreshSessions() async {
+    @discardableResult
+    func refreshSessions() async -> Bool {
         guard let api, let server, let fresh = try? await api.sessions(user: server.userID),
-              !Task.isCancelled, self.server == server else { return }
+              !Task.isCancelled, self.server == server else { return false }
         sessions = fresh
         selectedTargets.observe(fresh, server: server.id, user: server.userID)
+        return true
     }
 
     func destination(for tv: TVDevice?) -> JellyfinDestination {
@@ -310,7 +312,7 @@ final class JellyfinStore {
             defer { if launchID == id { launchID = nil } }
             await refreshSessions()
             guard !Task.isCancelled else { return }
-            var destination = destination(for: tv)
+            let destination = destination(for: tv)
             let session = destination.session(in: sessions)
             let preparation = destination.prepare(for: session, on: tv) { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
@@ -331,39 +333,37 @@ final class JellyfinStore {
             }
             let clock = ContinuousClock()
             let deadline = clock.now + .seconds(45)
-            var lastSent: ContinuousClock.Instant?
+            var playback = JellyfinPlaybackAttempt(destination: destination)
             var lastError: Error?
             while clock.now < deadline, !Task.isCancelled {
-                await refreshSessions()
+                let refreshed = await refreshSessions()
                 guard !Task.isCancelled else { return }
-                if let session = destination.session(in: sessions) {
-                    // Keep retries on the client that received the first command.
-                    destination.selectedClient = session.destinationID
-                    if lastSent != nil, let item = session.nowPlaying, playing(item) {
-                        launchID = nil
-                        playStatus = .sent(name, shuffled: shuffled)
-                        do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                        await refreshHome()
-                        return
+                switch playback.next(in: sessions, refreshed: refreshed, at: clock.now, playing: playing) {
+                case .wait:
+                    break
+                case .confirmed:
+                    launchID = nil
+                    playStatus = .sent(name, shuffled: shuffled)
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    await refreshHome()
+                    return
+                case .send(let session):
+                    do {
+                        try await command(api, session.id)
+                        lastError = nil
+                    } catch {
+                        lastError = error
                     }
-                    if lastSent.map({ clock.now - $0 > .seconds(8) }) ?? true {
-                        do {
-                            try await command(api, session.id)
-                            lastError = nil
-                        } catch {
-                            lastError = error
-                        }
-                        guard !Task.isCancelled else { return }
-                        lastSent = clock.now
-                        playStatus = .starting(name, shuffled: shuffled)
-                    }
+                    guard !Task.isCancelled else { return }
+                    playback.record(lastError, for: session, at: clock.now)
+                    playStatus = .starting(name, shuffled: shuffled)
                 }
                 try? await Task.sleep(for: .seconds(1.5))
             }
             guard !Task.isCancelled else { return }
             if let lastError {
                 playStatus = .failed(lastError.localizedDescription)
-            } else if lastSent == nil {
+            } else if !playback.mayHaveStarted {
                 playStatus = .failed(String(localized: "Jellyfin didn't show up on the TV. Make sure it's installed and signed in."))
             } else if shuffled {
                 playStatus = .failed(String(localized: "Shuffle failed for \(name). Open Jellyfin on the TV, then try again."))

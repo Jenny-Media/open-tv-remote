@@ -3,7 +3,7 @@ import Foundation
 /// A picker choice belongs to a Jellyfin client. Automatic selection belongs to the selected TV.
 struct JellyfinDestination {
     let tvHost: String?
-    var selectedClient: String?
+    let selectedClient: String?
     var selectedOnTV = false
 
     func session(in sessions: [JellyfinSession]) -> JellyfinSession? {
@@ -31,6 +31,46 @@ struct JellyfinDestination {
             if session == nil { return .needsPairing(tv.name) }
         }
         return session == nil ? .needsSession : .ready
+    }
+}
+
+struct JellyfinPlaybackAttempt {
+    enum Action: Equatable {
+        case wait, confirmed
+        case send(JellyfinSession)
+    }
+
+    let destination: JellyfinDestination
+    private var rejectedSessionIDs = Set<String>()
+    private var lastDelivery: (client: String, time: ContinuousClock.Instant)?
+
+    init(destination: JellyfinDestination) {
+        self.destination = destination
+    }
+
+    var mayHaveStarted: Bool { lastDelivery != nil }
+
+    func next(in sessions: [JellyfinSession], refreshed: Bool, at now: ContinuousClock.Instant,
+              playing: (JellyfinItem) -> Bool) -> Action {
+        guard refreshed || rejectedSessionIDs.isEmpty else { return .wait }
+        let candidates = sessions.filter { session in
+            !rejectedSessionIDs.contains(session.id) && (lastDelivery == nil || lastDelivery?.client == session.destinationID)
+        }
+        guard let session = destination.session(in: candidates) else { return .wait }
+        if let lastDelivery {
+            if let item = session.nowPlaying, playing(item) { return .confirmed }
+            if now - lastDelivery.time <= .seconds(8) { return .wait }
+        }
+        return .send(session)
+    }
+
+    mutating func record(_ error: Error?, for session: JellyfinSession, at now: ContinuousClock.Instant) {
+        if let failure = error as? JellyfinAPI.Failure, case .status(404) = failure {
+            rejectedSessionIDs.insert(session.id)
+        } else {
+            // A lost response can still mean the player received Play (or Shuffle).
+            lastDelivery = (session.destinationID, now)
+        }
     }
 }
 
