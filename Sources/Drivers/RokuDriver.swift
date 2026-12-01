@@ -125,8 +125,8 @@ final class RokuDriver: TVDriver {
         return true
     }
 
-    func launch(_ app: TVApp) {
-        enqueue("launch/\(app.launchID)")
+    func launch(_ launch: TVAppLaunch) {
+        enqueue("launch/\(launch.app.launchID)", isCurrent: launch.isCurrent)
     }
 
     func installedApps() async -> [TVApp]? {
@@ -137,7 +137,8 @@ final class RokuDriver: TVDriver {
     }
 
     @discardableResult
-    private func enqueue(_ path: String, key: RemoteKey? = nil, request: RemoteInputRequest? = nil) -> Task<Void, Never> {
+    private func enqueue(_ path: String, key: RemoteKey? = nil, request: RemoteInputRequest? = nil,
+                         isCurrent: @escaping @MainActor () -> Bool = { true }) -> Task<Void, Never> {
         let previous = queue
         let token = generation
         // An active hold can resume, but a queued repeat belongs to the connection it entered on.
@@ -146,7 +147,7 @@ final class RokuDriver: TVDriver {
         let url = URL(string: base.absoluteString + "/" + path)!
         let operation = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self, !Task.isCancelled, token == self.generation else { return }
+            guard let self, !Task.isCancelled, token == self.generation, isCurrent() else { return }
             if let key, self.keyName(key) == nil { return }
             if let repeatAvailability, repeatAvailability != self.availabilityGeneration { return }
             if let request {

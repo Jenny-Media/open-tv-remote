@@ -14,7 +14,7 @@ final class SamsungDriver: TVDriver {
     private var playing = true
     /// Keys pressed while (re)connecting, sent once the TV lets us in.
     private var pendingKeys: [String] = []
-    private var pendingLaunch: TVApp?
+    private var pendingLaunch: TVAppLaunch?
     private var appsContinuation: CheckedContinuation<[TVApp]?, Never>?
     private var appsRequest = 0
     /// Reconnect attempts left after sending a Wake-on-LAN packet.
@@ -254,10 +254,11 @@ final class SamsungDriver: TVDriver {
         return true
     }
 
-    func launch(_ app: TVApp) {
+    func launch(_ launch: TVAppLaunch) {
+        guard launch.isCurrent() else { return }
         guard state == .connected else {
             guard device.token != nil else { return }
-            pendingLaunch = app
+            pendingLaunch = launch
             if socket == nil { open(prompting: false) }
             return
         }
@@ -266,7 +267,7 @@ final class SamsungDriver: TVDriver {
             "params": [
                 "event": "ed.apps.launch",
                 "to": "host",
-                "data": ["appId": app.launchID, "action_type": app.extra ?? "DEEP_LINK"],
+                "data": ["appId": launch.app.launchID, "action_type": launch.app.extra ?? "DEEP_LINK"],
             ],
         ])
     }

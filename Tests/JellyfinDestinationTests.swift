@@ -56,4 +56,121 @@ struct JellyfinDestinationTests {
         #expect(explicit.session(in: [idle, playing]) == idle)
         #expect(explicit.shouldOpenApp(for: idle))
     }
+
+    @Test func previouslyChosenTVCanOpenAfterItsSessionExpires() {
+        let tv = TVDevice(name: "Living Room", brand: .lg, host: livingRoom)
+        let prior = client("Old", host: livingRoom, device: "webos")
+        let chosen = JellyfinDestination(tvHost: tv.host, selectedClient: prior.destinationID, selectedOnTV: true)
+        #expect(chosen.prepare(for: nil, on: tv) { $0.id == tv.id } == .openingApp)
+        #expect(chosen.prepare(for: nil, on: tv) { _ in false } == .needsPairing(tv.name))
+        let other = client("Browser", host: livingRoom, device: "other")
+        #expect(chosen.session(in: [other]) == nil)
+        let reopened = client("New", host: livingRoom, device: "webos")
+        #expect(chosen.session(in: [other, reopened]) == reopened)
+
+        let remote = JellyfinDestination(tvHost: tv.host, selectedClient: prior.destinationID)
+        #expect(remote.prepare(for: nil, on: tv) { _ in Issue.record("Opened another TV"); return true } == .needsSession)
+    }
+
+    @Test func idleAdvertisedPlayerWorksWhenNativeLaunchIsUnavailable() {
+        let tv = TVDevice(name: "Living Room", brand: .lg, host: livingRoom)
+        let idle = client("Living Room", host: livingRoom, device: "webos")
+        let chosen = JellyfinDestination(tvHost: tv.host, selectedClient: idle.destinationID, selectedOnTV: true)
+        #expect(chosen.prepare(for: idle, on: tv) { _ in false } == .ready)
+        #expect(chosen.prepare(for: idle, on: tv) { _ in nil } == .ready)
+        let elsewhere = client("Living Room", host: bedroom, device: "webos")
+        #expect(chosen.prepare(for: elsewhere, on: tv) { _ in Issue.record("Opened another TV"); return true } == .ready)
+    }
+
+    @Test func explicitChoicesSurviveRelaunchRelocationAndForgetAcrossAccounts() {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let tv = TVDevice(name: "Living Room", brand: .lg, host: livingRoom)
+        let newID = "lg@192.0.2.30"
+        let local = JellyfinTargetPreferences.Choice(clientID: "device:local", onSelectedTV: true)
+        let remote = JellyfinTargetPreferences.Choice(clientID: "device:remote", onSelectedTV: false)
+        var prefs = JellyfinTargetPreferences(defaults: defaults)
+        prefs["server", "a", tv.id] = remote
+        prefs["server", "b", tv.id] = local
+        prefs["second", "a", tv.id] = local
+        prefs["server", "a", nil] = local
+        prefs["server", "a", "unrelated"] = remote
+        prefs["stale", "a", newID] = remote
+        prefs.save(to: defaults)
+
+        prefs = JellyfinTargetPreferences(defaults: defaults)
+        prefs.reconcileTVs(removing: [tv.id], moving: [tv.id: newID])
+        #expect(prefs["server", "a", newID] == remote)
+        #expect(prefs["server", "b", newID] == local)
+        #expect(prefs["second", "a", newID] == local)
+        #expect(prefs["stale", "a", newID] == nil)
+        #expect(prefs["server", "a", tv.id] == nil)
+        prefs.reconcileTVs(removing: [newID], moving: [:])
+        prefs.save(to: defaults)
+        let restored = JellyfinTargetPreferences(defaults: defaults)
+        #expect(restored["server", "a", newID] == nil)
+        #expect(restored["server", "b", newID] == nil)
+        #expect(restored["second", "a", newID] == nil)
+        #expect(restored["server", "a", nil] == local)
+        #expect(restored["server", "a", "unrelated"] == remote)
+    }
+
+    @Test @MainActor func cloudMovesAnUnselectedTVAndRemovesAForgottenTV() {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let selected = TVDevice(name: "Living Room", brand: .lg, host: livingRoom)
+        let other = TVDevice(name: "Bedroom", brand: .roku, host: bedroom)
+        let forgotten = TVDevice(name: "Den", brand: .androidTV, host: "192.0.2.35")
+        var moved = other
+        moved.host = "192.0.2.30"
+        let local = [selected, other, forgotten]
+        let choice = JellyfinTargetPreferences.Choice(clientID: "device:chosen", onSelectedTV: false)
+        var prefs = JellyfinTargetPreferences(defaults: defaults)
+        prefs["server", "user", other.id] = choice
+        prefs["server", "user", forgotten.id] = choice
+        var moves: [String: String] = [:]
+        let adopted = TVDeviceSync.merge([selected, moved], preserving: local, modes: RemoteModePreferences(defaults: defaults)) {
+            moves[$0] = $1
+        }
+        let removed = Set(local.map(\.id)).subtracting(adopted.map(\.id))
+        prefs.reconcileTVs(removing: removed, moving: moves)
+        #expect(prefs["server", "user", moved.id] == choice)
+        #expect(prefs["server", "user", other.id] == nil)
+        #expect(prefs["server", "user", forgotten.id] == nil)
+        #expect(prefs["server", "user", selected.id] == nil)
+    }
+
+    @Test func oldExplicitChoicesLearnTheirLocationOnlyFromTheirOwnClient() {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = "https://example.invalid/jellyfin"
+        let tv = TVDevice(name: "Living Room", brand: .lg, host: livingRoom)
+        let local = client("Live", host: livingRoom, device: "player")
+        defaults.set([server + "/account/" + tv.id: local.destinationID], forKey: "jellyfin.explicitTargets.v2")
+        defaults.set([tv.id: "inferred"], forKey: "jellyfin.targets.v1")
+        var prefs = JellyfinTargetPreferences(defaults: defaults)
+        #expect(prefs[server, "account", tv.id]?.clientID == local.destinationID)
+        #expect(prefs[server, "account", tv.id]?.onSelectedTV == nil)
+        prefs.observe([local], server: server, user: "other")
+        prefs.observe([client("Other", host: livingRoom)], server: server, user: "account")
+        #expect(prefs[server, "account", tv.id]?.onSelectedTV == nil)
+        prefs.observe([local], server: server, user: "account")
+        #expect(prefs[server, "account", tv.id]?.onSelectedTV == true)
+        let moved = TVDevice(name: tv.name, brand: tv.brand, host: "192.0.2.30")
+        prefs.reconcileTVs(removing: [], moving: [tv.id: moved.id])
+        prefs.observe([local], server: server, user: "account") // Old address remains listed until expiry.
+        prefs.observe([], server: server, user: "account")
+        let saved = prefs[server, "account", moved.id]
+        let restored = JellyfinDestination(tvHost: moved.host, selectedClient: saved?.clientID, selectedOnTV: saved?.onSelectedTV == true)
+        #expect(saved?.clientID == local.destinationID)
+        #expect(restored.prepare(for: nil, on: moved) { $0.id == moved.id } == .openingApp)
+        prefs[server, "account", moved.id] = nil
+        prefs.save(to: defaults)
+        let cleared = JellyfinTargetPreferences(defaults: defaults)
+        #expect(cleared[server, "account", moved.id] == nil)
+        #expect(cleared[server, "account", tv.id] == nil)
+    }
 }

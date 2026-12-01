@@ -158,7 +158,10 @@ final class AppModel: TVDriverDelegate {
         guard let shared = DeviceStore.loadShared() else { return }
         let mine = devices
         let previous = current
-        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes)
+        var moves: [String: String] = [:]
+        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes) { moves[$0] = $1 }
+        let removed = Set(mine.map(\.id)).subtracting(devices.map(\.id))
+        jellyfin.reconcileTVs(removing: removed, moving: moves)
         DeviceStore.save(devices)
         guard let previous, current == nil else { return }
         if let moved = devices.first(where: { $0.brand == previous.brand && $0.name == previous.name }) {
@@ -184,6 +187,7 @@ final class AppModel: TVDriverDelegate {
 
     func forget(_ device: TVDevice) {
         remoteModes.forget(device.id)
+        jellyfin.reconcileTVs(removing: [device.id])
         devices.removeAll { $0.id == device.id }
         DeviceStore.save(devices)
         if device.id == currentID {
@@ -392,6 +396,7 @@ final class AppModel: TVDriverDelegate {
         }
         DeviceStore.save(devices)
         remoteModes.move(from: device.id, to: moved.id)
+        jellyfin.reconcileTVs(moving: [device.id: moved.id])
         activate(moved, isRelocation: true)
     }
 
@@ -632,13 +637,13 @@ final class AppModel: TVDriverDelegate {
 
     /// Returns false when there's no paired TV to send it to.
     @discardableResult
-    func launch(_ app: TVApp) -> Bool {
-        guard let driver, current?.hasCredentials == true else { return false }
+    func launch(_ app: TVApp, isCurrent: @escaping @MainActor () -> Bool = { true }) -> Bool {
+        guard isCurrent(), let driver, current?.hasCredentials == true else { return false }
         if isConnectionPaused { reconnect() }
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
-        driver.launch(app)
+        driver.launch(TVAppLaunch(app: app, isCurrent: isCurrent))
         return true
     }
 

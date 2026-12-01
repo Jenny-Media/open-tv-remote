@@ -1,7 +1,10 @@
+import Foundation
+
 /// A picker choice belongs to a Jellyfin client. Automatic selection belongs to the selected TV.
 struct JellyfinDestination {
     let tvHost: String?
     var selectedClient: String?
+    var selectedOnTV = false
 
     func session(in sessions: [JellyfinSession]) -> JellyfinSession? {
         if let selectedClient { return sessions.first { $0.destinationID == selectedClient } }
@@ -12,10 +15,86 @@ struct JellyfinDestination {
 
     func shouldOpenApp(for session: JellyfinSession?) -> Bool {
         guard let tvHost, session?.nowPlaying == nil else { return false }
-        return selectedClient == nil || session?.isAt(tvHost) == true
+        if let session { return session.isAt(tvHost) }
+        return selectedClient == nil || selectedOnTV
+    }
+
+    enum Preparation: Equatable {
+        case ready, openingApp, needsSession
+        case needsPairing(String)
+    }
+
+    /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
+    func prepare(for session: JellyfinSession?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
+        if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
+            if opened { return .openingApp }
+            if session == nil { return .needsPairing(tv.name) }
+        }
+        return session == nil ? .needsSession : .ready
     }
 }
 
 extension JellyfinSession {
     var destinationID: String { deviceID.map { "device:" + $0 } ?? "session:" + id }
+}
+
+/// Each TV has independent choices for the Jellyfin accounts used on this remote.
+struct JellyfinTargetPreferences: Equatable {
+    struct Choice: Codable, Equatable {
+        let clientID: String
+        let onSelectedTV: Bool?
+    }
+
+    private var choices: [String: [String: Choice]]
+    private static let key = "jellyfin.explicitTargets.v3"
+
+    init(defaults: UserDefaults = .standard) {
+        if let data = defaults.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode([String: [String: Choice]].self, from: data) {
+            choices = saved
+            return
+        }
+        choices = [:]
+        // v2 held explicit client IDs but did not record whether that client was on the TV.
+        // v1 also held inferred destinations and cannot establish a picker choice.
+        let legacy = defaults.dictionary(forKey: "jellyfin.explicitTargets.v2") as? [String: String] ?? [:]
+        for (key, clientID) in legacy {
+            guard let slash = key.lastIndex(of: "/") else { continue }
+            let account = String(key[..<slash])
+            let tvID = String(key[key.index(after: slash)...])
+            choices[tvID, default: [:]][account] = Choice(clientID: clientID, onSelectedTV: nil)
+        }
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(choices), forKey: Self.key)
+    }
+
+    subscript(server: String, user: String, tvID: String?) -> Choice? {
+        get { choices[tvID ?? ""]?[server + "/" + user] }
+        set {
+            let key = tvID ?? ""
+            choices[key, default: [:]][server + "/" + user] = newValue
+            if choices[key]?.isEmpty == true { choices.removeValue(forKey: key) }
+        }
+    }
+
+    mutating func observe(_ sessions: [JellyfinSession], server: String, user: String) {
+        let account = server + "/" + user
+        for (tvID, accounts) in choices {
+            // Only enrich an older choice. A backgrounded TV can keep reporting its pre-move address.
+            guard let choice = accounts[account], choice.onSelectedTV == nil,
+                  let at = tvID.firstIndex(of: "@"),
+                  let session = sessions.first(where: { $0.destinationID == choice.clientID }),
+                  session.isAt(String(tvID[tvID.index(after: at)...])) else { continue }
+            choices[tvID]?[account] = Choice(clientID: choice.clientID, onSelectedTV: true)
+        }
+    }
+
+    /// Read all moves from the same snapshot so an address reused in the same sync cannot inherit a choice.
+    mutating func reconcileTVs(removing removed: Set<String>, moving moves: [String: String]) {
+        let prior = choices
+        for id in removed.union(moves.keys).union(moves.values) { choices.removeValue(forKey: id) }
+        for (old, new) in moves { choices[new] = prior[old] }
+    }
 }

@@ -81,8 +81,10 @@ final class JellyfinStore {
     private(set) var sessions: [JellyfinSession] = []
     private(set) var playStatus: PlayStatus = .idle
     private var attempt: Task<Void, Never>?
-    private var selectedTargets = Keys.targets {
-        didSet { Keys.targets = selectedTargets }
+    typealias Launch = @MainActor (TVApp, @escaping @MainActor () -> Bool) -> Bool
+    @ObservationIgnored private var launchID: UUID?
+    private var selectedTargets = JellyfinTargetPreferences() {
+        didSet { if selectedTargets != oldValue { selectedTargets.save() } }
     }
     /// Rows on the remote screen.
     private(set) var resume: [JellyfinItem] = []
@@ -224,14 +226,13 @@ final class JellyfinStore {
         guard let api, let server, let fresh = try? await api.sessions(user: server.userID),
               !Task.isCancelled, self.server == server else { return }
         sessions = fresh
-    }
-
-    private func targetKey(for tv: TVDevice?) -> String? {
-        server.map { "\($0.id)/\($0.userID)/\(tv?.id ?? "")" }
+        selectedTargets.observe(fresh, server: server.id, user: server.userID)
     }
 
     func destination(for tv: TVDevice?) -> JellyfinDestination {
-        JellyfinDestination(tvHost: tv?.host, selectedClient: targetKey(for: tv).flatMap { selectedTargets[$0] })
+        let choice = server.flatMap { selectedTargets[$0.id, $0.userID, tv?.id] }
+        return JellyfinDestination(tvHost: tv?.host, selectedClient: choice?.clientID,
+                                   selectedOnTV: choice?.onSelectedTV == true)
     }
 
     func target(for tv: TVDevice?) -> JellyfinSession? {
@@ -239,26 +240,36 @@ final class JellyfinStore {
     }
 
     func choose(_ session: JellyfinSession?, for tv: TVDevice?) {
-        guard let key = targetKey(for: tv), selectedTargets[key] != session?.destinationID else { return }
+        guard let server else { return }
+        let choice = session.map { session in
+            JellyfinTargetPreferences.Choice(clientID: session.destinationID, onSelectedTV: tv.map { session.isAt($0.host) } ?? false)
+        }
+        guard selectedTargets[server.id, server.userID, tv?.id] != choice else { return }
         cancelPlayback()
-        selectedTargets[key] = session?.destinationID
+        selectedTargets[server.id, server.userID, tv?.id] = choice
+    }
+
+    func reconcileTVs(removing removed: Set<String> = [], moving moves: [String: String] = [:]) {
+        guard !removed.isEmpty || !moves.isEmpty else { return }
+        selectedTargets.reconcileTVs(removing: removed, moving: moves)
     }
 
     func cancelPlayback() {
+        launchID = nil
         attempt?.cancel()
         attempt = nil
         playStatus = .idle
     }
 
     /// Plays an item on the TV's Jellyfin app, opening the app first if it isn't running.
-    func play(_ item: JellyfinItem, resume: Bool, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool) {
+    func play(_ item: JellyfinItem, resume: Bool, on tv: TVDevice?, launch: @escaping Launch) {
         perform(item.name, on: tv, launch: launch, playing: { $0.id == item.id }) { api, session in
             try await api.play([item.id], on: session, startTicks: resume ? item.resumeTicks : nil)
         }
     }
 
     /// Plays the next unwatched episode of a series, resuming it if it was started.
-    func playNext(in series: JellyfinItem, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool) {
+    func playNext(in series: JellyfinItem, on tv: TVDevice?, launch: @escaping Launch) {
         guard let api, let user = server?.userID else { return }
         cancelPlayback()
         attempt = Task {
@@ -275,7 +286,7 @@ final class JellyfinStore {
         }
     }
 
-    func shuffle(_ series: JellyfinItem, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool) {
+    func shuffle(_ series: JellyfinItem, on tv: TVDevice?, launch: @escaping Launch) {
         perform(series.name, on: tv, launch: launch, shuffled: true, playing: { $0.seriesID == series.id }) { api, session in
             try await api.play([series.id], on: session, command: .shuffle)
         }
@@ -286,26 +297,35 @@ final class JellyfinStore {
     /// The app only takes play commands while it's in front, and the server keeps listing it for a
     /// while after it's backgrounded, so a listed session proves nothing. Opening the app while it's
     /// playing drops it back to its home screen, so only open it when nothing is playing.
-    private func perform(_ name: String, on tv: TVDevice?, launch: @escaping (TVApp) -> Bool,
+    private func perform(_ name: String, on tv: TVDevice?, launch: @escaping Launch,
                          shuffled: Bool = false,
                          playing: @escaping (JellyfinItem) -> Bool,
                          command: @escaping (JellyfinAPI, String) async throws -> Void) {
         guard let api else { return }
         cancelPlayback()
-        var destination = destination(for: tv)
+        let id = UUID()
+        launchID = id
+        let isCurrent: @MainActor () -> Bool = { [weak self] in self?.launchID == id }
         attempt = Task {
+            defer { if launchID == id { launchID = nil } }
             await refreshSessions()
             guard !Task.isCancelled else { return }
+            var destination = destination(for: tv)
             let session = destination.session(in: sessions)
-            let app = tv.flatMap { Self.launchApp(for: $0.brand) }
-            if destination.shouldOpenApp(for: session), let tv, let app {
-                guard launch(app) else {
-                    playStatus = .failed(String(localized: "\(tv.name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself."))
-                    return
-                }
+            let preparation = destination.prepare(for: session, on: tv) { tv in
+                guard let app = Self.launchApp(for: tv.brand) else { return nil }
+                return launch(app, isCurrent)
+            }
+            switch preparation {
+            case .ready:
+                break
+            case .openingApp:
                 playStatus = .openingApp
-                try? await Task.sleep(for: .seconds(4))
-            } else if session == nil {
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            case .needsPairing(let name):
+                playStatus = .failed(String(localized: "\(name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself."))
+                return
+            case .needsSession:
                 playStatus = .failed(String(localized: "Open Jellyfin on the device you want to use, then choose it on the Watch tab."))
                 return
             }
@@ -320,6 +340,7 @@ final class JellyfinStore {
                     // Keep retries on the client that received the first command.
                     destination.selectedClient = session.destinationID
                     if lastSent != nil, let item = session.nowPlaying, playing(item) {
+                        launchID = nil
                         playStatus = .sent(name, shuffled: shuffled)
                         do { try await Task.sleep(for: .seconds(5)) } catch { return }
                         await refreshHome()
@@ -435,8 +456,6 @@ final class JellyfinStore {
 private enum Keys {
     static let enabled = CloudSettings.jellyfinEnabled
     static let server = CloudSettings.jellyfinServer
-    // v1 also saved inferred destinations after playback, so it cannot establish user intent.
-    static let targetsKey = "jellyfin.explicitTargets.v2"
     static let deviceKey = "jellyfin.deviceID"
     static let pinsKey = CloudSettings.jellyfinPins
 
@@ -461,12 +480,6 @@ private enum Keys {
 
     static func saveServer(_ value: JellyfinStore.Server?) {
         CloudSettings.set(value.flatMap { CloudSettings.encode($0) }, forKey: server)
-    }
-
-    /// Server, account, and optional remote TV → client explicitly selected in the picker.
-    static var targets: [String: String] {
-        get { UserDefaults.standard.dictionary(forKey: targetsKey) as? [String: String] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: targetsKey) }
     }
 }
 

@@ -58,6 +58,12 @@ struct TVApp: Identifiable, Hashable, Sendable {
     var extra: String?
 }
 
+/// A queued app launch stays valid only while its original destination is selected.
+struct TVAppLaunch {
+    let app: TVApp
+    let isCurrent: @MainActor () -> Bool
+}
+
 @MainActor
 protocol TVDriverDelegate: AnyObject {
     func driver(_ driver: TVDriver, didChangeState state: ConnectionState)
@@ -95,12 +101,15 @@ protocol TVDriver: AnyObject {
     func sendText(_ text: String) -> Bool
     /// Whether text sent a piece at a time is appended on the TV, so the keyboard pad can type live.
     var typesLive: Bool { get }
-    func launch(_ app: TVApp)
+    func launch(_ request: TVAppLaunch)
     /// Apps installed on the TV, or nil if the protocol can't list them.
     func installedApps() async -> [TVApp]?
 }
 
 extension TVDriver {
+    func launch(_ app: TVApp) {
+        launch(TVAppLaunch(app: app, isCurrent: { true }))
+    }
     var supportsCursor: Bool { false }
     func sendCursor(_ command: CursorCommand, request: RemoteInputRequest) async -> Bool { false }
     var typesLive: Bool { true }
