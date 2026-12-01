@@ -4,6 +4,13 @@ struct DevicesSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var showingManual = false
+    @State private var replacement: Replacement?
+
+    private struct Replacement: Identifiable {
+        let saved: TVDevice
+        let discovered: TVDevice
+        var id: String { saved.id }
+    }
 
     var body: some View {
         NavigationStack {
@@ -24,8 +31,7 @@ struct DevicesSheet: View {
                     Section("Your TVs") {
                         ForEach(model.devices) { device in
                             Button {
-                                model.select(device)
-                                dismiss()
+                                if model.select(device) { dismiss() }
                             } label: {
                                 DeviceRow(name: device.name, brand: device.brand, host: device.host,
                                           isCurrent: device.id == model.currentID,
@@ -65,12 +71,14 @@ struct DevicesSheet: View {
                 }
 
                 Section {
-                    let saved = Set(model.devices.map(\.id))
-                    let fresh = model.discovery.found.filter { !saved.contains($0.id) }
+                    let fresh = model.discovery.found.filter { model.showsDiscoveredTV($0.device) }
                     ForEach(fresh) { tv in
                         Button {
-                            model.select(tv.device)
-                            dismiss()
+                            if let saved = model.devices.first(where: { $0.id == tv.id }) {
+                                replacement = Replacement(saved: saved, discovered: tv.device)
+                            } else if model.select(tv.device) {
+                                dismiss()
+                            }
                         } label: {
                             DeviceRow(name: tv.name, brand: tv.brand, host: tv.host, isCurrent: false,
                                       setupHint: tv.brand.pairingExplanation)
@@ -110,9 +118,15 @@ struct DevicesSheet: View {
             }
             .sheet(isPresented: $showingManual) {
                 ManualAddSheet { device in
-                    model.select(device)
-                    dismiss()
+                    if model.select(device) { dismiss() }
                 }
+            }
+            .alert(item: $replacement) { choice in
+                Alert(title: Text("Replace saved TV?"),
+                      message: Text("A different TV is using this address. Replacing the saved TV removes its pairing and remote mode."),
+                      primaryButton: .destructive(Text("Replace")) {
+                          if model.select(choice.discovered, replacing: choice.saved) { dismiss() }
+                      }, secondaryButton: .cancel())
             }
         }
         .onAppear { model.discovery.start() }

@@ -41,3 +41,6 @@ jobs:
       - name: Build dev harness
         if: matrix.platform == 'macOS'
         run: CODESIGN_IDENTITY=- Tools/harness/build.sh
+      - name: Run offline tests
+        if: matrix.platform == 'macOS'
+        run: sh Tools/test-joystick.sh

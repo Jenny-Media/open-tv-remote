@@ -17,6 +17,7 @@ final class SamsungDriver: TVDriver {
     private var pendingLaunch: TVApp?
     private var appsContinuation: CheckedContinuation<[TVApp]?, Never>?
     private var appsRequest = 0
+    private(set) var powerCheck: Task<Void, Never>?
     /// Reconnect attempts left after sending a Wake-on-LAN packet.
     private var wakeAttempts = 0
 
@@ -36,6 +37,8 @@ final class SamsungDriver: TVDriver {
     func submitPairingCode(_ code: String) {}
 
     func disconnect() {
+        powerCheck?.cancel()
+        powerCheck = nil
         socket?.close()
         socket = nil
         pendingKeys = []
@@ -173,10 +176,11 @@ final class SamsungDriver: TVDriver {
     /// Holding power for a few seconds turns the TV fully off. On The Frame a short press
     /// only toggles Art Mode.
     private func holdPower() {
-        guard state == .connected else { return }
+        guard state == .connected, let socket else { return }
         sendKey("KEY_POWER", cmd: "Press")
         Task {
             try? await Task.sleep(for: .seconds(3))
+            guard self.socket === socket else { return }
             sendKey("KEY_POWER", cmd: "Release")
         }
     }
@@ -185,8 +189,15 @@ final class SamsungDriver: TVDriver {
     /// so reconnect and send power as usual. If it's asleep, wake it with Wake-on-LAN instead;
     /// sending KEY_POWER after waking it would switch it straight back off.
     private func powerOnOrQueue() {
-        Task {
-            if await isAwake() {
+        guard powerCheck == nil else { return }
+        powerCheck = Task {
+            guard !Task.isCancelled else { return }
+            let awake = await isAwake()
+            guard !Task.isCancelled else { return }
+            powerCheck = nil
+            if state == .connected {
+                sendKey("KEY_POWER")
+            } else if awake {
                 if pendingKeys.count < 10 { pendingKeys.append("KEY_POWER") }
                 if socket == nil { open(prompting: false) }
             } else {
@@ -196,7 +207,7 @@ final class SamsungDriver: TVDriver {
     }
 
     private func wake() {
-        guard let mac = device.macAddress else { return }
+        guard let mac = TVDevice.normalizedMACAddress(device.macAddress) else { return }
         WakeOnLAN.wake(mac: mac, host: device.host)
         socket?.close()
         socket = nil
@@ -211,7 +222,7 @@ final class SamsungDriver: TVDriver {
         Task {
             try? await Task.sleep(for: .seconds(3))
             guard wakeAttempts > 0, socket == nil, state == .connecting else { return }
-            if let mac = device.macAddress { WakeOnLAN.wake(mac: mac, host: device.host) }
+            if let mac = TVDevice.normalizedMACAddress(device.macAddress) { WakeOnLAN.wake(mac: mac, host: device.host) }
             open(prompting: false)
         }
     }
@@ -233,7 +244,7 @@ final class SamsungDriver: TVDriver {
     private func refreshInfo() {
         Task {
             guard let info = await deviceInfo(),
-                  let mac = info["wifiMac"] as? String, WakeOnLAN.macBytes(mac) != nil,
+                  let mac = TVDevice.normalizedMACAddress(info["wifiMac"] as? String),
                   mac != device.macAddress else { return }
             device.macAddress = mac
             delegate?.driver(self, didUpdateDevice: device)
