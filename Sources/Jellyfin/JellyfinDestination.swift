@@ -6,6 +6,10 @@ struct JellyfinDestination {
     let selectedClient: String?
     var selectedOnTV = false
 
+    var targetsSelectedTV: Bool {
+        tvHost != nil && (selectedClient == nil || selectedOnTV)
+    }
+
     func session(in sessions: [JellyfinSession]) -> JellyfinSession? {
         if let selectedClient { return sessions.first { $0.destinationID == selectedClient } }
         guard let tvHost else { return nil }
@@ -16,19 +20,32 @@ struct JellyfinDestination {
     func shouldOpenApp(for session: JellyfinSession?) -> Bool {
         guard let tvHost, session?.nowPlaying == nil else { return false }
         if let session { return session.isAt(tvHost) }
-        return selectedClient == nil || selectedOnTV
+        return targetsSelectedTV
+    }
+
+    func unavailablePlayerMessage(on brand: TVBrand?, refreshed: Bool, hasOtherPlayers: Bool) -> String {
+        guard refreshed else {
+            return String(localized: "Couldn't check for Jellyfin players. Check your server connection and try again.")
+        }
+        let choosePlayer = String(localized: "Choose a Jellyfin player on the Watch tab.")
+        if brand == .roku, targetsSelectedTV {
+            let roku = String(localized: "Couldn't start playback on Roku. Open Jellyfin on your Roku and choose the video there.")
+            return hasOtherPlayers ? roku + " " + choosePlayer : roku
+        }
+        if hasOtherPlayers { return choosePlayer }
+        return String(localized: "No Jellyfin player is available. Open Jellyfin on the device you want to use and make sure you're signed in.")
     }
 
     enum Preparation: Equatable {
         case ready, openingApp, needsSession
-        case needsPairing(String)
+        case couldNotOpen(String, needsPairing: Bool)
     }
 
     /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
     func prepare(for session: JellyfinSession?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
         if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
             if opened { return .openingApp }
-            if session == nil { return .needsPairing(tv.name) }
+            if session == nil { return .couldNotOpen(tv.name, needsPairing: !tv.hasCredentials) }
         }
         return session == nil ? .needsSession : .ready
     }
@@ -45,12 +62,20 @@ struct JellyfinPlaybackAttempt {
     let destination: JellyfinDestination
     private var rejections: [String: Rejection] = [:]
     private var lastDelivery: (client: String, time: ContinuousClock.Instant)?
+    private var deliveryError: Error?
 
     init(destination: JellyfinDestination) {
         self.destination = destination
     }
 
-    var mayHaveStarted: Bool { lastDelivery != nil }
+    func failureMessage(on brand: TVBrand?, sessions: [JellyfinSession], refreshed: Bool) -> String {
+        if let deliveryError { return deliveryError.localizedDescription }
+        if lastDelivery != nil {
+            return String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again.")
+        }
+        return destination.unavailablePlayerMessage(on: brand, refreshed: refreshed || !rejections.isEmpty,
+            hasOtherPlayers: refreshed && sessions.contains { rejections[$0.id] == nil })
+    }
 
     mutating func next(in sessions: [JellyfinSession], refreshed: Bool, at now: ContinuousClock.Instant,
                        playing: (JellyfinItem) -> Bool) -> Action {
@@ -77,9 +102,11 @@ struct JellyfinPlaybackAttempt {
 
     mutating func record(_ error: Error?, for session: JellyfinSession, at now: ContinuousClock.Instant) {
         if let failure = error as? JellyfinAPI.Failure, case .status(404) = failure {
+            deliveryError = nil
             rejections[session.id] = rejections[session.id] == nil ? .awaitingDisappearance : .exhausted
         } else {
             // A lost response can still mean the player received Play (or Shuffle).
+            deliveryError = error
             lastDelivery = (session.destinationID, now)
         }
     }

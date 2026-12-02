@@ -82,6 +82,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage private var firstGuideState: FirstGuideState
+    @State private var jellyfinPath: [JellyfinRoute] = []
 
     private enum FirstGuideState: String {
         case unclassified, pending, handled
@@ -100,10 +101,13 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack {
+        NavigationStack(path: $jellyfinPath) {
             pager
-                .jellyfinDestinations()
+                .jellyfinDestinations(on: model.jellyfin.server)
         }
+            .onChange(of: model.jellyfin.server) { _, server in
+                jellyfinPath.removeAll { $0.server != server }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if firstGuideState == .pending && model.remoteInputAvailable {
                     ViewThatFits {

@@ -130,10 +130,10 @@ struct JellyfinRows: View {
                     }
                 }
             }
-            if !jellyfin.libraries.isEmpty {
+            if let server = jellyfin.server, !jellyfin.libraries.isEmpty {
                 row(String(localized: "Libraries")) {
                     ForEach(jellyfin.libraries) { library in
-                        NavigationLink(value: JellyfinRoute.library(library)) {
+                        NavigationLink(value: JellyfinRoute.library(library, on: server)) {
                             Card(item: library, title: library.name, subtitle: nil, progress: nil)
                         }
                         .buttonStyle(PressScaleStyle())
@@ -236,16 +236,28 @@ private struct SessionPicker: View {
 }
 
 enum JellyfinRoute: Hashable {
-    case library(JellyfinItem)
-    case series(JellyfinItem)
+    case library(JellyfinItem, on: JellyfinStore.Server)
+    case series(JellyfinItem, on: JellyfinStore.Server)
+
+    init(_ item: JellyfinItem, on server: JellyfinStore.Server) {
+        self = item.type == "Series" ? .series(item, on: server) : .library(item, on: server)
+    }
+
+    var server: JellyfinStore.Server {
+        switch self {
+        case .library(_, let server), .series(_, let server): server
+        }
+    }
 }
 
 extension View {
-    func jellyfinDestinations() -> some View {
+    func jellyfinDestinations(on server: JellyfinStore.Server?) -> some View {
         navigationDestination(for: JellyfinRoute.self) { route in
-            switch route {
-            case .library(let item): LibraryGallery(folder: item)
-            case .series(let item): SeriesView(series: item)
+            if route.server == server {
+                switch route {
+                case .library(let item, let server): LibraryGallery(folder: item, server: server)
+                case .series(let item, let server): SeriesView(series: item, server: server)
+                }
             }
         }
     }
@@ -254,34 +266,69 @@ extension View {
 // MARK: - Library gallery
 
 private struct LibraryGallery: View {
+    private enum LoadState {
+        case loading, failed
+        case loaded([JellyfinItem])
+    }
+
+    private struct LoadRequest: Equatable {
+        let search: String
+        let retryCount: Int
+    }
+
     @Environment(AppModel.self) private var model
     let folder: JellyfinItem
-    @State private var items: [JellyfinItem]?
+    let server: JellyfinStore.Server
+    @State private var loadState: LoadState = .loading
     @State private var query = ""
+    @State private var retryCount = 0
 
     var body: some View {
+        let request = LoadRequest(search: query.trimmingCharacters(in: .whitespacesAndNewlines), retryCount: retryCount)
         ScrollView {
-            if let items {
+            switch loadState {
+            case .loaded(let items):
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 14)], spacing: 18) {
                     ForEach(items) { Poster(item: $0) }
                 }
                 .padding(20)
                 if items.isEmpty {
-                    Text(query.isEmpty ? "This library is empty." : "Nothing matches.").foregroundStyle(Theme.secondary)
+                    Text(request.search.isEmpty ? "This library is empty." : "Nothing matches.").foregroundStyle(Theme.secondary)
                 }
-            } else {
+            case .loading:
                 ProgressView().padding(40)
+            case .failed:
+                VStack(spacing: 12) {
+                    Text("Couldn't load the Jellyfin library.").foregroundStyle(Theme.secondary)
+                    Button("Try again") { retryCount += 1 }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24)
             }
         }
         .background(Theme.background)
         .navigationTitle(folder.name)
         .searchable(text: $query, prompt: "Search \(folder.name)")
-        .task(id: query) {
-            guard let api = model.jellyfin.api, let user = model.jellyfin.server?.userID else { return }
-            let term = query.trimmingCharacters(in: .whitespaces)
-            if !term.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
-            guard !Task.isCancelled else { return }
-            items = (try? await api.items(user: user, parent: folder.id, search: term.isEmpty ? nil : term)) ?? []
+        .task(id: request) { await load(request) }
+    }
+
+    private func load(_ request: LoadRequest) async {
+        guard !Task.isCancelled, model.jellyfin.server == server else { return }
+        loadState = .loading
+        do {
+            let search = request.search.isEmpty ? nil : request.search
+            if search != nil { try await Task.sleep(for: .milliseconds(300)) }
+            guard !Task.isCancelled, model.jellyfin.server == server else { return }
+            guard let api = model.jellyfin.api else {
+                loadState = .failed
+                return
+            }
+            let items = try await api.items(user: server.userID, parent: folder.id, search: search)
+            guard !Task.isCancelled, model.jellyfin.server == server else { return }
+            loadState = .loaded(items)
+        } catch {
+            guard !Task.isCancelled, model.jellyfin.server == server else { return }
+            loadState = .failed
         }
     }
 }
@@ -303,8 +350,8 @@ private struct Poster: View {
                 Button("Resume") { play(resume: true) }
                 Button("Play from the beginning") { play(resume: false) }
             }
-        } else {
-            NavigationLink(value: item.type == "Series" ? JellyfinRoute.series(item) : JellyfinRoute.library(item)) { poster }
+        } else if let server = model.jellyfin.server {
+            NavigationLink(value: JellyfinRoute(item, on: server)) { poster }
                 .buttonStyle(PressScaleStyle())
                 .contextMenu { PinButton(item: item) }
         }
@@ -379,6 +426,7 @@ private struct NowPlaying: View {
 private struct SeriesView: View {
     @Environment(AppModel.self) private var model
     let series: JellyfinItem
+    let server: JellyfinStore.Server
     @State private var seasons: [JellyfinItem] = []
     @State private var season: String?
     @State private var episodes: [JellyfinItem]?
@@ -420,15 +468,19 @@ private struct SeriesView: View {
             }
         }
         .task {
-            guard let api = model.jellyfin.api, let user = model.jellyfin.server?.userID else { return }
-            seasons = (try? await api.seasons(user: user, series: series.id)) ?? []
+            guard !Task.isCancelled, model.jellyfin.server == server, let api = model.jellyfin.api else { return }
+            let loaded = try? await api.seasons(user: server.userID, series: series.id)
+            guard !Task.isCancelled, model.jellyfin.server == server else { return }
+            seasons = loaded ?? []
             // Start on the first season with something unwatched.
             season = seasons.first { $0.userData?.played != true }?.id ?? seasons.first?.id
         }
         .task(id: season) {
-            guard let season, let api = model.jellyfin.api, let user = model.jellyfin.server?.userID else { return }
+            guard !Task.isCancelled, model.jellyfin.server == server, let season, let api = model.jellyfin.api else { return }
             episodes = nil
-            episodes = (try? await api.episodes(user: user, series: series.id, season: season)) ?? []
+            let loaded = try? await api.episodes(user: server.userID, series: series.id, season: season)
+            guard !Task.isCancelled, model.jellyfin.server == server else { return }
+            episodes = loaded ?? []
         }
     }
 }
@@ -520,8 +572,8 @@ private struct ItemRow: View {
                 Button("Resume") { play(resume: true) }
                 Button("Play from the beginning") { play(resume: false) }
             }
-        } else {
-            NavigationLink(value: item.type == "Series" ? JellyfinRoute.series(item) : JellyfinRoute.library(item)) { row }
+        } else if let server = model.jellyfin.server {
+            NavigationLink(value: JellyfinRoute(item, on: server)) { row }
         }
     }
 

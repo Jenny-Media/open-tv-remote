@@ -70,6 +70,8 @@ final class JellyfinStore {
             if server != oldValue {
                 cancelPlayback()
                 sessions = []
+                resume = []
+                libraries = []
             }
         }
     }
@@ -206,8 +208,6 @@ final class JellyfinStore {
         if let server { Keychain.setToken(nil, for: server.id) }
         server = nil
         Keys.saveServer(nil)
-        resume = []
-        libraries = []
     }
 
     // MARK: Home rows
@@ -216,8 +216,10 @@ final class JellyfinStore {
         guard let api, let server else { return }
         async let r = api.resume(user: server.userID)
         async let v = api.views(user: server.userID)
-        if let r = try? await r { resume = r }
-        if let v = try? await v { libraries = v }
+        let newResume = try? await r
+        if !Task.isCancelled, self.server == server, let newResume { resume = newResume }
+        let newLibraries = try? await v
+        if !Task.isCancelled, self.server == server, let newLibraries { libraries = newLibraries }
     }
 
     // MARK: Playing on the TV
@@ -310,7 +312,7 @@ final class JellyfinStore {
         let isCurrent: @MainActor () -> Bool = { [weak self] in self?.launchID == id }
         attempt = Task {
             defer { if launchID == id { launchID = nil } }
-            await refreshSessions()
+            var refreshed = await refreshSessions()
             guard !Task.isCancelled else { return }
             let destination = destination(for: tv)
             let session = destination.session(in: sessions)
@@ -324,19 +326,21 @@ final class JellyfinStore {
             case .openingApp:
                 playStatus = .openingApp
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            case .needsPairing(let name):
-                playStatus = .failed(String(localized: "\(name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself."))
+            case .couldNotOpen(let name, let needsPairing):
+                playStatus = .failed(needsPairing
+                    ? String(localized: "\(name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself.")
+                    : String(localized: "Couldn't open Jellyfin on \(name). Connect to the TV or open Jellyfin directly."))
                 return
             case .needsSession:
-                playStatus = .failed(String(localized: "Open Jellyfin on the device you want to use, then choose it on the Watch tab."))
+                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
+                    hasOtherPlayers: !sessions.isEmpty))
                 return
             }
             let clock = ContinuousClock()
             let deadline = clock.now + .seconds(45)
             var playback = JellyfinPlaybackAttempt(destination: destination)
-            var lastError: Error?
             while clock.now < deadline, !Task.isCancelled {
-                let refreshed = await refreshSessions()
+                refreshed = await refreshSessions()
                 guard !Task.isCancelled else { return }
                 switch playback.next(in: sessions, refreshed: refreshed, at: clock.now, playing: playing) {
                 case .wait:
@@ -348,28 +352,21 @@ final class JellyfinStore {
                     await refreshHome()
                     return
                 case .send(let session):
+                    let failure: Error?
                     do {
                         try await command(api, session.id)
-                        lastError = nil
+                        failure = nil
                     } catch {
-                        lastError = error
+                        failure = error
                     }
                     guard !Task.isCancelled else { return }
-                    playback.record(lastError, for: session, at: clock.now)
+                    playback.record(failure, for: session, at: clock.now)
                     playStatus = .starting(name, shuffled: shuffled)
                 }
                 try? await Task.sleep(for: .seconds(1.5))
             }
             guard !Task.isCancelled else { return }
-            if let lastError {
-                playStatus = .failed(lastError.localizedDescription)
-            } else if !playback.mayHaveStarted {
-                playStatus = .failed(String(localized: "Jellyfin didn't show up on the TV. Make sure it's installed and signed in."))
-            } else if shuffled {
-                playStatus = .failed(String(localized: "Shuffle failed for \(name). Open Jellyfin on the TV, then try again."))
-            } else {
-                playStatus = .failed(String(localized: "Jellyfin on the TV didn't start \(name). Open Jellyfin on the TV, then try again."))
-            }
+            playStatus = .failed(playback.failureMessage(on: tv?.brand, sessions: sessions, refreshed: refreshed))
         }
     }
 
@@ -432,8 +429,6 @@ final class JellyfinStore {
             let previous = server
             server = Keys.loadServer()
             if server != previous {
-                resume = []
-                libraries = []
                 Task { await refreshHome() }
             }
         }
