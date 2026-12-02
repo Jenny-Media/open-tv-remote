@@ -240,7 +240,8 @@ final class WatchLibraryStore {
         if !connected.userName.isEmpty {
             let earlierScope = Keys.legacyPlexPreferenceScope(for: connected.userName, server: connected.id)
             migratePlexPreferences(from: [earlierScope] + preferenceScopes, to: connected)
-            Keys.rememberPlexTokenOwner(connected.userName, for: tokenScope, server: connected.id)
+            Keys.rememberPlexTokenOwner(connected.userName, for: tokenScope, server: connected.id,
+                                       replacing: Set(preferenceScopes.compactMap { $0 }))
         }
         plexConnection = connection
         credentialRevision += 1
@@ -535,7 +536,9 @@ final class WatchLibraryStore {
                 break
             case .openingApp:
                 playStatus = .openingApp
-                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                if provider == .jellyfin {
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                }
             case .couldNotOpen(let name, let needsPairing):
                 playStatus = .failed(provider == .plex
                     ? String(localized: "Couldn't open Plex on \(name). Open Plex on the TV or choose another player.")
@@ -556,14 +559,16 @@ final class WatchLibraryStore {
                 refreshed = await refreshSessions()
                 guard !Task.isCancelled else { return }
                 if let plexDeadline, clock.now >= plexDeadline { break }
-                if let player = reopeningPlexPlayer, let dispatchedAt = plexLaunchDispatchedAt {
+                if let dispatchedAt = plexLaunchDispatchedAt {
                     let readyAt = min(dispatchedAt + .seconds(4), deadline)
                     if refreshStartedAt < readyAt {
                         try? await clock.sleep(until: readyAt)
                         continue
                     }
-                    playback.allowRetryAfterReopen(for: player)
-                    reopeningPlexPlayer = nil
+                    if let player = reopeningPlexPlayer {
+                        playback.allowRetryAfterReopen(for: player)
+                        reopeningPlexPlayer = nil
+                    }
                 }
                 switch playback.next(in: provider == .plex && !refreshed ? [] : sessions,
                                      refreshed: refreshed, at: clock.now, playing: playing) {
@@ -606,11 +611,14 @@ final class WatchLibraryStore {
                         playStatus = .failed(failure.localizedDescription)
                         return
                     }
+                    playback.record(failure, for: session, at: clock.now)
                     if provider == .plex, JellyfinPlaybackAttempt.missingPlayer(failure),
                        let tv, session.isAt(tv.host) {
                         lastLocalPlexPlayerID = session.id
+                        if plexLaunchDispatchedAt != nil, destination.targetsSelectedTV {
+                            playback.allowRetryAfterReopen(for: session.id)
+                        }
                     }
-                    playback.record(failure, for: session, at: clock.now)
                     playStatus = .starting(name, shuffled: shuffled)
                 }
                 try? await Task.sleep(for: .seconds(1.5))
@@ -701,8 +709,8 @@ final class WatchLibraryStore {
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekBy seconds: Int64? = nil) {
         guard let api else { return }
         if provider == .plex, command == .seek, session.playState?.positionTicks == nil { return }
-        let isPlexStop = provider == .plex && command == .stop
-        if isPlexStop { cancelPlayback() }
+        let replacesPlexPlayback = provider == .plex && (command == .stop || command == .playPause)
+        if replacesPlexPlayback { cancelPlayback() }
         let task = Task {
             var ticks: Int64?
             if let seconds {
@@ -713,7 +721,7 @@ final class WatchLibraryStore {
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
             await refreshSessions()
         }
-        if isPlexStop { attempt = task }
+        if replacesPlexPlayback { attempt = task }
     }
 
     func clearStatus() { playStatus = .idle }
@@ -767,10 +775,19 @@ private enum Keys {
         return owners?[server + "/" + token] as? String
     }
 
-    static func rememberPlexTokenOwner(_ owner: String, for token: String, server: String) {
+    static func rememberPlexTokenOwner(_ owner: String, for token: String, server: String, replacing scopes: Set<String> = []) {
         var owners = UserDefaults.standard.dictionary(forKey: plexTokenOwners) ?? [:]
-        let key = server + "/" + token
-        guard owners[key] as? String != owner else { return }
+        let prefix = server + "/"
+        let key = prefix + token
+        let oldScopes = scopes.subtracting([owner])
+        var changed = owners[key] as? String != owner
+        for (knownToken, value) in owners where knownToken.hasPrefix(prefix) {
+            if let knownOwner = value as? String, oldScopes.contains(knownOwner) {
+                owners[knownToken] = owner
+                changed = true
+            }
+        }
+        guard changed else { return }
         owners[key] = owner
         UserDefaults.standard.set(owners, forKey: plexTokenOwners)
     }
