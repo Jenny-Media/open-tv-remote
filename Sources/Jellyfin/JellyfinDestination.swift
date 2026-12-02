@@ -120,6 +120,14 @@ struct JellyfinPlaybackAttempt {
         }
     }
 
+    func awaitsDisappearance(of playerID: String) -> Bool {
+        rejections[playerID] == .awaitingDisappearance
+    }
+
+    mutating func allowRetryAfterReopen(for playerID: String) {
+        if awaitsDisappearance(of: playerID) { rejections[playerID] = .canRetry }
+    }
+
     static func missingPlayer(_ error: Error?) -> Bool {
         if case .status(404) = error as? JellyfinAPI.Failure { return true }
         if case .playerUnavailable = error as? PlexAPI.Failure { return true }

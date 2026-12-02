@@ -103,6 +103,9 @@ final class WatchLibraryStore {
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var pending: URL?
     private var plexConnection: PlexConnection?
+    private var pendingPlexConnectionUpdate: (@MainActor () -> Void)?
+
+    var needsPlexConnectionConfirmation: Bool { pendingPlexConnectionUpdate != nil }
 
     init(provider: WatchProvider = .jellyfin) {
         self.provider = provider
@@ -176,7 +179,7 @@ final class WatchLibraryStore {
         let previousServer = server
         let previousToken = plexConnection?.token
         isSigningIn = true
-        signInTask = Task {
+        signInTask = Task { [self] in
             defer { if !Task.isCancelled { isSigningIn = false } }
             do {
                 let probe = PlexAPI(baseURL: url, deviceID: Keys.deviceID, token: nil)
@@ -191,9 +194,9 @@ final class WatchLibraryStore {
                 let sameToken = prior != nil && (previousToken == token || prior?.userID == tokenScope)
                 var previousOwner = prior.flatMap { $0.userName.isEmpty ? nil : $0.userName }
                 // A saved credential may only be checked at the address it was saved for.
-                if let prior, !sameToken, owner != nil, previousOwner == nil, let previousToken {
+                if let prior, !sameToken, let owner, previousOwner != owner, let previousToken {
                     let previous = PlexAPI(baseURL: prior.url, deviceID: Keys.deviceID, token: previousToken, serverID: prior.id)
-                    previousOwner = await previous.verifiedOwner().map { Self.plexScope($0, kind: "owner") }
+                    previousOwner = await previous.verifiedOwner().map { Self.plexScope($0, kind: "owner") } ?? previousOwner
                 }
                 let savedOwner = Keys.plexTokenOwner(for: tokenScope, server: info.machineIdentifier)
                 let verifiedOwner = owner ?? (sameToken ? previousOwner : nil) ?? savedOwner
@@ -202,31 +205,51 @@ final class WatchLibraryStore {
                 let connection = PlexConnection(server: connected, token: token)
                 try Task.checkCancellation()
                 guard previousServer == server else { return }
-                guard Keychain.savePlexConnection(connection) else {
-                    signInError = String(localized: "Couldn't save your Plex token.")
-                    return
+
+                // An unchanged credential still identifies the account after its display name changes.
+                let sameAccount = sameToken || (previousOwner != nil && (previousOwner == verifiedOwner || previousOwner == savedOwner))
+                let scopes = [sameAccount ? prior?.userID : nil, savedOwner, tokenScope]
+                let save: @MainActor () -> Void = { [weak self] in
+                    guard let self, self.server == previousServer else { return }
+                    self.savePlexConnection(connection, tokenScope: tokenScope, preferenceScopes: scopes)
                 }
-                if let verifiedOwner {
-                    let sameAccount = previousOwner == verifiedOwner || (previousOwner == nil && sameToken)
-                    let earlierScope = Keys.legacyPlexPreferenceScope(for: verifiedOwner, server: connected.id)
-                    let matchingTokenScope = savedOwner == nil || savedOwner == verifiedOwner ? tokenScope : nil
-                    migratePlexPreferences(from: [earlierScope, sameAccount ? prior?.userID : nil, matchingTokenScope],
-                                          to: connected)
-                    Keys.rememberPlexTokenOwner(verifiedOwner, for: tokenScope, server: connected.id)
+                if existing != nil, !sameAccount {
+                    pendingPlexConnectionUpdate = save
+                } else {
+                    save()
                 }
-                plexConnection = connection
-                credentialRevision += 1
-                if server == connected {
-                    cancelPlayback()
-                    clearContents()
-                }
-                server = connected
-                Keys.clearLegacyPlexServer()
             } catch {
                 guard !Task.isCancelled else { return }
                 signInError = error.localizedDescription
             }
         }
+    }
+
+    func confirmPlexConnectionUpdate() {
+        let save = pendingPlexConnectionUpdate
+        pendingPlexConnectionUpdate = nil
+        save?()
+    }
+
+    private func savePlexConnection(_ connection: PlexConnection, tokenScope: String, preferenceScopes: [String?]) {
+        guard Keychain.savePlexConnection(connection) else {
+            signInError = String(localized: "Couldn't save your Plex token.")
+            return
+        }
+        let connected = connection.server
+        if !connected.userName.isEmpty {
+            let earlierScope = Keys.legacyPlexPreferenceScope(for: connected.userName, server: connected.id)
+            migratePlexPreferences(from: [earlierScope] + preferenceScopes, to: connected)
+            Keys.rememberPlexTokenOwner(connected.userName, for: tokenScope, server: connected.id)
+        }
+        plexConnection = connection
+        credentialRevision += 1
+        if server == connected {
+            cancelPlayback()
+            clearContents()
+        }
+        server = connected
+        Keys.clearLegacyPlexServer()
     }
 
     private static func plexScope(_ value: String, kind: String) -> String {
@@ -281,6 +304,7 @@ final class WatchLibraryStore {
     func cancelSignIn() {
         signInTask?.cancel()
         signInTask = nil
+        pendingPlexConnectionUpdate = nil
         if provider == .plex { signInError = nil }
         quickConnectCode = nil
         passwordOnly = false
@@ -482,7 +506,7 @@ final class WatchLibraryStore {
             }
             let session = destination.session(in: sessions)
             var queuedPlexLaunchID: UUID?
-            var dispatchedPlexLaunch = false
+            var plexLaunchDispatchedAt: ContinuousClock.Instant?
             let openApp: @MainActor (TVDevice) -> Bool? = { tv in
                 let app = self.provider == .jellyfin ? Self.launchApp(for: tv.brand)
                     : CatalogApp.all.first { $0.id == "plex" }?.tvApp(for: tv.brand)
@@ -495,7 +519,7 @@ final class WatchLibraryStore {
                     isCurrent() && queuedPlexLaunchID == id && clock.now < plexDeadline
                 }, onDispatch: {
                     queuedPlexLaunchID = nil
-                    dispatchedPlexLaunch = true
+                    plexLaunchDispatchedAt = clock.now
                 })
                 let accepted = launch(request)
                 if !accepted { queuedPlexLaunchID = nil }
@@ -526,17 +550,36 @@ final class WatchLibraryStore {
             }
             let deadline = plexDeadline ?? clock.now + .seconds(45)
             var playback = JellyfinPlaybackAttempt(destination: destination)
+            var reopeningPlexPlayer: String?
             while clock.now < deadline, !Task.isCancelled {
+                let refreshStartedAt = clock.now
                 refreshed = await refreshSessions()
                 guard !Task.isCancelled else { return }
                 if let plexDeadline, clock.now >= plexDeadline { break }
+                if let player = reopeningPlexPlayer, let dispatchedAt = plexLaunchDispatchedAt {
+                    let readyAt = min(dispatchedAt + .seconds(4), deadline)
+                    if refreshStartedAt < readyAt {
+                        try? await clock.sleep(until: readyAt)
+                        continue
+                    }
+                    playback.allowRetryAfterReopen(for: player)
+                    reopeningPlexPlayer = nil
+                }
                 switch playback.next(in: provider == .plex && !refreshed ? [] : sessions,
                                      refreshed: refreshed, at: clock.now, playing: playing) {
                 case .wait:
-                    if refreshed, !dispatchedPlexLaunch, queuedPlexLaunchID == nil,
-                       let lastLocalPlexPlayerID, let tv, destination.targetsSelectedTV,
-                       !sessions.contains(where: { $0.id == lastLocalPlexPlayerID || $0.isAt(tv.host) }) {
-                        if openApp(tv) == true { playStatus = .openingApp }
+                    if refreshed, plexLaunchDispatchedAt == nil, queuedPlexLaunchID == nil,
+                       let player = lastLocalPlexPlayerID, let tv, destination.targetsSelectedTV {
+                        let rejected = playback.awaitsDisappearance(of: player)
+                        let blockingListing = sessions.contains { session in
+                            let onTV = session.isAt(tv.host)
+                            if rejected, session.id == player, onTV { return false }
+                            return onTV || session.id == player
+                        }
+                        if !blockingListing, openApp(tv) == true {
+                            reopeningPlexPlayer = player
+                            playStatus = .openingApp
+                        }
                     }
                 case .confirmed:
                     await didStartPlayback(name, shuffled: shuffled)
@@ -657,20 +700,20 @@ final class WatchLibraryStore {
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekBy seconds: Int64? = nil) {
         guard let api else { return }
-        if provider == .plex {
-            if command == .seek, session.playState?.positionTicks == nil { return }
-            if command == .stop { cancelPlayback() }
-        }
-        Task {
+        if provider == .plex, command == .seek, session.playState?.positionTicks == nil { return }
+        let isPlexStop = provider == .plex && command == .stop
+        if isPlexStop { cancelPlayback() }
+        let task = Task {
             var ticks: Int64?
             if let seconds {
                 let position = session.playState?.positionTicks ?? 0
                 ticks = max(0, position + seconds * .ticksPerSecond)
             }
             try? await api.send(command, to: session, seekTicks: ticks)
-            try? await Task.sleep(for: .milliseconds(600))
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
             await refreshSessions()
         }
+        if isPlexStop { attempt = task }
     }
 
     func clearStatus() { playStatus = .idle }

@@ -12,7 +12,9 @@ struct PlexSettingsSection: View {
             Toggle("Plex", isOn: $plex.isEnabled)
                 .accessibilityIdentifier("plexEnabled")
             if plex.isEnabled {
-                if let server = plex.server, plex.isReady, editingConnection == nil {
+                if plex.needsPlexConnectionConfirmation {
+                    connectionConfirmation
+                } else if let server = plex.server, plex.isReady, editingConnection == nil {
                     Label(server.name, systemImage: "checkmark.circle.fill")
                     Button("Update Plex connection") {
                         address = server.url.absoluteString
@@ -41,13 +43,28 @@ struct PlexSettingsSection: View {
             if !enabled { stopEditing() }
         }
         .onChange(of: plex.isSigningIn) { _, signingIn in
-            if !signingIn, plex.signInError == nil { stopEditing() }
+            if !signingIn, !plex.needsPlexConnectionConfirmation, plex.signInError == nil { stopEditing() }
         }
     }
 
     private func stopEditing() {
         editingConnection = nil
         token = ""
+    }
+
+    @ViewBuilder private var connectionConfirmation: some View {
+        let plex = model.plex
+        Text("Plex couldn’t confirm this is the same account. Your pins and player choices will stay with the previous connection.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        Button("Save") {
+            plex.confirmPlexConnectionUpdate()
+            if plex.signInError == nil { stopEditing() }
+        }
+        Button("Cancel") {
+            plex.cancelSignIn()
+            stopEditing()
+        }
     }
 
     @ViewBuilder private var connectionForm: some View {
