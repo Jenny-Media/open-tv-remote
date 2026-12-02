@@ -90,13 +90,16 @@ struct PlexAPITests {
         #expect(sent.url?.absoluteString.contains("setup-token") == false)
     }
 
-    @Test func aLostPlayReplyIsVerifiedAgainstTheNewQueueWithoutResending() async throws {
+    @Test(arguments: [nil as Int?, 502, 504])
+    func aLostPlayReplyIsVerifiedAgainstTheNewQueueWithoutResending(status: Int?) async throws {
         let calls = RequestLog()
-        let api = mockAPI(calls: calls) { request in
+        let api = mockAPI(calls: calls, headers: { _ in ["X-Plex-Client-Identifier": "bedroom"] }) { request in
             switch request.url?.path {
             case "/playQueues": return (200, #"{"MediaContainer":{"playQueueID":123}}"#)
             case "/security/token": return (200, #"{"MediaContainer":{"token":"short-lived"}}"#)
-            case "/player/playback/playMedia": throw URLError(.timedOut)
+            case "/player/playback/playMedia":
+                if let status { return (status, "") }
+                throw URLError(.timedOut)
             case "/player/timeline/poll":
                 return (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" ratingKey="42" playQueueID="123"/></MediaContainer>"#)
             default: return (404, "")
@@ -112,6 +115,38 @@ struct PlexAPITests {
         })
     }
 
+    @Test(arguments: [nil as String?, "living-room", "bedroom"])
+    func confirmsPlaybackOnlyFromTheSelectedReceiver(identifier: String?) async throws {
+        let api = mockAPI(headers: { _ in identifier.map { ["X-Plex-Client-Identifier": $0] } ?? [:] }) { _ in
+            (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" playQueueID="123"/></MediaContainer>"#)
+        }
+        #expect(try await api.isPlaying(queueID: 123, on: "bedroom") == (identifier == "bedroom"))
+    }
+
+    @Test func connectionRequiresPlaybackPermissionEvenWhenLibraryReadsSucceed() async throws {
+        let calls = RequestLog()
+        let api = mockAPI(calls: calls) { request in
+            switch request.url?.path {
+            case "/": return (200, #"{"MediaContainer":{"machineIdentifier":"server-id"}}"#)
+            case "/library/sections": return (200, #"{"MediaContainer":{"Directory":[]}}"#)
+            case "/security/token": return (403, "")
+            default: return (404, "")
+            }
+        }
+        await #expect(throws: PlexAPI.Failure.status(403)) { _ = try await api.identity() }
+        #expect(await calls.requests.contains { $0.url?.path == "/library/sections" })
+        #expect(await calls.requests.contains { $0.url?.path == "/security/token" })
+    }
+
+    @Test func ownerLookupUsesTheAuthenticatedPlexAccount() async throws {
+        let api = mockAPI { request in
+            guard request.url?.path == "/myplex/account",
+                  request.value(forHTTPHeaderField: "X-Plex-Token") == "setup-token" else { return (403, "") }
+            return (200, #"{"MyPlex":{"username":"PlexOwner","signInState":"ok"}}"#)
+        }
+        #expect(await api.verifiedOwner() == "plexowner")
+    }
+
     @Test func nextEpisodeComesFromOnDeckAndRetainsItsPosition() async throws {
         let api = mockAPI { request in
             guard request.url?.path == "/library/metadata/9", request.url?.query() == "includeOnDeck=1" else { return (404, "") }
@@ -123,6 +158,28 @@ struct PlexAPITests {
         let next = try await api.nextUp(user: "", series: "9")
         #expect(next?.id == "43")
         #expect(next?.resumeTicks == 120_000_000)
+    }
+
+    @Test(arguments: [true, false])
+    func missingOnDeckContinuesAfterASkippedPilot(isResumable: Bool) async throws {
+        let api = mockAPI { request in
+            switch request.url?.path {
+            case "/library/metadata/9":
+                return (200, #"{"MediaContainer":{"Metadata":[{"ratingKey":"9","type":"show","title":"Series","viewedLeafCount":1,"leafCount":3}]}}"#)
+            case "/library/metadata/9/allLeaves":
+                return (200, """
+                    {"MediaContainer":{"Metadata":[
+                        {"ratingKey":"41","type":"episode","title":"Skipped pilot"},
+                        {"ratingKey":"42","type":"episode","title":"Watched episode","viewCount":1},
+                        {"ratingKey":"43","type":"episode","title":"Next episode","viewOffset":\(isResumable ? 12000 : 0)}
+                    ]}}
+                    """)
+            default: return (404, "")
+            }
+        }
+        let next = try await api.nextUp(user: "", series: "9")
+        #expect(next?.id == "43")
+        #expect(next?.resumeTicks == (isResumable ? 120_000_000 : nil))
     }
 
     @Test func seasonCompletionUsesEpisodeCounts() async throws {

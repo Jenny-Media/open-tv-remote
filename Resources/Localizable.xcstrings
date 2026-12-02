@@ -11969,46 +11969,6 @@
         }
       }
     },
-    "Use a token for the same Plex account to keep your pins and player choice.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Verwende einen Token für dasselbe Plex-Konto, um deine angepinnten Titel und die Player-Auswahl zu behalten."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Usa un token de la misma cuenta de Plex para conservar los títulos fijados y el reproductor elegido."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ピン留めとプレーヤーの選択を引き継ぐには、同じPlexアカウントのトークンを使ってください。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "고정한 항목과 플레이어 선택을 유지하려면 같은 Plex 계정의 토큰을 사용하세요."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "使用同一 Plex 账号的令牌，即可保留固定的内容和选用的播放器。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "請使用同一個 Plex 帳號的權杖，以保留釘選項目和選取的播放器。"
-          }
-        }
-      }
-    },
     "No next episode is available.": {
       "localizations": {
         "de": {
@@ -12205,6 +12165,86 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "儲存"
+          }
+        }
+      }
+    },
+    "Pins and player choices carry over when Plex verifies the same account.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Angepinnte Titel und die Player-Auswahl bleiben erhalten, wenn Plex dasselbe Konto bestätigt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Los títulos fijados y el reproductor elegido se conservan si Plex confirma que es la misma cuenta."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Plexで同じアカウントだと確認できると、ピン留めとプレーヤーの選択を引き継げます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Plex에서 같은 계정임을 확인하면 고정한 항목과 선택한 플레이어가 유지돼요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Plex 确认是同一账号后，会保留固定的内容和选用的播放器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Plex 確認是同一個帳號後，會保留釘選項目和選取的播放器。"
+          }
+        }
+      }
+    },
+    "Couldn't load Continue Watching.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "„Weiterschauen“ konnte nicht geladen werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "No se pudo cargar «Seguir viendo»."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「視聴を続ける」を読み込めませんでした。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "‘이어서 보기’를 불러오지 못했어요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "无法加载「继续观看」。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "無法載入「繼續觀看」。"
           }
         }
       }

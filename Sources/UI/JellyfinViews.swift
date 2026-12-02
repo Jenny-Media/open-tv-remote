@@ -112,9 +112,14 @@ struct WatchLibraryRows: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
 
+    private struct LoadID: Equatable {
+        let server: WatchLibraryStore.Server?
+        let revision: Int
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let error = library.homeError {
+            if let error = library.homeError ?? library.resumeError {
                 Text(error).font(.footnote).foregroundStyle(Theme.secondary)
                 Button("Try again") { Task { await library.refreshHome() } }
                     .buttonStyle(.borderless)
@@ -154,7 +159,7 @@ struct WatchLibraryRows: View {
                 SessionPicker()
             }
         }
-        .task(id: library.server) {
+        .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
             await library.refreshHome()
             // Keep now playing and the session list current while the remote is on screen.
             while !Task.isCancelled {
@@ -188,15 +193,17 @@ private struct WatchArtwork<Content: View, Placeholder: View>: View {
 
     var body: some View {
         if library.provider == .plex {
+            let request = Request(server: library.server, revision: library.credentialRevision, item: item)
             Group {
                 if let plexImage { content(plexImage) }
                 else { placeholder() }
             }
-            .task(id: Request(server: library.server, item: item)) {
+            .task(id: request) {
                 plexImage = nil
                 guard let api = library.api as? PlexAPI,
                       let data = try? await api.artwork(item, width: width, wide: wide),
-                      !Task.isCancelled else { return }
+                      !Task.isCancelled, library.server == request.server,
+                      library.credentialRevision == request.revision else { return }
                 #if os(macOS)
                 plexImage = NSImage(data: data).map { Image(nsImage: $0) }
                 #else
@@ -211,6 +218,7 @@ private struct WatchArtwork<Content: View, Placeholder: View>: View {
 
     private struct Request: Equatable {
         let server: WatchLibraryStore.Server?
+        let revision: Int
         let item: WatchItem
     }
 }
@@ -301,11 +309,15 @@ extension View {
         navigationDestination(for: WatchLibraryRoute.self) { route in
             let library = route.provider == .jellyfin ? jellyfin : plex
             if route.server == library.server, library.isReady {
-                if route.item.type == "Series" {
-                    SeriesView(series: route.item, server: route.server).environment(library)
-                } else {
-                    LibraryGallery(folder: route.item, server: route.server).environment(library)
+                Group {
+                    if route.item.type == "Series" {
+                        SeriesView(series: route.item, server: route.server)
+                    } else {
+                        LibraryGallery(folder: route.item, server: route.server)
+                    }
                 }
+                .environment(library)
+                .id(library.credentialRevision)
             }
         }
     }

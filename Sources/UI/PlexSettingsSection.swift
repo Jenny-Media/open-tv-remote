@@ -69,7 +69,7 @@ struct PlexSettingsSection: View {
             .autocorrectionDisabled()
             .accessibilityIdentifier("plexToken")
         if editingConnection != nil {
-            Text("Use a token for the same Plex account to keep your pins and player choice.")
+            Text("Pins and player choices carry over when Plex verifies the same account.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }

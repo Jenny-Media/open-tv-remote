@@ -99,6 +99,8 @@ struct PlexAPI: WatchLibraryAPI {
             throw deliveryMayBeUnknown ? Failure.deliveryUnknown : Failure.unreachable
         }
         guard let response = result.1 as? HTTPURLResponse else { throw Failure.invalidResponse }
+        if target != nil, response.statusCode == 404 { throw Failure.playerUnavailable }
+        if deliveryMayBeUnknown, [502, 504].contains(response.statusCode) { throw Failure.deliveryUnknown }
         guard (200..<300).contains(response.statusCode) else { throw Failure.status(response.statusCode) }
         return (result.0, response)
     }
@@ -118,7 +120,24 @@ struct PlexAPI: WatchLibraryAPI {
         guard identity.machineIdentifier == serverID else { throw Failure.differentServer }
         // Fetch a protected endpoint so an unauthenticated server response can't validate a token.
         _ = try await views(user: "")
+        _ = try await delegationToken()
         return identity
+    }
+
+    /// Plex Media Server exposes its owner only to the owner's token.
+    func verifiedOwner() async -> String? {
+        struct Account: Decodable {
+            let username: String?
+            let signInState: String?
+        }
+        struct Response: Decodable {
+            let account: Account
+            enum CodingKeys: String, CodingKey { case account = "MyPlex" }
+        }
+        guard let (data, _) = try? await request("/myplex/account"),
+              let account = (try? JSONDecoder().decode(Response.self, from: data))?.account,
+              account.signInState == "ok", let username = account.username, !username.isEmpty else { return nil }
+        return username.lowercased()
     }
 
     func publicIdentity() async throws -> Identity {
@@ -158,9 +177,13 @@ struct PlexAPI: WatchLibraryAPI {
             guard let item = episode.item() else { throw Failure.invalidResponse }
             return item
         }
-        guard record.viewedLeafCount == 0 else { return nil }
+        if let total = record.leafCount, let watched = record.viewedLeafCount, total > 0, watched >= total { return nil }
         let episodes = try await titles(Self.metadataPath(series) + "/allLeaves").filter { $0.type == "Episode" }
-        return episodes.first { $0.resumeTicks != nil } ?? episodes.first
+        if let resumed = episodes.last(where: { $0.resumeTicks != nil && $0.userData?.played != true }) { return resumed }
+        if let watched = episodes.lastIndex(where: { $0.userData?.played == true }) {
+            return episodes.dropFirst(watched + 1).first
+        }
+        return episodes.first
     }
 
     func seasons(user: String, series: String) async throws -> [WatchItem] {
@@ -248,10 +271,7 @@ struct PlexAPI: WatchLibraryAPI {
             .init(name: "continuous", value: "1"),
         ])
         guard let queueID = queue.playQueueID else { throw Failure.invalidResponse }
-        let delegation: Records = try await container("/security/token", method: "POST", query: [
-            .init(name: "type", value: "delegation"), .init(name: "scope", value: "all"),
-        ])
-        guard let playbackToken = delegation.token, !playbackToken.isEmpty else { throw Failure.invalidResponse }
+        let playbackToken = try await delegationToken()
         let selectedKey = queue.playQueueSelectedMetadataItemID.flatMap { try? Self.metadataPath(String($0)) } ?? path
         do {
             _ = try await companion("playback/playMedia", to: session, query: [
@@ -271,8 +291,17 @@ struct PlexAPI: WatchLibraryAPI {
         return .plexQueue(queueID)
     }
 
+    private func delegationToken() async throws -> String {
+        let delegation: Records = try await container("/security/token", method: "POST", query: [
+            .init(name: "type", value: "delegation"), .init(name: "scope", value: "all"),
+        ])
+        guard let token = delegation.token, !token.isEmpty else { throw Failure.invalidResponse }
+        return token
+    }
+
     func isPlaying(queueID: Int, on session: String) async throws -> Bool {
-        let data = try await companion("timeline/poll", to: session, query: [.init(name: "wait", value: "0")])
+        let (data, response) = try await companion("timeline/poll", to: session, query: [.init(name: "wait", value: "0")])
+        guard response.value(forHTTPHeaderField: "X-Plex-Client-Identifier") == session else { return false }
         let timeline = CompanionXML()
         guard timeline.parse(data), timeline.hasContainer else { throw Failure.invalidResponse }
         return timeline.videoTimelines.contains { entry in
@@ -296,23 +325,22 @@ struct PlexAPI: WatchLibraryAPI {
                                 query: seekTicks.map { [.init(name: "offset", value: String($0 / 10_000))] } ?? [])
     }
 
-    private func companion(_ action: String, to id: String, query: [URLQueryItem]) async throws -> Data {
+    private func companion(_ action: String, to id: String, query: [URLQueryItem]) async throws -> (Data, HTTPURLResponse) {
         let commandID = Self.commandIDs.withLock { value in
             value += 1
             return value
         }
-        let data: Data
-        do {
-            (data, _) = try await request("/player/\(action)", query: query + [
-                .init(name: "type", value: "video"), .init(name: "commandID", value: String(commandID)),
-            ], target: id, accept: "application/xml", deliveryMayBeUnknown: action == "playback/playMedia")
-        } catch Failure.status(404) { throw Failure.playerUnavailable }
+        let isPlay = action == "playback/playMedia"
+        let (data, response) = try await request("/player/\(action)", query: query + [
+            .init(name: "type", value: "video"), .init(name: "commandID", value: String(commandID)),
+        ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay)
         let result = CompanionXML()
         if result.parse(data), let code = result.result, !(200..<300).contains(code) {
             if code == 404 { throw Failure.playerUnavailable }
+            if isPlay, [502, 504].contains(code) { throw Failure.deliveryUnknown }
             throw Failure.status(code)
         }
-        return data
+        return (data, response)
     }
 
     private static func metadataPath(_ id: String) throws -> String {

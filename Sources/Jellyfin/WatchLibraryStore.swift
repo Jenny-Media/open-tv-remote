@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 import Security
@@ -73,10 +74,7 @@ final class WatchLibraryStore {
         didSet {
             if server != oldValue {
                 cancelPlayback()
-                sessions = []
-                resume = []
-                libraries = []
-                homeError = nil
+                clearContents()
             }
         }
     }
@@ -98,6 +96,8 @@ final class WatchLibraryStore {
     private(set) var resume: [WatchItem] = []
     private(set) var libraries: [WatchItem] = []
     private(set) var homeError: String?
+    private(set) var resumeError: String?
+    private(set) var credentialRevision = 0
     @ObservationIgnored var onPlaybackRequest: (() -> Void)?
 
     @ObservationIgnored private var signInTask: Task<Void, Never>?
@@ -169,6 +169,7 @@ final class WatchLibraryStore {
         guard provider == .plex, let url = PlexAPI.localURL(url.absoluteString), !token.isEmpty else { return }
         if let existing, existing != server { return }
         cancelSignIn()
+        let previousToken = Keychain.plexToken()
         signInError = nil
         isSigningIn = true
         signInTask = Task {
@@ -178,7 +179,17 @@ final class WatchLibraryStore {
                 let discovered = try await probe.publicIdentity()
                 if let existing, existing.id != discovered.machineIdentifier { throw PlexAPI.Failure.differentServer }
                 let api = PlexAPI(baseURL: url, deviceID: Keys.deviceID, token: token, serverID: discovered.machineIdentifier)
+                async let ownerLookup = api.verifiedOwner()
                 let info = try await api.identity()
+                let owner = await ownerLookup.map { Self.plexScope($0, kind: "owner") }
+                let sameToken = existing != nil && previousToken == token
+                var previousOwner = existing.flatMap { $0.userName.isEmpty ? nil : $0.userName }
+                if existing != nil, !sameToken, owner != nil, previousOwner == nil, let previousToken {
+                    let previous = PlexAPI(baseURL: url, deviceID: Keys.deviceID, token: previousToken, serverID: info.machineIdentifier)
+                    previousOwner = await previous.verifiedOwner().map { Self.plexScope($0, kind: "owner") }
+                }
+                let sameOwner = owner != nil && owner == previousOwner
+                let scope = (sameToken || sameOwner ? existing?.userID : nil) ?? owner ?? Self.plexScope(token, kind: "token")
                 try Task.checkCancellation()
                 if let existing, existing != server { return }
                 guard Keychain.savePlexToken(token) else {
@@ -186,16 +197,23 @@ final class WatchLibraryStore {
                     return
                 }
                 let connected = Server(url: url, name: info.friendlyName ?? "Plex", id: info.machineIdentifier,
-                                       userID: existing?.userID ?? UUID().uuidString, userName: "")
-                cancelPlayback()
+                                       userID: scope, userName: owner ?? (sameToken ? previousOwner : nil) ?? "")
+                credentialRevision += 1
+                if server == connected {
+                    cancelPlayback()
+                    clearContents()
+                }
                 server = connected
                 Keys.saveServer(connected, provider: .plex)
-                if existing != nil { await refreshHome() }
             } catch {
                 guard !Task.isCancelled else { return }
                 signInError = error.localizedDescription
             }
         }
+    }
+
+    private static func plexScope(_ value: String, kind: String) -> String {
+        kind + ":" + SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Starts Quick Connect: the user approves our code from a Jellyfin app they're already signed in to.
@@ -279,19 +297,38 @@ final class WatchLibraryStore {
 
     // MARK: Home rows
 
+    private func clearContents() {
+        sessions = []
+        resume = []
+        libraries = []
+        homeError = nil
+        resumeError = nil
+    }
+
     func refreshHome() async {
         guard let api, let server else { return }
+        let revision = credentialRevision
         async let r = api.resume(user: server.userID)
         async let v = api.views(user: server.userID)
-        let newResume = try? await r
-        if !Task.isCancelled, self.server == server, let newResume { resume = newResume }
+        do {
+            let newResume = try await r
+            guard !Task.isCancelled, self.server == server, revision == credentialRevision else { return }
+            resume = newResume
+            resumeError = nil
+        } catch {
+            guard !Task.isCancelled, self.server == server, revision == credentialRevision else { return }
+            if provider == .plex {
+                resume = []
+                resumeError = String(localized: "Couldn't load Continue Watching.")
+            }
+        }
         do {
             let newLibraries = try await v
-            guard !Task.isCancelled, self.server == server else { return }
+            guard !Task.isCancelled, self.server == server, revision == credentialRevision else { return }
             libraries = newLibraries
             homeError = nil
         } catch {
-            guard provider == .plex, !Task.isCancelled, self.server == server else { return }
+            guard provider == .plex, !Task.isCancelled, self.server == server, revision == credentialRevision else { return }
             homeError = error.localizedDescription
         }
     }
@@ -300,8 +337,9 @@ final class WatchLibraryStore {
 
     @discardableResult
     func refreshSessions() async -> Bool {
+        let revision = credentialRevision
         guard let api, let server, let fresh = try? await api.sessions(user: server.userID),
-              !Task.isCancelled, self.server == server else { return false }
+              !Task.isCancelled, self.server == server, revision == credentialRevision else { return false }
         sessions = fresh
         selectedTargets.observe(fresh, server: server.id, user: server.userID)
         return true
@@ -412,13 +450,16 @@ final class WatchLibraryStore {
                 return
             }
             let session = destination.session(in: sessions)
-            let preparation: JellyfinDestination.Preparation = provider == .plex && session != nil ? .ready
-                : destination.prepare(for: session, on: tv) { tv in
-                let app = provider == .jellyfin ? Self.launchApp(for: tv.brand)
+            let openApp: @MainActor (TVDevice) -> Bool? = { tv in
+                let app = self.provider == .jellyfin ? Self.launchApp(for: tv.brand)
                     : CatalogApp.all.first { $0.id == "plex" }?.tvApp(for: tv.brand)
-                guard let app else { return nil }
+                guard isCurrent(), let app else { return nil }
                 return launch(app, isCurrent)
             }
+            let preparation: JellyfinDestination.Preparation = provider == .plex && session != nil ? .ready
+                : destination.prepare(for: session, on: tv, openApp: openApp)
+            var triedOpeningPlex = preparation == .openingApp
+            var rejectedPlexPlayer: WatchPlayer?
             switch preparation {
             case .ready:
                 break
@@ -446,7 +487,11 @@ final class WatchLibraryStore {
                 switch playback.next(in: provider == .plex && !refreshed ? [] : sessions,
                                      refreshed: refreshed, at: clock.now, playing: playing) {
                 case .wait:
-                    break
+                    if refreshed, !triedOpeningPlex, let rejectedPlexPlayer, let tv, destination.targetsSelectedTV,
+                       !sessions.contains(where: { $0.id == rejectedPlexPlayer.id || $0.isAt(tv.host) }) {
+                        triedOpeningPlex = true
+                        if openApp(tv) == true { playStatus = .openingApp }
+                    }
                 case .confirmed:
                     await didStartPlayback(name, shuffled: shuffled)
                     return
@@ -468,6 +513,10 @@ final class WatchLibraryStore {
                     if provider == .plex, let failure, !JellyfinPlaybackAttempt.missingPlayer(failure) {
                         playStatus = .failed(failure.localizedDescription)
                         return
+                    }
+                    if provider == .plex, JellyfinPlaybackAttempt.missingPlayer(failure),
+                       let tv, session.isAt(tv.host) {
+                        rejectedPlexPlayer = session
                     }
                     playback.record(failure, for: session, at: clock.now)
                     playStatus = .starting(name, shuffled: shuffled)
