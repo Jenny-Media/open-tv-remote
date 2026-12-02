@@ -310,7 +310,7 @@ final class JellyfinStore {
         let isCurrent: @MainActor () -> Bool = { [weak self] in self?.launchID == id }
         attempt = Task {
             defer { if launchID == id { launchID = nil } }
-            await refreshSessions()
+            var refreshed = await refreshSessions()
             guard !Task.isCancelled else { return }
             let destination = destination(for: tv)
             let session = destination.session(in: sessions)
@@ -324,11 +324,11 @@ final class JellyfinStore {
             case .openingApp:
                 playStatus = .openingApp
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            case .needsPairing(let name):
-                playStatus = .failed(String(localized: "\(name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself."))
+            case .couldNotOpen(let name):
+                playStatus = .failed(String(localized: "Couldn't open Jellyfin on \(name). Connect to the TV or open Jellyfin directly."))
                 return
             case .needsSession:
-                playStatus = .failed(String(localized: "Open Jellyfin on the device you want to use, then choose it on the Watch tab."))
+                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed))
                 return
             }
             let clock = ContinuousClock()
@@ -336,7 +336,7 @@ final class JellyfinStore {
             var playback = JellyfinPlaybackAttempt(destination: destination)
             var lastError: Error?
             while clock.now < deadline, !Task.isCancelled {
-                let refreshed = await refreshSessions()
+                refreshed = await refreshSessions()
                 guard !Task.isCancelled else { return }
                 switch playback.next(in: sessions, refreshed: refreshed, at: clock.now, playing: playing) {
                 case .wait:
@@ -364,11 +364,9 @@ final class JellyfinStore {
             if let lastError {
                 playStatus = .failed(lastError.localizedDescription)
             } else if !playback.mayHaveStarted {
-                playStatus = .failed(String(localized: "Jellyfin didn't show up on the TV. Make sure it's installed and signed in."))
-            } else if shuffled {
-                playStatus = .failed(String(localized: "Shuffle failed for \(name). Open Jellyfin on the TV, then try again."))
+                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed))
             } else {
-                playStatus = .failed(String(localized: "Jellyfin on the TV didn't start \(name). Open Jellyfin on the TV, then try again."))
+                playStatus = .failed(String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again."))
             }
         }
     }

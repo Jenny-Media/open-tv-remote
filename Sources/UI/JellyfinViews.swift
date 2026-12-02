@@ -254,34 +254,69 @@ extension View {
 // MARK: - Library gallery
 
 private struct LibraryGallery: View {
+    private enum LoadState {
+        case loading, failed
+        case loaded([JellyfinItem])
+    }
+
+    private struct LoadRequest: Equatable {
+        let search: String
+        let server: JellyfinStore.Server?
+        let retryCount: Int
+    }
+
     @Environment(AppModel.self) private var model
     let folder: JellyfinItem
-    @State private var items: [JellyfinItem]?
+    @State private var loadState: LoadState = .loading
     @State private var query = ""
+    @State private var retryCount = 0
 
     var body: some View {
+        let request = LoadRequest(search: query.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  server: model.jellyfin.server, retryCount: retryCount)
         ScrollView {
-            if let items {
+            switch loadState {
+            case .loaded(let items):
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 14)], spacing: 18) {
                     ForEach(items) { Poster(item: $0) }
                 }
                 .padding(20)
                 if items.isEmpty {
-                    Text(query.isEmpty ? "This library is empty." : "Nothing matches.").foregroundStyle(Theme.secondary)
+                    Text(request.search.isEmpty ? "This library is empty." : "Nothing matches.").foregroundStyle(Theme.secondary)
                 }
-            } else {
+            case .loading:
                 ProgressView().padding(40)
+            case .failed:
+                VStack(spacing: 12) {
+                    Text("Couldn't load the Jellyfin library.").foregroundStyle(Theme.secondary)
+                    Button("Try again") { retryCount += 1 }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(24)
             }
         }
         .background(Theme.background)
         .navigationTitle(folder.name)
         .searchable(text: $query, prompt: "Search \(folder.name)")
-        .task(id: query) {
-            guard let api = model.jellyfin.api, let user = model.jellyfin.server?.userID else { return }
-            let term = query.trimmingCharacters(in: .whitespaces)
-            if !term.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+        .task(id: request) { await load(request) }
+    }
+
+    private func load(_ request: LoadRequest) async {
+        guard !Task.isCancelled else { return }
+        loadState = .loading
+        guard let server = request.server, let api = model.jellyfin.api else {
+            loadState = .failed
+            return
+        }
+        do {
+            let search = request.search.isEmpty ? nil : request.search
+            if search != nil { try await Task.sleep(for: .milliseconds(300)) }
+            let items = try await api.items(user: server.userID, parent: folder.id, search: search)
             guard !Task.isCancelled else { return }
-            items = (try? await api.items(user: user, parent: folder.id, search: term.isEmpty ? nil : term)) ?? []
+            loadState = .loaded(items)
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadState = .failed
         }
     }
 }

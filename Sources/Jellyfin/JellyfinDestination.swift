@@ -6,6 +6,10 @@ struct JellyfinDestination {
     let selectedClient: String?
     var selectedOnTV = false
 
+    var targetsSelectedTV: Bool {
+        tvHost != nil && (selectedClient == nil || selectedOnTV)
+    }
+
     func session(in sessions: [JellyfinSession]) -> JellyfinSession? {
         if let selectedClient { return sessions.first { $0.destinationID == selectedClient } }
         guard let tvHost else { return nil }
@@ -16,19 +20,29 @@ struct JellyfinDestination {
     func shouldOpenApp(for session: JellyfinSession?) -> Bool {
         guard let tvHost, session?.nowPlaying == nil else { return false }
         if let session { return session.isAt(tvHost) }
-        return selectedClient == nil || selectedOnTV
+        return targetsSelectedTV
+    }
+
+    func unavailablePlayerMessage(on brand: TVBrand?, refreshed: Bool) -> String {
+        guard refreshed else {
+            return String(localized: "Couldn't check for Jellyfin players. Check your server connection and try again.")
+        }
+        if brand == .roku, targetsSelectedTV {
+            return String(localized: "Couldn't start playback on Roku. Open Jellyfin on your Roku and choose the video there.")
+        }
+        return String(localized: "No Jellyfin player is available. Open Jellyfin on the device you want to use.")
     }
 
     enum Preparation: Equatable {
         case ready, openingApp, needsSession
-        case needsPairing(String)
+        case couldNotOpen(String)
     }
 
     /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
     func prepare(for session: JellyfinSession?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
         if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
             if opened { return .openingApp }
-            if session == nil { return .needsPairing(tv.name) }
+            if session == nil { return .couldNotOpen(tv.name) }
         }
         return session == nil ? .needsSession : .ready
     }

@@ -26,6 +26,29 @@ struct JellyfinDestinationTests {
         #expect(!noTV.shouldOpenApp(for: nil))
     }
 
+    @Test func selectedTVGuidanceFollowsThePlaybackDestination() {
+        let automatic = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+        let local = JellyfinDestination(tvHost: livingRoom, selectedClient: "device:living", selectedOnTV: true)
+        let remote = JellyfinDestination(tvHost: livingRoom, selectedClient: "device:bedroom")
+        let noTV = JellyfinDestination(tvHost: nil, selectedClient: nil)
+
+        #expect(automatic.targetsSelectedTV)
+        #expect(local.targetsSelectedTV)
+        #expect(!remote.targetsSelectedTV)
+        #expect(!noTV.targetsSelectedTV)
+
+        let roku = String(localized: "Couldn't start playback on Roku. Open Jellyfin on your Roku and choose the video there.")
+        let noPlayer = String(localized: "No Jellyfin player is available. Open Jellyfin on the device you want to use.")
+        let lookupFailed = String(localized: "Couldn't check for Jellyfin players. Check your server connection and try again.")
+        #expect(automatic.unavailablePlayerMessage(on: .roku, refreshed: true) == roku)
+        #expect(local.unavailablePlayerMessage(on: .roku, refreshed: true) == roku)
+        #expect(remote.unavailablePlayerMessage(on: .roku, refreshed: true) == noPlayer)
+        #expect(automatic.unavailablePlayerMessage(on: .lg, refreshed: true) == noPlayer)
+        #expect(noTV.unavailablePlayerMessage(on: nil, refreshed: true) == noPlayer)
+        #expect(local.unavailablePlayerMessage(on: .roku, refreshed: false) == lookupFailed)
+        #expect(automatic.unavailablePlayerMessage(on: .lg, refreshed: false) == lookupFailed)
+    }
+
     @Test func missingAutomaticSessionRetriesOnlyOnTheSelectedTV() {
         let stale = client("Expired", host: livingRoom)
         let replaced = client("New", host: livingRoom, playing: true)
@@ -134,7 +157,7 @@ struct JellyfinDestinationTests {
         let prior = client("Old", host: livingRoom, device: "webos")
         let chosen = JellyfinDestination(tvHost: tv.host, selectedClient: prior.destinationID, selectedOnTV: true)
         #expect(chosen.prepare(for: nil, on: tv) { $0.id == tv.id } == .openingApp)
-        #expect(chosen.prepare(for: nil, on: tv) { _ in false } == .needsPairing(tv.name))
+        #expect(chosen.prepare(for: nil, on: tv) { _ in false } == .couldNotOpen(tv.name))
         let other = client("Browser", host: livingRoom, device: "other")
         #expect(chosen.session(in: [other]) == nil)
         let reopened = client("New", host: livingRoom, device: "webos")
