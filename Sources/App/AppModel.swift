@@ -9,6 +9,7 @@ final class AppModel: TVDriverDelegate {
     private(set) var currentID: String? = DeviceStore.currentID {
         didSet {
             if currentID != oldValue {
+                directLaunchID = nil
                 jellyfin.cancelPlayback()
                 plex.cancelPlayback()
             }
@@ -99,6 +100,7 @@ final class AppModel: TVDriverDelegate {
             reportedForegroundApp = nil
         }
     }
+    @ObservationIgnored private var directLaunchID: UUID?
     @ObservationIgnored private var relocateTask: Task<Void, Never>?
     @ObservationIgnored private var relocationAttempted = false
     @ObservationIgnored private var pairingFeedback = PairingFeedback()
@@ -106,12 +108,11 @@ final class AppModel: TVDriverDelegate {
     var current: TVDevice? { devices.first { $0.id == currentID } }
 
     init() {
-        jellyfin.onPlaybackRequest = { [weak plex] in plex?.cancelPlayback() }
-        plex.onPlaybackRequest = { [weak jellyfin] in jellyfin?.cancelPlayback() }
         #if DEBUG
         if DemoMode.isEnabled {
             hadLocalPairingAtLaunch = DemoMode.guideTestProfile == nil
             devices = DemoMode.devices
+            configureWatchPlayback()
             let device = devices[0]
             currentID = device.id
             let driver = DemoDriver(device: device)
@@ -140,6 +141,7 @@ final class AppModel: TVDriverDelegate {
         devices = localDevices
         // Roku needs no pairing. A saved Roku alone is no evidence of a local connection.
         hadLocalPairingAtLaunch = localDevices.contains { $0.brand != .roku && $0.hasCredentials }
+        configureWatchPlayback()
         #if os(iOS)
         NotificationCenter.default.addObserver(forName: RemoteActivityPersistence.actionNotification, object: nil, queue: .main) { [weak self] note in
             guard let event = note.object as? RemoteActivityActionEvent else { return }
@@ -683,12 +685,25 @@ final class AppModel: TVDriverDelegate {
         typed = ""
     }
 
+    private func configureWatchPlayback() {
+        jellyfin.onPlaybackRequest = { [weak self] in
+            self?.directLaunchID = nil
+            self?.plex.cancelPlayback()
+        }
+        plex.onPlaybackRequest = { [weak self] in
+            self?.directLaunchID = nil
+            self?.jellyfin.cancelPlayback()
+        }
+    }
+
     /// Returns false when there's no paired TV to send it to.
     @discardableResult
     func launch(_ app: TVApp) -> Bool {
         jellyfin.cancelPlayback()
         plex.cancelPlayback()
-        return launch(app, isCurrent: { true })
+        let id = UUID()
+        directLaunchID = id
+        return launch(app, isCurrent: { [weak self] in self?.directLaunchID == id })
     }
 
     @discardableResult

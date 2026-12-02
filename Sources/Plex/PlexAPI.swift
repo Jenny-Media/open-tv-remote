@@ -69,7 +69,8 @@ struct PlexAPI: WatchLibraryAPI {
 
     private func request(_ path: String, method: String = "GET", query: [URLQueryItem] = [],
                          target: String? = nil, accept: String = "application/json",
-                         authenticated: Bool = true, deliveryMayBeUnknown: Bool = false) async throws -> (Data, HTTPURLResponse) {
+                         authenticated: Bool = true, deliveryMayBeUnknown: Bool = false,
+                         deadline: ContinuousClock.Instant? = nil) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         guard let local = Self.localURL(baseURL.absoluteString),
               var parts = URLComponents(url: local, resolvingAgainstBaseURL: false) else { throw Failure.invalidResponse }
@@ -90,6 +91,8 @@ struct PlexAPI: WatchLibraryAPI {
         request.setValue(AppBranding.name, forHTTPHeaderField: "X-Plex-Product")
         request.setValue(AppBranding.name, forHTTPHeaderField: "X-Plex-Device-Name")
         request.setValue(target, forHTTPHeaderField: "X-Plex-Target-Client-Identifier")
+        // Check after the identity round trip and outside the ambiguous-delivery catch.
+        if let deadline, ContinuousClock.now >= deadline { throw URLError(.timedOut) }
         let result: (Data, URLResponse)
         do {
             if let transport { result = try await transport(request) }
@@ -259,7 +262,8 @@ struct PlexAPI: WatchLibraryAPI {
         }
     }
 
-    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?) async throws -> WatchPlayReceipt {
+    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
+              deadline: ContinuousClock.Instant? = nil) async throws -> WatchPlayReceipt {
         guard let item = items.first, !serverID.isEmpty, let host = baseURL.host() else { throw Failure.invalidResponse }
         let path = try Self.metadataPath(item)
         let queue: Records = try await container("/playQueues", method: "POST", query: [
@@ -283,7 +287,7 @@ struct PlexAPI: WatchLibraryAPI {
                 .init(name: "containerKey", value: "/playQueues/\(queueID)?window=100&own=1"),
                 .init(name: "token", value: playbackToken),
                 .init(name: "offset", value: String((startTicks ?? 0) / 10_000)),
-            ])
+            ], deadline: deadline)
         } catch Failure.deliveryUnknown {
             // The player may have received Play. Check the new queue without sending again.
         }
@@ -324,7 +328,8 @@ struct PlexAPI: WatchLibraryAPI {
                                 query: seekTicks.map { [.init(name: "offset", value: String($0 / 10_000))] } ?? [])
     }
 
-    private func companion(_ action: String, to id: String, query: [URLQueryItem]) async throws -> (Data, HTTPURLResponse) {
+    private func companion(_ action: String, to id: String, query: [URLQueryItem],
+                           deadline: ContinuousClock.Instant? = nil) async throws -> (Data, HTTPURLResponse) {
         let commandID = Self.commandIDs.withLock { value in
             value += 1
             return value
@@ -332,7 +337,7 @@ struct PlexAPI: WatchLibraryAPI {
         let isPlay = action == "playback/playMedia"
         let (data, response) = try await request("/player/\(action)", query: query + [
             .init(name: "type", value: "video"), .init(name: "commandID", value: String(commandID)),
-        ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay)
+        ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay, deadline: deadline)
         let status = response.statusCode
         let succeeded = (200..<300).contains(status)
         let result = CompanionXML()

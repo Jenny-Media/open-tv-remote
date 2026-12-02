@@ -116,6 +116,29 @@ struct PlexAPITests {
         })
     }
 
+    @Test func playbackPreparationCannotSendPlayAfterTheDeadline() async throws {
+        let calls = RequestLog()
+        let clock = ContinuousClock()
+        let deadline = clock.now + .milliseconds(40)
+        let api = mockAPI(calls: calls) { request in
+            switch request.url?.path {
+            case "/playQueues": return (200, #"{"MediaContainer":{"playQueueID":123}}"#)
+            case "/security/token":
+                try await clock.sleep(until: deadline + .milliseconds(10))
+                return (200, #"{"MediaContainer":{"token":"short-lived"}}"#)
+            default: return (200, "")
+            }
+        }
+
+        let failure = await #expect(throws: URLError.self) {
+            try await api.play(["42"], on: "bedroom", command: .now, startTicks: nil, deadline: deadline)
+        }
+        #expect(failure?.code == .timedOut)
+        let paths = await calls.requests.compactMap { $0.url?.path }
+        #expect(paths.contains("/security/token"))
+        #expect(!paths.contains("/player/playback/playMedia"))
+    }
+
     @Test(arguments: [nil as String?, "living-room", "bedroom"])
     func confirmsPlaybackOnlyFromTheSelectedReceiver(identifier: String?) async throws {
         let api = mockAPI(headers: { _ in identifier.map { ["X-Plex-Client-Identifier": $0] } ?? [:] }) { _ in

@@ -20,7 +20,8 @@ protocol WatchLibraryAPI: Sendable {
     func seasons(user: String, series: String) async throws -> [WatchItem]
     func episodes(user: String, series: String, season: String) async throws -> [WatchItem]
     func sessions(user: String) async throws -> [WatchPlayer]
-    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?) async throws -> WatchPlayReceipt
+    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
+              deadline: ContinuousClock.Instant?) async throws -> WatchPlayReceipt
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws
 }
 
@@ -193,7 +194,8 @@ struct JellyfinAPI: WatchLibraryAPI {
     }
 
     /// Shuffle takes a container (a series, a season) and plays everything in it in random order.
-    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?) async throws -> WatchPlayReceipt {
+    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
+              deadline: ContinuousClock.Instant? = nil) async throws -> WatchPlayReceipt {
         _ = try await request("POST", "Sessions/\(session)/Playing", query: [
             "playCommand": command.rawValue, "itemIds": items.joined(separator: ","), "startPositionTicks": startTicks.map(String.init),
         ])
