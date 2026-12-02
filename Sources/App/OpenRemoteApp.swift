@@ -82,7 +82,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage private var firstGuideState: FirstGuideState
-    @State private var jellyfinPath: [JellyfinRoute] = []
+    @State private var watchPath: [WatchLibraryRoute] = []
 
     private enum FirstGuideState: String {
         case unclassified, pending, handled
@@ -101,12 +101,18 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack(path: $jellyfinPath) {
+        NavigationStack(path: $watchPath) {
             pager
-                .jellyfinDestinations(on: model.jellyfin.server)
+                .watchLibraryDestinations(jellyfin: model.jellyfin, plex: model.plex)
         }
             .onChange(of: model.jellyfin.server) { _, server in
-                jellyfinPath.removeAll { $0.server != server }
+                watchPath.removeAll { $0.provider == .jellyfin && $0.server != server }
+            }
+            .onChange(of: model.plex.server) { _, server in
+                watchPath.removeAll { $0.provider == .plex && $0.server != server }
+            }
+            .onChange(of: model.plex.isEnabled) { _, enabled in
+                if !enabled { watchPath.removeAll { $0.provider == .plex } }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if firstGuideState == .pending && model.remoteInputAvailable {
@@ -125,7 +131,12 @@ struct RootView: View {
                     .background(.bar)
                 }
             }
-            .safeAreaInset(edge: .bottom) { JellyfinStatusBar() }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 0) {
+                    WatchPlaybackBanner().environment(model.jellyfin)
+                    WatchPlaybackBanner().environment(model.plex)
+                }
+            }
             #if os(iOS)
             .background {
                 VolumeButtons(isEnabled: scenePhase == .active && model.current != nil &&

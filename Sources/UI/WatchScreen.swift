@@ -1,24 +1,29 @@
 import SwiftUI
 
-/// The second page: things to watch. Pinned Jellyfin items, app shortcuts, and Jellyfin rows.
+/// The second page: things to watch from media servers and TV apps.
 struct WatchScreen: View {
     @Environment(AppModel.self) private var model
     var openApps: (() -> Void)?
 
     var body: some View {
-        let jellyfin = model.jellyfin
+        let libraries = [model.jellyfin, model.plex].filter(\.isReady)
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
-                if jellyfin.isReady {
-                    JellyfinNowPlayingCard()
-                    if !jellyfin.pins.isEmpty {
-                        JellyfinPinnedGrid()
+                ForEach(libraries, id: \.provider) { library in
+                    Group {
+                        WatchNowPlayingCard()
+                        if !library.pins.isEmpty { WatchPinnedGrid() }
                     }
+                    .environment(library)
                 }
                 apps
-                if jellyfin.isReady {
-                    JellyfinRows()
+                ForEach(libraries, id: \.provider) { library in
+                    VStack(alignment: .leading, spacing: 10) {
+                        if libraries.count > 1 { Text(library.provider.name).font(.headline) }
+                        WatchLibraryRows()
+                    }
+                    .environment(library)
                 }
             }
             .padding(.horizontal, 20)

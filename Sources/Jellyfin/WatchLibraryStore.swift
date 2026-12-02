@@ -1,12 +1,14 @@
+import CryptoKit
 import Foundation
 import Observation
 import Security
 
-/// Optional Jellyfin integration: off until the user turns it on, then signs in to one server
-/// and plays things on the Jellyfin app running on the TV.
+/// One optional media library and its connected playback destinations.
 @MainActor
 @Observable
-final class JellyfinStore {
+final class WatchLibraryStore {
+    let provider: WatchProvider
+
     struct Server: Codable, Hashable {
         var url: URL
         var name: String
@@ -25,26 +27,28 @@ final class JellyfinStore {
             var name: String
             var type: String
             var collectionType: String?
+            var artwork: [String: String]?
 
-            init(_ item: JellyfinItem) {
+            init(_ item: WatchItem, keepArtwork: Bool) {
                 id = item.id
                 name = item.name
                 type = item.type
                 collectionType = item.collectionType
+                artwork = keepArtwork ? item.imageTags : nil
             }
 
-            var jellyfin: JellyfinItem {
-                JellyfinItem(id: id, name: name, type: type, collectionType: collectionType, seriesName: nil, seriesID: nil,
+            var watchItem: WatchItem {
+                WatchItem(id: id, name: name, type: type, collectionType: collectionType, seriesName: nil, seriesID: nil,
                              seasonNumber: nil, episodeNumber: nil, year: nil, overview: nil, runTimeTicks: nil,
-                             imageTags: ["Primary": ""], userData: nil)
+                             imageTags: artwork ?? ["Primary": ""], userData: nil)
             }
         }
     }
 
     struct Found: Identifiable, Hashable {
-        var id: String { info.id }
+        let id: String
         let url: URL
-        let info: JellyfinServerInfo
+        let name: String
     }
 
     enum PlayStatus: Equatable {
@@ -55,9 +59,10 @@ final class JellyfinStore {
         case failed(String)
     }
 
-    var isEnabled = UserDefaults.standard.bool(forKey: Keys.enabled) {
+    var isEnabled: Bool {
         didSet {
-            CloudSettings.set(isEnabled, forKey: Keys.enabled)
+            if provider == .jellyfin { CloudSettings.set(isEnabled, forKey: Keys.enabled) }
+            else { UserDefaults.standard.set(isEnabled, forKey: Keys.plexEnabled) }
             if !isEnabled {
                 cancelSignIn()
                 cancelPlayback()
@@ -65,13 +70,14 @@ final class JellyfinStore {
         }
     }
 
-    private(set) var server: Server? = Keys.loadServer() {
+    private(set) var server: Server? {
         didSet {
             if server != oldValue {
                 cancelPlayback()
                 sessions = []
                 resume = []
                 libraries = []
+                homeError = nil
             }
         }
     }
@@ -80,46 +86,69 @@ final class JellyfinStore {
     private(set) var quickConnectCode: String?
     private(set) var passwordOnly = false
     private(set) var signInError: String?
-    private(set) var sessions: [JellyfinSession] = []
+    private(set) var isSigningIn = false
+    private(set) var sessions: [WatchPlayer] = []
     private(set) var playStatus: PlayStatus = .idle
     private var attempt: Task<Void, Never>?
     typealias Launch = @MainActor (TVApp, @escaping @MainActor () -> Bool) -> Bool
     @ObservationIgnored private var launchID: UUID?
-    private var selectedTargets = JellyfinTargetPreferences() {
+    private var selectedTargets: JellyfinTargetPreferences {
         didSet { if selectedTargets != oldValue { selectedTargets.save() } }
     }
     /// Rows on the remote screen.
-    private(set) var resume: [JellyfinItem] = []
-    private(set) var libraries: [JellyfinItem] = []
+    private(set) var resume: [WatchItem] = []
+    private(set) var libraries: [WatchItem] = []
+    private(set) var homeError: String?
+    @ObservationIgnored var onPlaybackRequest: (() -> Void)?
 
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var pending: URL?
 
+    init(provider: WatchProvider = .jellyfin) {
+        self.provider = provider
+        isEnabled = UserDefaults.standard.bool(forKey: provider == .jellyfin ? Keys.enabled : Keys.plexEnabled)
+        server = Keys.loadServer(provider)
+        allPins = Keys.loadPins(provider)
+        selectedTargets = JellyfinTargetPreferences(provider: provider)
+    }
+
     var isReady: Bool { isEnabled && api?.token != nil }
 
-    var api: JellyfinAPI? {
+    var api: (any WatchLibraryAPI)? {
         guard let server else { return nil }
+        if provider == .plex {
+            return PlexAPI(baseURL: server.url, deviceID: Keys.deviceID, token: Keychain.plexToken(),
+                           serverID: server.id)
+        }
         return JellyfinAPI(baseURL: server.url, deviceID: Keys.deviceID, token: Keychain.token(for: server.id))
     }
 
     // MARK: Finding a server
 
-    /// Jellyfin answers its public info endpoint without signing in, so a quick sweep of the
-    /// subnet finds servers. (Its UDP broadcast discovery needs an entitlement on iOS.)
+    /// Sweep the local subnet for the provider's public server identity.
     func scan() {
         guard !isScanning else { return }
         isScanning = true
         found = []
         Task {
+            let provider = self.provider
+            let deviceID = Keys.deviceID
+            let port: UInt16 = provider == .jellyfin ? 8096 : 32400
             let hosts = LocalNetwork.subnetHosts()
             for chunk in stride(from: 0, to: hosts.count, by: 64).map({ Array(hosts[$0..<min($0 + 64, hosts.count)]) }) {
+                guard isEnabled else { break }
                 let results = await withTaskGroup(of: Found?.self) { group in
                     for host in chunk {
                         group.addTask {
-                            guard await PortProbe.isOpen(host, 8096, timeout: 0.6),
-                                  let url = URL(string: "http://\(host):8096"),
-                                  let info = await JellyfinAPI.publicInfo(url) else { return nil }
-                            return Found(url: url, info: info)
+                            guard await PortProbe.isOpen(host, port, timeout: 0.6),
+                                  let url = URL(string: "http://\(host):\(port)") else { return nil }
+                            if provider == .plex {
+                                let api = PlexAPI(baseURL: url, deviceID: deviceID, token: nil)
+                                guard let info = try? await api.publicIdentity() else { return nil }
+                                return Found(id: info.machineIdentifier, url: url, name: info.friendlyName ?? host)
+                            }
+                            guard let info = await JellyfinAPI.publicInfo(url) else { return nil }
+                            return Found(id: info.id, url: url, name: info.serverName)
                         }
                     }
                     var out: [Found] = []
@@ -136,6 +165,33 @@ final class JellyfinStore {
     }
 
     // MARK: Signing in
+
+    func connectPlex(to url: URL, token: String) {
+        guard provider == .plex, let url = PlexAPI.localURL(url.absoluteString), !token.isEmpty else { return }
+        cancelSignIn()
+        signInError = nil
+        isSigningIn = true
+        signInTask = Task {
+            defer { if !Task.isCancelled { isSigningIn = false } }
+            do {
+                let api = PlexAPI(baseURL: url, deviceID: Keys.deviceID, token: token)
+                let info = try await api.identity()
+                try Task.checkCancellation()
+                guard Keychain.savePlexToken(token) else {
+                    signInError = String(localized: "Couldn't save your Plex token.")
+                    return
+                }
+                let profile = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+                let connected = Server(url: url, name: info.friendlyName ?? "Plex", id: info.machineIdentifier,
+                                       userID: profile, userName: "")
+                server = connected
+                Keys.saveServer(connected, provider: .plex)
+            } catch {
+                guard !Task.isCancelled else { return }
+                signInError = error.localizedDescription
+            }
+        }
+    }
 
     /// Starts Quick Connect: the user approves our code from a Jellyfin app they're already signed in to.
     func signIn(to url: URL) {
@@ -188,6 +244,7 @@ final class JellyfinStore {
         quickConnectCode = nil
         passwordOnly = false
         pending = nil
+        isSigningIn = false
     }
 
     var signingInTo: URL? { pending }
@@ -205,9 +262,10 @@ final class JellyfinStore {
     }
 
     func signOut() {
-        if let server { Keychain.setToken(nil, for: server.id) }
+        if provider == .plex { _ = Keychain.savePlexToken(nil) }
+        else if let server { Keychain.setToken(nil, for: server.id) }
         server = nil
-        Keys.saveServer(nil)
+        Keys.saveServer(nil, provider: provider)
     }
 
     // MARK: Home rows
@@ -218,8 +276,15 @@ final class JellyfinStore {
         async let v = api.views(user: server.userID)
         let newResume = try? await r
         if !Task.isCancelled, self.server == server, let newResume { resume = newResume }
-        let newLibraries = try? await v
-        if !Task.isCancelled, self.server == server, let newLibraries { libraries = newLibraries }
+        do {
+            let newLibraries = try await v
+            guard !Task.isCancelled, self.server == server else { return }
+            libraries = newLibraries
+            homeError = nil
+        } catch {
+            guard provider == .plex, !Task.isCancelled, self.server == server else { return }
+            homeError = error.localizedDescription
+        }
     }
 
     // MARK: Playing on the TV
@@ -239,11 +304,11 @@ final class JellyfinStore {
                                    selectedOnTV: choice?.onSelectedTV == true)
     }
 
-    func target(for tv: TVDevice?) -> JellyfinSession? {
+    func target(for tv: TVDevice?) -> WatchPlayer? {
         destination(for: tv).session(in: sessions)
     }
 
-    func choose(_ session: JellyfinSession?, for tv: TVDevice?) {
+    func choose(_ session: WatchPlayer?, for tv: TVDevice?) {
         guard let server else { return }
         let choice = session.map { session in
             JellyfinTargetPreferences.Choice(clientID: session.destinationID, onSelectedTV: tv.map { session.isAt($0.host) } ?? false)
@@ -265,16 +330,18 @@ final class JellyfinStore {
         playStatus = .idle
     }
 
-    /// Plays an item on the TV's Jellyfin app, opening the app first if it isn't running.
-    func play(_ item: JellyfinItem, resume: Bool, on tv: TVDevice?, launch: @escaping Launch) {
+    /// Plays an item on the TV, opening the provider's app first if it isn't running.
+    func play(_ item: WatchItem, resume: Bool, on tv: TVDevice?, launch: @escaping Launch) {
+        onPlaybackRequest?()
         perform(item.name, on: tv, launch: launch, playing: { $0.id == item.id }) { api, session in
-            try await api.play([item.id], on: session, startTicks: resume ? item.resumeTicks : nil)
+            try await api.play([item.id], on: session, command: .now, startTicks: resume ? item.resumeTicks : nil)
         }
     }
 
     /// Plays the next unwatched episode of a series, resuming it if it was started.
-    func playNext(in series: JellyfinItem, on tv: TVDevice?, launch: @escaping Launch) {
+    func playNext(in series: WatchItem, on tv: TVDevice?, launch: @escaping Launch) {
         guard let api, let user = server?.userID else { return }
+        onPlaybackRequest?()
         cancelPlayback()
         attempt = Task {
             let next = try? await api.nextUp(user: user, series: series.id)
@@ -282,7 +349,7 @@ final class JellyfinStore {
             guard let next else {
                 // Everything watched (or never started): start from the first episode.
                 perform(series.name, on: tv, launch: launch, playing: { $0.seriesID == series.id }) { api, session in
-                    try await api.play([series.id], on: session)
+                    try await api.play([series.id], on: session, command: .now, startTicks: nil)
                 }
                 return
             }
@@ -290,21 +357,22 @@ final class JellyfinStore {
         }
     }
 
-    func shuffle(_ series: JellyfinItem, on tv: TVDevice?, launch: @escaping Launch) {
+    func shuffle(_ series: WatchItem, on tv: TVDevice?, launch: @escaping Launch) {
+        onPlaybackRequest?()
         perform(series.name, on: tv, launch: launch, shuffled: true, playing: { $0.seriesID == series.id }) { api, session in
-            try await api.play([series.id], on: session, command: .shuffle)
+            try await api.play([series.id], on: session, command: .shuffle, startTicks: nil)
         }
     }
 
-    /// Runs `command` against the TV's Jellyfin session until the TV reports `playing`.
+    /// Runs `command` against the chosen player and waits for playback confirmation.
     ///
     /// The app only takes play commands while it's in front, and the server keeps listing it for a
     /// while after it's backgrounded, so a listed session proves nothing. Opening the app while it's
     /// playing drops it back to its home screen, so only open it when nothing is playing.
     private func perform(_ name: String, on tv: TVDevice?, launch: @escaping Launch,
                          shuffled: Bool = false,
-                         playing: @escaping (JellyfinItem) -> Bool,
-                         command: @escaping (JellyfinAPI, String) async throws -> Void) {
+                         playing: @escaping (WatchItem) -> Bool,
+                         command: @escaping (any WatchLibraryAPI, String) async throws -> Void) {
         guard let api else { return }
         cancelPlayback()
         let id = UUID()
@@ -317,7 +385,9 @@ final class JellyfinStore {
             let destination = destination(for: tv)
             let session = destination.session(in: sessions)
             let preparation = destination.prepare(for: session, on: tv) { tv in
-                guard let app = Self.launchApp(for: tv.brand) else { return nil }
+                let app = provider == .jellyfin ? Self.launchApp(for: tv.brand)
+                    : CatalogApp.all.first { $0.id == "plex" }?.tvApp(for: tv.brand)
+                guard let app else { return nil }
                 return launch(app, isCurrent)
             }
             switch preparation {
@@ -327,13 +397,15 @@ final class JellyfinStore {
                 playStatus = .openingApp
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
             case .couldNotOpen(let name, let needsPairing):
-                playStatus = .failed(needsPairing
-                    ? String(localized: "\(name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself.")
-                    : String(localized: "Couldn't open Jellyfin on \(name). Connect to the TV or open Jellyfin directly."))
+                playStatus = .failed(provider == .plex
+                    ? String(localized: "Couldn't open Plex on \(name). Open Plex on the TV or choose another player.")
+                    : needsPairing
+                        ? String(localized: "\(name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself.")
+                        : String(localized: "Couldn't open Jellyfin on \(name). Connect to the TV or open Jellyfin directly."))
                 return
             case .needsSession:
                 playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
-                    hasOtherPlayers: !sessions.isEmpty))
+                    hasOtherPlayers: !sessions.isEmpty, provider: provider))
                 return
             }
             let clock = ContinuousClock()
@@ -342,7 +414,8 @@ final class JellyfinStore {
             while clock.now < deadline, !Task.isCancelled {
                 refreshed = await refreshSessions()
                 guard !Task.isCancelled else { return }
-                switch playback.next(in: sessions, refreshed: refreshed, at: clock.now, playing: playing) {
+                switch playback.next(in: sessions, refreshed: refreshed, at: clock.now,
+                                     retryUnconfirmed: provider == .jellyfin, playing: playing) {
                 case .wait:
                     break
                 case .confirmed:
@@ -360,52 +433,59 @@ final class JellyfinStore {
                         failure = error
                     }
                     guard !Task.isCancelled else { return }
+                    if provider == .plex, let failure, !JellyfinPlaybackAttempt.missingPlayer(failure) {
+                        playStatus = .failed(failure.localizedDescription)
+                        return
+                    }
                     playback.record(failure, for: session, at: clock.now)
                     playStatus = .starting(name, shuffled: shuffled)
                 }
                 try? await Task.sleep(for: .seconds(1.5))
             }
             guard !Task.isCancelled else { return }
-            playStatus = .failed(playback.failureMessage(on: tv?.brand, sessions: sessions, refreshed: refreshed))
+            playStatus = .failed(playback.failureMessage(on: tv?.brand, sessions: sessions, refreshed: refreshed, provider: provider))
         }
     }
 
     // MARK: Pins
 
     /// Shows, movies and libraries pinned to the top of the Watch page, for this server.
-    var pins: [JellyfinItem] {
-        allPins.filter { $0.server == server?.id }.map(\.item.jellyfin)
+    var pins: [WatchItem] { allPins.filter { $0.server == pinScope }.map(\.item.watchItem) }
+
+    private var pinScope: String? {
+        guard let server else { return nil }
+        return provider == .jellyfin ? server.id : server.id + "/" + server.userID
     }
 
-    func isPinned(_ item: JellyfinItem) -> Bool {
-        allPins.contains { $0.server == server?.id && $0.item.id == item.id }
+    func isPinned(_ item: WatchItem) -> Bool {
+        allPins.contains { $0.server == pinScope && $0.item.id == item.id }
     }
 
-    func togglePin(_ item: JellyfinItem) {
-        guard let server else { return }
+    func togglePin(_ item: WatchItem) {
+        guard let pinScope else { return }
         if isPinned(item) {
-            allPins.removeAll { $0.server == server.id && $0.item.id == item.id }
+            allPins.removeAll { $0.server == pinScope && $0.item.id == item.id }
         } else {
-            allPins.append(Pin(server: server.id, item: Pin.Item(item)))
+            allPins.append(Pin(server: pinScope, item: Pin.Item(item, keepArtwork: provider == .plex)))
         }
     }
 
     func movePins(from source: IndexSet, to destination: Int) {
-        var mine = allPins.filter { $0.server == server?.id }
+        var mine = allPins.filter { $0.server == pinScope }
         mine.move(fromOffsets: source, toOffset: destination)
-        allPins = allPins.filter { $0.server != server?.id } + mine
+        allPins = allPins.filter { $0.server != pinScope } + mine
     }
 
     func removePins(at offsets: IndexSet) {
         let ids = offsets.map { pins[$0].id }
-        allPins.removeAll { $0.server == server?.id && ids.contains($0.item.id) }
+        allPins.removeAll { $0.server == pinScope && ids.contains($0.item.id) }
     }
 
-    private var allPins: [Pin] = Keys.loadPins() {
-        didSet { Keys.savePins(allPins) }
+    private var allPins: [Pin] {
+        didSet { Keys.savePins(allPins, provider: provider) }
     }
 
-    func send(_ command: JellyfinAPI.PlayState, to session: JellyfinSession, seekBy seconds: Int64? = nil) {
+    func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekBy seconds: Int64? = nil) {
         guard let api else { return }
         Task {
             var ticks: Int64?
@@ -413,7 +493,7 @@ final class JellyfinStore {
                 let position = session.playState?.positionTicks ?? 0
                 ticks = max(0, position + seconds * .ticksPerSecond)
             }
-            try? await api.send(command, to: session.id, seekTicks: ticks)
+            try? await api.send(command, to: session, seekTicks: ticks)
             try? await Task.sleep(for: .milliseconds(600))
             await refreshSessions()
         }
@@ -453,13 +533,19 @@ private enum Keys {
     static let server = CloudSettings.jellyfinServer
     static let deviceKey = "jellyfin.deviceID"
     static let pinsKey = CloudSettings.jellyfinPins
+    static let plexEnabled = "plex.enabled"
+    private static let plexServer = "plex.server.v1"
+    private static let plexPins = "plex.pins.v1"
 
-    static func loadPins() -> [JellyfinStore.Pin] {
-        UserDefaults.standard.data(forKey: pinsKey).flatMap { try? JSONDecoder().decode([JellyfinStore.Pin].self, from: $0) } ?? []
+    static func loadPins(_ provider: WatchProvider = .jellyfin) -> [WatchLibraryStore.Pin] {
+        UserDefaults.standard.data(forKey: provider == .jellyfin ? pinsKey : plexPins)
+            .flatMap { try? JSONDecoder().decode([WatchLibraryStore.Pin].self, from: $0) } ?? []
     }
 
-    static func savePins(_ pins: [JellyfinStore.Pin]) {
-        CloudSettings.set(CloudSettings.encode(pins), forKey: pinsKey)
+    static func savePins(_ pins: [WatchLibraryStore.Pin], provider: WatchProvider) {
+        let data = CloudSettings.encode(pins)
+        if provider == .jellyfin { CloudSettings.set(data, forKey: pinsKey) }
+        else { UserDefaults.standard.set(data, forKey: plexPins) }
     }
 
     static var deviceID: String {
@@ -469,17 +555,44 @@ private enum Keys {
         return id
     }
 
-    static func loadServer() -> JellyfinStore.Server? {
-        UserDefaults.standard.data(forKey: server).flatMap { try? JSONDecoder().decode(JellyfinStore.Server.self, from: $0) }
+    static func loadServer(_ provider: WatchProvider = .jellyfin) -> WatchLibraryStore.Server? {
+        UserDefaults.standard.data(forKey: provider == .jellyfin ? server : plexServer)
+            .flatMap { try? JSONDecoder().decode(WatchLibraryStore.Server.self, from: $0) }
     }
 
-    static func saveServer(_ value: JellyfinStore.Server?) {
-        CloudSettings.set(value.flatMap { CloudSettings.encode($0) }, forKey: server)
+    static func saveServer(_ value: WatchLibraryStore.Server?, provider: WatchProvider = .jellyfin) {
+        let data = value.flatMap { CloudSettings.encode($0) }
+        if provider == .jellyfin { CloudSettings.set(data, forKey: server) }
+        else { UserDefaults.standard.set(data, forKey: plexServer) }
     }
 }
 
-/// The sign-in token, kept in iCloud Keychain so the user's other devices are signed in too.
+/// Provider credentials. Only Jellyfin uses iCloud Keychain.
 private enum Keychain {
+    private static var plexQuery: [String: Any] {
+        ClientIdentity.scoped([kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: "media.jenny.remotelab.plex",
+                               kSecAttrAccount as String: "local-server"])
+    }
+
+    static func plexToken() -> String? { read(plexQuery) }
+
+    static func savePlexToken(_ token: String?) -> Bool {
+        let query = plexQuery
+        guard let token else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let values = [kSecValueData as String: Data(token.utf8)]
+        let status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+        if status != errSecItemNotFound { return status == errSecSuccess }
+        var attributes = query
+        attributes[kSecValueData as String] = Data(token.utf8)
+        if syncs {
+            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        }
+        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
+    }
     /// iCloud Keychain needs the data-protection keychain, which unsigned Mac builds can't use.
     private static var syncs: Bool {
         #if os(macOS)
