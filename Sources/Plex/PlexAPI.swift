@@ -99,9 +99,8 @@ struct PlexAPI: WatchLibraryAPI {
             throw deliveryMayBeUnknown ? Failure.deliveryUnknown : Failure.unreachable
         }
         guard let response = result.1 as? HTTPURLResponse else { throw Failure.invalidResponse }
-        if target != nil, response.statusCode == 404 { throw Failure.playerUnavailable }
-        if deliveryMayBeUnknown, [502, 504].contains(response.statusCode) { throw Failure.deliveryUnknown }
-        guard (200..<300).contains(response.statusCode) else { throw Failure.status(response.statusCode) }
+        // Companion responses use both the HTTP status and an optional XML result.
+        guard target != nil || (200..<300).contains(response.statusCode) else { throw Failure.status(response.statusCode) }
         return (result.0, response)
     }
 
@@ -334,12 +333,15 @@ struct PlexAPI: WatchLibraryAPI {
         let (data, response) = try await request("/player/\(action)", query: query + [
             .init(name: "type", value: "video"), .init(name: "commandID", value: String(commandID)),
         ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay)
+        let status = response.statusCode
+        let succeeded = (200..<300).contains(status)
         let result = CompanionXML()
-        if result.parse(data), let code = result.result, !(200..<300).contains(code) {
-            if code == 404 { throw Failure.playerUnavailable }
-            if isPlay, [502, 504].contains(code) { throw Failure.deliveryUnknown }
-            throw Failure.status(code)
-        }
+        let code = (succeeded || status == 500) && result.parse(data) ? result.result : nil
+        if status == 404 || code == 404 { throw Failure.playerUnavailable }
+        let reportedStatus = succeeded ? code ?? status : status
+        if isPlay, [500, 502, 504].contains(reportedStatus) { throw Failure.deliveryUnknown }
+        guard succeeded else { throw Failure.status(status) }
+        if let code, !(200..<300).contains(code) { throw Failure.status(code) }
         return (data, response)
     }
 

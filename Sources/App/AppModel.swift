@@ -685,7 +685,14 @@ final class AppModel: TVDriverDelegate {
 
     /// Returns false when there's no paired TV to send it to.
     @discardableResult
-    func launch(_ app: TVApp, isCurrent: @escaping @MainActor () -> Bool = { true }) -> Bool {
+    func launch(_ app: TVApp) -> Bool {
+        jellyfin.cancelPlayback()
+        plex.cancelPlayback()
+        return launch(app, isCurrent: { true })
+    }
+
+    @discardableResult
+    func launch(_ app: TVApp, isCurrent: @escaping @MainActor () -> Bool) -> Bool {
         guard isCurrent(), let driver, current?.hasCredentials == true else { return false }
         if isConnectionPaused { reconnect() }
         #if os(iOS)

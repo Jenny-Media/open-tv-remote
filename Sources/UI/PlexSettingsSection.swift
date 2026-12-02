@@ -23,9 +23,15 @@ struct PlexSettingsSection: View {
                 } else {
                     connectionForm
                 }
+                if let error = plex.signInError {
+                    Text(error).font(.footnote).foregroundStyle(Theme.power)
+                }
             }
         } footer: {
             Text("Browse your Plex library and play shows and movies on your TV’s Plex app.")
+        }
+        .onAppear {
+            if address.isEmpty, let server = plex.server { address = server.url.absoluteString }
         }
         .onDisappear { token = "" }
         .onChange(of: plex.isReady) { _, ready in
@@ -88,10 +94,12 @@ struct PlexSettingsSection: View {
                 plex.connectPlex(to: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines), updating: editingConnection)
             }
             .disabled(PlexAPI.localURL(address) == nil || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if editingConnection != nil { Button("Cancel") { stopEditing() } }
-        }
-        if let error = plex.signInError {
-            Text(error).font(.footnote).foregroundStyle(Theme.power)
+            if editingConnection != nil {
+                Button("Cancel") {
+                    plex.cancelSignIn()
+                    stopEditing()
+                }
+            }
         }
     }
 }

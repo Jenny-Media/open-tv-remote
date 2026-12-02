@@ -90,7 +90,7 @@ struct PlexAPITests {
         #expect(sent.url?.absoluteString.contains("setup-token") == false)
     }
 
-    @Test(arguments: [nil as Int?, 502, 504])
+    @Test(arguments: [nil as Int?, 500, 502, 504])
     func aLostPlayReplyIsVerifiedAgainstTheNewQueueWithoutResending(status: Int?) async throws {
         let calls = RequestLog()
         let api = mockAPI(calls: calls, headers: { _ in ["X-Plex-Client-Identifier": "bedroom"] }) { request in
@@ -98,6 +98,7 @@ struct PlexAPITests {
             case "/playQueues": return (200, #"{"MediaContainer":{"playQueueID":123}}"#)
             case "/security/token": return (200, #"{"MediaContainer":{"token":"short-lived"}}"#)
             case "/player/playback/playMedia":
+                if status == 500 { return (500, #"<Response code="2000" status="Player response unavailable"/>"#) }
                 if let status { return (status, "") }
                 throw URLError(.timedOut)
             case "/player/timeline/poll":
@@ -213,8 +214,9 @@ struct PlexAPITests {
         #expect(items.map(\.id) == ["11", "12"])
     }
 
-    @Test func stalePlexPlayerIsDistinctFromARejectedServerToken() async throws {
-        let api = mockAPI { _ in (404, "") }
+    @Test(arguments: [404, 500])
+    func stalePlexPlayerIsDistinctFromARejectedServerToken(status: Int) async throws {
+        let api = mockAPI { _ in (status, #"<Response code="404" status="Player unavailable"/>"#) }
         let player = WatchPlayer(id: "player", deviceID: nil, deviceName: nil, client: nil, remoteEndPoint: nil,
                                  remoteControl: true, nowPlaying: nil, playState: nil)
         do {
