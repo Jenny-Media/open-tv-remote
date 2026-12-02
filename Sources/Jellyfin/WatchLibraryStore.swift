@@ -87,7 +87,7 @@ final class WatchLibraryStore {
     private(set) var sessions: [WatchPlayer] = []
     private(set) var playStatus: PlayStatus = .idle
     private var attempt: Task<Void, Never>?
-    typealias Launch = @MainActor (TVApp, @escaping @MainActor () -> Bool) -> Bool
+    typealias Launch = @MainActor (TVAppLaunch) -> Bool
     @ObservationIgnored private var launchID: UUID?
     private var selectedTargets: JellyfinTargetPreferences {
         didSet { if selectedTargets != oldValue { selectedTargets.save() } }
@@ -195,12 +195,10 @@ final class WatchLibraryStore {
                     let previous = PlexAPI(baseURL: prior.url, deviceID: Keys.deviceID, token: previousToken, serverID: prior.id)
                     previousOwner = await previous.verifiedOwner().map { Self.plexScope($0, kind: "owner") }
                 }
-                let sameOwner = owner != nil && owner == previousOwner
-                let verifiedOwner = owner ?? (sameToken ? previousOwner : nil)
-                let ownerScope = verifiedOwner.map { Keys.plexPreferenceScope(for: $0, server: info.machineIdentifier) }
-                let scope = (sameToken || sameOwner ? prior?.userID : nil) ?? ownerScope ?? tokenScope
+                let savedOwner = Keys.plexTokenOwner(for: tokenScope, server: info.machineIdentifier)
+                let verifiedOwner = owner ?? (sameToken ? previousOwner : nil) ?? savedOwner
                 let connected = Server(url: url, name: info.friendlyName ?? "Plex", id: info.machineIdentifier,
-                                       userID: scope, userName: verifiedOwner ?? "")
+                                       userID: verifiedOwner ?? tokenScope, userName: verifiedOwner ?? "")
                 let connection = PlexConnection(server: connected, token: token)
                 try Task.checkCancellation()
                 guard previousServer == server else { return }
@@ -208,8 +206,13 @@ final class WatchLibraryStore {
                     signInError = String(localized: "Couldn't save your Plex token.")
                     return
                 }
-                if let verifiedOwner, scope != ownerScope {
-                    Keys.rememberPlexPreferenceScope(scope, for: verifiedOwner, server: connected.id)
+                if let verifiedOwner {
+                    let sameAccount = previousOwner == verifiedOwner || (previousOwner == nil && sameToken)
+                    let earlierScope = Keys.legacyPlexPreferenceScope(for: verifiedOwner, server: connected.id)
+                    let matchingTokenScope = savedOwner == nil || savedOwner == verifiedOwner ? tokenScope : nil
+                    migratePlexPreferences(from: [earlierScope, sameAccount ? prior?.userID : nil, matchingTokenScope],
+                                          to: connected)
+                    Keys.rememberPlexTokenOwner(verifiedOwner, for: tokenScope, server: connected.id)
                 }
                 plexConnection = connection
                 credentialRevision += 1
@@ -302,6 +305,10 @@ final class WatchLibraryStore {
     func signOut() {
         if provider == .plex {
             cancelSignIn()
+            if let connection = plexConnection, !connection.server.userName.isEmpty {
+                let tokenScope = Self.plexScope(connection.token, kind: "token")
+                Keys.rememberPlexTokenOwner(connection.server.userName, for: tokenScope, server: connection.server.id)
+            }
             guard Keychain.savePlexConnection(nil) else {
                 signInError = String(localized: "Couldn't disconnect from Plex.")
                 return
@@ -475,21 +482,27 @@ final class WatchLibraryStore {
             }
             let session = destination.session(in: sessions)
             var queuedPlexLaunchID: UUID?
+            var dispatchedPlexLaunch = false
             let openApp: @MainActor (TVDevice) -> Bool? = { tv in
                 let app = self.provider == .jellyfin ? Self.launchApp(for: tv.brand)
                     : CatalogApp.all.first { $0.id == "plex" }?.tvApp(for: tv.brand)
                 guard isCurrent(), let app else { return nil }
-                guard let plexDeadline else { return launch(app, isCurrent) }
+                guard let plexDeadline else { return launch(TVAppLaunch(app: app, isCurrent: isCurrent)) }
                 guard clock.now < plexDeadline else { return nil }
                 let id = UUID()
                 queuedPlexLaunchID = id
-                return launch(app) {
+                let request = TVAppLaunch(app: app, isCurrent: {
                     isCurrent() && queuedPlexLaunchID == id && clock.now < plexDeadline
-                }
+                }, onDispatch: {
+                    queuedPlexLaunchID = nil
+                    dispatchedPlexLaunch = true
+                })
+                let accepted = launch(request)
+                if !accepted { queuedPlexLaunchID = nil }
+                return accepted
             }
             let preparation: JellyfinDestination.Preparation = provider == .plex && session != nil ? .ready
                 : destination.prepare(for: session, on: tv, openApp: openApp)
-            var triedOpeningPlex = preparation == .openingApp
             // The first listing can go stale before a Play is sent.
             let listedPlexPlayerIsOnTV = provider == .plex && tv.map { session?.isAt($0.host) == true } == true
             var lastLocalPlexPlayerID = listedPlexPlayerIsOnTV ? session?.id : nil
@@ -520,9 +533,9 @@ final class WatchLibraryStore {
                 switch playback.next(in: provider == .plex && !refreshed ? [] : sessions,
                                      refreshed: refreshed, at: clock.now, playing: playing) {
                 case .wait:
-                    if refreshed, !triedOpeningPlex, let lastLocalPlexPlayerID, let tv, destination.targetsSelectedTV,
+                    if refreshed, !dispatchedPlexLaunch, queuedPlexLaunchID == nil,
+                       let lastLocalPlexPlayerID, let tv, destination.targetsSelectedTV,
                        !sessions.contains(where: { $0.id == lastLocalPlexPlayerID || $0.isAt(tv.host) }) {
-                        triedOpeningPlex = true
                         if openApp(tv) == true { playStatus = .openingApp }
                     }
                 case .confirmed:
@@ -620,13 +633,34 @@ final class WatchLibraryStore {
         allPins.removeAll { $0.server == pinScope && ids.contains($0.item.id) }
     }
 
+    private func migratePlexPreferences(from scopes: [String?], to server: Server) {
+        let account = server.id + "/" + server.userID
+        var seenAccounts: Set<String> = [account]
+        let sources = scopes.compactMap { $0 }.map { server.id + "/" + $0 }
+            .filter { seenAccounts.insert($0).inserted }
+        guard !sources.isEmpty else { return }
+
+        var pinnedIDs = Set(allPins.filter { $0.server == account }.map(\.item.id))
+        let migratedPins = sources.flatMap { source in
+            allPins.filter { $0.server == source && pinnedIDs.insert($0.item.id).inserted }
+                .map { Pin(server: account, item: $0.item) }
+        }
+        if allPins.contains(where: { sources.contains($0.server) }) {
+            allPins = allPins.filter { !sources.contains($0.server) } + migratedPins
+        }
+        selectedTargets.migrateAccounts(from: sources, to: account)
+    }
+
     private var allPins: [Pin] {
         didSet { Keys.savePins(allPins, provider: provider) }
     }
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekBy seconds: Int64? = nil) {
         guard let api else { return }
-        if provider == .plex, command == .seek, session.playState?.positionTicks == nil { return }
+        if provider == .plex {
+            if command == .seek, session.playState?.positionTicks == nil { return }
+            if command == .stop { cancelPlayback() }
+        }
         Task {
             var ticks: Int64?
             if let seconds {
@@ -677,17 +711,25 @@ private enum Keys {
     private static let plexServer = "plex.server.v1"
     private static let plexPins = "plex.pins.v1"
     private static let plexPreferenceScopes = "plex.preferenceScopes.v1"
+    private static let plexTokenOwners = "plex.tokenOwners.v1"
 
-    // Keep the verified account's preference namespace even after its credentials are removed.
-    static func plexPreferenceScope(for owner: String, server: String) -> String {
+    static func legacyPlexPreferenceScope(for owner: String, server: String) -> String? {
         let scopes = UserDefaults.standard.dictionary(forKey: plexPreferenceScopes)
-        return scopes?[server + "/" + owner] as? String ?? owner
+        return scopes?[server + "/" + owner] as? String
     }
 
-    static func rememberPlexPreferenceScope(_ scope: String, for owner: String, server: String) {
-        var scopes = UserDefaults.standard.dictionary(forKey: plexPreferenceScopes) ?? [:]
-        scopes[server + "/" + owner] = scope
-        UserDefaults.standard.set(scopes, forKey: plexPreferenceScopes)
+    // Both the token and owner identifiers are hashes scoped to the authenticated server.
+    static func plexTokenOwner(for token: String, server: String) -> String? {
+        let owners = UserDefaults.standard.dictionary(forKey: plexTokenOwners)
+        return owners?[server + "/" + token] as? String
+    }
+
+    static func rememberPlexTokenOwner(_ owner: String, for token: String, server: String) {
+        var owners = UserDefaults.standard.dictionary(forKey: plexTokenOwners) ?? [:]
+        let key = server + "/" + token
+        guard owners[key] as? String != owner else { return }
+        owners[key] = owner
+        UserDefaults.standard.set(owners, forKey: plexTokenOwners)
     }
 
     static func loadPins(_ provider: WatchProvider = .jellyfin) -> [WatchLibraryStore.Pin] {

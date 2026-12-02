@@ -175,6 +175,18 @@ struct JellyfinTargetPreferences: Equatable {
         }
     }
 
+    /// Keep the destination account's explicit choice and fill in any missing choices.
+    mutating func migrateAccounts(from sources: [String], to destination: String) {
+        for (tvID, var accounts) in choices {
+            for source in sources {
+                if let choice = accounts.removeValue(forKey: source), accounts[destination] == nil {
+                    accounts[destination] = choice
+                }
+            }
+            choices[tvID] = accounts
+        }
+    }
+
     mutating func observe(_ sessions: [WatchPlayer], server: String, user: String) {
         let account = server + "/" + user
         for (tvID, accounts) in choices {

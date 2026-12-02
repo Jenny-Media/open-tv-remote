@@ -501,12 +501,16 @@ struct RemoteDriverTests {
         defer { driver.disconnect() }
         var currentDestination = "Living Room"
         let app = TVApp(name: "Jellyfin", launchID: "org.jellyfin.webos")
-        driver.launch(TVAppLaunch(app: app, isCurrent: { currentDestination == "Living Room" }))
+        var dispatches = 0
+        driver.launch(TVAppLaunch(app: app, isCurrent: { currentDestination == "Living Room" },
+                                  onDispatch: { dispatches += 1 }))
+        #expect(dispatches == 0)
         let control = try #require(LocalWebSocket.instances.last)
         if canceled { currentDestination = "Bedroom" }
         control.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
         let launches = control.sent.compactMap(JSON.parse).filter { $0["uri"] as? String == "ssap://system.launcher/launch" }
         #expect(launches.count == (canceled ? 0 : 1))
+        #expect(dispatches == launches.count)
     }
 
     @Test func rokuChecksPlaybackDestinationAfterEarlierKeysFinish() async {
@@ -516,13 +520,16 @@ struct RemoteDriverTests {
         var currentDestination = "Living Room"
         driver.send(.home)
         await waitUntil { LocalHTTP.completions["/keypress/Home"] != nil }
+        var dispatches = 0
         driver.launch(TVAppLaunch(app: TVApp(name: "Jellyfin", launchID: "592369"),
-                                  isCurrent: { currentDestination == "Living Room" }))
+                                  isCurrent: { currentDestination == "Living Room" },
+                                  onDispatch: { dispatches += 1 }))
         currentDestination = "Bedroom"
         driver.launch(TVApp(name: "Explicit app shortcut", launchID: "12"))
         LocalHTTP.complete("/keypress/Home")
         await waitUntil { LocalHTTP.completions["/launch/12"] != nil }
         #expect(!LocalHTTP.started.contains("/launch/592369"))
+        #expect(dispatches == 0)
         LocalHTTP.complete("/launch/12")
     }
 

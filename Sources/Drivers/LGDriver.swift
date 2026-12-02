@@ -360,6 +360,7 @@ final class LGDriver: TVDriver {
             if socket == nil { open(secure: true, prompting: false) }
             return
         }
+        guard socket?.isReady == true, launch.beginDispatch() else { return }
         request("ssap://system.launcher/launch", ["id": launch.app.launchID])
     }
 

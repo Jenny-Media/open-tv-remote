@@ -703,17 +703,17 @@ final class AppModel: TVDriverDelegate {
         plex.cancelPlayback()
         let id = UUID()
         directLaunchID = id
-        return launch(app, isCurrent: { [weak self] in self?.directLaunchID == id })
+        return launch(TVAppLaunch(app: app, isCurrent: { [weak self] in self?.directLaunchID == id }))
     }
 
     @discardableResult
-    func launch(_ app: TVApp, isCurrent: @escaping @MainActor () -> Bool) -> Bool {
-        guard isCurrent(), let driver, current?.hasCredentials == true else { return false }
+    func launch(_ request: TVAppLaunch) -> Bool {
+        guard request.isCurrent(), let driver, current?.hasCredentials == true else { return false }
         if isConnectionPaused { reconnect() }
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
-        driver.launch(TVAppLaunch(app: app, isCurrent: isCurrent))
+        driver.launch(request)
         return true
     }
 

@@ -129,7 +129,7 @@ struct WatchLibraryRows: View {
                     ForEach(library.resume) { item in
                         Button {
                             Haptics.tap()
-                            library.play(item, resume: true, on: model.current, launch: model.launch(_:isCurrent:))
+                            library.play(item, resume: true, on: model.current, launch: model.launch)
                         } label: {
                             Card(item: item, title: item.seriesName ?? item.name,
                                  subtitle: item.type == "Episode" ? item.label : nil, progress: item.progress)
@@ -137,7 +137,7 @@ struct WatchLibraryRows: View {
                         .buttonStyle(PressScaleStyle())
                         .contextMenu {
                             Button("Play from the beginning", systemImage: "backward.end") {
-                                library.play(item, resume: false, on: model.current, launch: model.launch(_:isCurrent:))
+                                library.play(item, resume: false, on: model.current, launch: model.launch)
                             }
                             PinButton(item: item.pinTarget)
                         }
@@ -447,7 +447,7 @@ private struct Poster: View {
 
     private func play(resume: Bool) {
         Haptics.tap()
-        library.play(item, resume: resume, on: model.current, launch: model.launch(_:isCurrent:))
+        library.play(item, resume: resume, on: model.current, launch: model.launch)
     }
 }
 
@@ -512,10 +512,10 @@ private struct SeriesView: View {
             Section {
                 HStack(spacing: 10) {
                     bigButton(String(localized: "Next episode"), systemImage: "play.fill", filled: true) {
-                        library.playNext(in: series, on: model.current, launch: model.launch(_:isCurrent:))
+                        library.playNext(in: series, on: model.current, launch: model.launch)
                     }
                     bigButton(String(localized: "Shuffle"), systemImage: "shuffle", filled: false) {
-                        library.shuffle(series, on: model.current, launch: model.launch(_:isCurrent:))
+                        library.shuffle(series, on: model.current, launch: model.launch)
                     }
                 }
                 .listRowInsets(EdgeInsets())
@@ -714,7 +714,7 @@ private struct ItemRow: View {
 
     private func play(resume: Bool) {
         Haptics.tap()
-        library.play(item, resume: resume, on: model.current, launch: model.launch(_:isCurrent:))
+        library.play(item, resume: resume, on: model.current, launch: model.launch)
     }
 }
 
