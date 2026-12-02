@@ -38,15 +38,44 @@ struct JellyfinDestinationTests {
         #expect(!noTV.targetsSelectedTV)
 
         let roku = String(localized: "Couldn't start playback on Roku. Open Jellyfin on your Roku and choose the video there.")
-        let noPlayer = String(localized: "No Jellyfin player is available. Open Jellyfin on the device you want to use.")
+        let noPlayer = String(localized: "No Jellyfin player is available. Open Jellyfin on the device you want to use and make sure you're signed in.")
+        let choose = String(localized: "Choose a Jellyfin player on the Watch tab.")
         let lookupFailed = String(localized: "Couldn't check for Jellyfin players. Check your server connection and try again.")
-        #expect(automatic.unavailablePlayerMessage(on: .roku, refreshed: true) == roku)
-        #expect(local.unavailablePlayerMessage(on: .roku, refreshed: true) == roku)
-        #expect(remote.unavailablePlayerMessage(on: .roku, refreshed: true) == noPlayer)
-        #expect(automatic.unavailablePlayerMessage(on: .lg, refreshed: true) == noPlayer)
-        #expect(noTV.unavailablePlayerMessage(on: nil, refreshed: true) == noPlayer)
-        #expect(local.unavailablePlayerMessage(on: .roku, refreshed: false) == lookupFailed)
-        #expect(automatic.unavailablePlayerMessage(on: .lg, refreshed: false) == lookupFailed)
+        #expect(automatic.unavailablePlayerMessage(on: .roku, refreshed: true, hasOtherPlayers: false) == roku)
+        #expect(local.unavailablePlayerMessage(on: .roku, refreshed: true, hasOtherPlayers: false) == roku)
+        #expect(local.unavailablePlayerMessage(on: .roku, refreshed: true, hasOtherPlayers: true) == roku + " " + choose)
+        #expect(remote.unavailablePlayerMessage(on: .roku, refreshed: true, hasOtherPlayers: true) == choose)
+        #expect(automatic.unavailablePlayerMessage(on: .lg, refreshed: true, hasOtherPlayers: false) == noPlayer)
+        #expect(noTV.unavailablePlayerMessage(on: nil, refreshed: true, hasOtherPlayers: true) == choose)
+        #expect(local.unavailablePlayerMessage(on: .roku, refreshed: false, hasOtherPlayers: true) == lookupFailed)
+        #expect(automatic.unavailablePlayerMessage(on: .lg, refreshed: false, hasOtherPlayers: false) == lookupFailed)
+    }
+
+    @Test func staleRokuSessionUsesPlaybackGuidance() {
+        let stale = client("Roku", host: livingRoom)
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
+        attempt.record(JellyfinAPI.Failure.status(404), for: stale, at: .now)
+        let roku = String(localized: "Couldn't start playback on Roku. Open Jellyfin on your Roku and choose the video there.")
+        #expect(attempt.failureMessage(on: .roku, sessions: [stale], refreshed: true) == roku)
+        #expect(attempt.failureMessage(on: .roku, sessions: [stale], refreshed: false) == roku)
+    }
+
+    @Test func rejectedRetryKeepsUnconfirmedPlaybackGuidance() {
+        let player = client("Roku", host: livingRoom)
+        let start = ContinuousClock.now
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
+        attempt.record(nil, for: player, at: start)
+        attempt.record(JellyfinAPI.Failure.status(404), for: player, at: start + .seconds(9))
+        let unconfirmed = String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again.")
+        #expect(attempt.failureMessage(on: .roku, sessions: [player], refreshed: true) == unconfirmed)
+    }
+
+    @Test func otherPlaybackErrorsKeepTheirOwnMessage() {
+        let player = client("Roku", host: livingRoom)
+        let failure = JellyfinAPI.Failure.status(401)
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
+        attempt.record(failure, for: player, at: .now)
+        #expect(attempt.failureMessage(on: .roku, sessions: [player], refreshed: true) == failure.localizedDescription)
     }
 
     @Test func missingAutomaticSessionRetriesOnlyOnTheSelectedTV() {
@@ -157,7 +186,10 @@ struct JellyfinDestinationTests {
         let prior = client("Old", host: livingRoom, device: "webos")
         let chosen = JellyfinDestination(tvHost: tv.host, selectedClient: prior.destinationID, selectedOnTV: true)
         #expect(chosen.prepare(for: nil, on: tv) { $0.id == tv.id } == .openingApp)
-        #expect(chosen.prepare(for: nil, on: tv) { _ in false } == .couldNotOpen(tv.name))
+        #expect(chosen.prepare(for: nil, on: tv) { _ in false } == .couldNotOpen(tv.name, needsPairing: true))
+        var pairedTV = tv
+        pairedTV.token = "test-token"
+        #expect(chosen.prepare(for: nil, on: pairedTV) { _ in false } == .couldNotOpen(tv.name, needsPairing: false))
         let other = client("Browser", host: livingRoom, device: "other")
         #expect(chosen.session(in: [other]) == nil)
         let reopened = client("New", host: livingRoom, device: "webos")
