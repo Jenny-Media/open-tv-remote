@@ -334,9 +334,10 @@ final class AndroidTVDriver: TVDriver {
             }
             return
         }
+        guard let remote, launch.beginDispatch() else { return }
         var m = ProtoWriter()
         m.message(90) { $0.string(1, launch.app.launchID) }
-        remote?.send(m)
+        remote.send(m)
     }
 
     func installedApps() async -> [TVApp]? { nil }

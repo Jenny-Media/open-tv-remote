@@ -1,8 +1,33 @@
 import Foundation
 
+enum WatchProvider: String, CaseIterable {
+    case jellyfin, plex
+
+    var name: String { self == .jellyfin ? "Jellyfin" : "Plex" }
+}
+
+enum WatchPlayCommand: String { case now = "PlayNow", shuffle = "PlayShuffle" }
+enum WatchPlaybackControl: String { case playPause = "PlayPause", stop = "Stop", next = "NextTrack", seek = "Seek" }
+enum WatchPlayReceipt: Equatable, Sendable { case sent, plexQueue(Int) }
+
+protocol WatchLibraryAPI: Sendable {
+    var token: String? { get }
+
+    func views(user: String) async throws -> [WatchItem]
+    func resume(user: String) async throws -> [WatchItem]
+    func nextUp(user: String, series: String) async throws -> WatchItem?
+    func items(user: String, parent: String, search: String?) async throws -> [WatchItem]
+    func seasons(user: String, series: String) async throws -> [WatchItem]
+    func episodes(user: String, series: String, season: String) async throws -> [WatchItem]
+    func sessions(user: String) async throws -> [WatchPlayer]
+    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
+              deadline: ContinuousClock.Instant?) async throws -> WatchPlayReceipt
+    func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws
+}
+
 /// A Jellyfin server on the local network: its HTTP API for browsing, signing in, and telling
 /// another Jellyfin client (like the app on the TV) what to play.
-struct JellyfinAPI: Sendable {
+struct JellyfinAPI: WatchLibraryAPI {
     let baseURL: URL
     let deviceID: String
     var token: String?
@@ -94,23 +119,23 @@ struct JellyfinAPI: Sendable {
 
     private static let fields = "Overview,PrimaryImageAspectRatio"
 
-    func views(user: String) async throws -> [JellyfinItem] {
-        let result: JellyfinItems = try await get("UserViews", ["userId": user])
+    func views(user: String) async throws -> [WatchItem] {
+        let result: WatchItems = try await get("UserViews", ["userId": user])
         return result.items
     }
 
-    func resume(user: String) async throws -> [JellyfinItem] {
-        let result: JellyfinItems = try await get("UserItems/Resume", ["userId": user, "mediaTypes": "Video", "limit": "20", "fields": Self.fields])
+    func resume(user: String) async throws -> [WatchItem] {
+        let result: WatchItems = try await get("UserItems/Resume", ["userId": user, "mediaTypes": "Video", "limit": "20", "fields": Self.fields])
         return result.items
     }
 
-    func nextUp(user: String) async throws -> [JellyfinItem] {
-        let result: JellyfinItems = try await get("Shows/NextUp", ["userId": user, "limit": "20", "fields": Self.fields])
+    func nextUp(user: String) async throws -> [WatchItem] {
+        let result: WatchItems = try await get("Shows/NextUp", ["userId": user, "limit": "20", "fields": Self.fields])
         return result.items
     }
 
-    func items(user: String, parent: String, search: String? = nil) async throws -> [JellyfinItem] {
-        let result: JellyfinItems = try await get("Items", [
+    func items(user: String, parent: String, search: String? = nil) async throws -> [WatchItem] {
+        let result: WatchItems = try await get("Items", [
             "userId": user, "parentId": parent, "includeItemTypes": "Series,Movie,Video,Folder,BoxSet",
             "sortBy": "SortName", "fields": Self.fields, "limit": "500",
             "searchTerm": search, "recursive": search == nil ? nil : "true",
@@ -118,36 +143,36 @@ struct JellyfinAPI: Sendable {
         return result.items
     }
 
-    func search(user: String, term: String) async throws -> [JellyfinItem] {
-        let result: JellyfinItems = try await get("Items", [
+    func search(user: String, term: String) async throws -> [WatchItem] {
+        let result: WatchItems = try await get("Items", [
             "userId": user, "searchTerm": term, "recursive": "true", "includeItemTypes": "Series,Movie,Episode",
             "fields": Self.fields, "limit": "50",
         ])
         return result.items
     }
 
-    func item(user: String, id: String) async throws -> JellyfinItem {
+    func item(user: String, id: String) async throws -> WatchItem {
         try await get("Items/\(id)", ["userId": user])
     }
 
     /// The episode to watch next in one series.
-    func nextUp(user: String, series: String) async throws -> JellyfinItem? {
-        let result: JellyfinItems = try await get("Shows/NextUp", ["userId": user, "seriesId": series, "limit": "1"])
+    func nextUp(user: String, series: String) async throws -> WatchItem? {
+        let result: WatchItems = try await get("Shows/NextUp", ["userId": user, "seriesId": series, "limit": "1"])
         return result.items.first
     }
 
-    func seasons(user: String, series: String) async throws -> [JellyfinItem] {
-        let result: JellyfinItems = try await get("Shows/\(series)/Seasons", ["userId": user])
+    func seasons(user: String, series: String) async throws -> [WatchItem] {
+        let result: WatchItems = try await get("Shows/\(series)/Seasons", ["userId": user])
         return result.items
     }
 
-    func episodes(user: String, series: String, season: String) async throws -> [JellyfinItem] {
-        let result: JellyfinItems = try await get("Shows/\(series)/Episodes", ["userId": user, "seasonId": season, "fields": Self.fields])
+    func episodes(user: String, series: String, season: String) async throws -> [WatchItem] {
+        let result: WatchItems = try await get("Shows/\(series)/Episodes", ["userId": user, "seasonId": season, "fields": Self.fields])
         return result.items
     }
 
     /// `wide` asks for a 16:9 picture: an episode's own still, or a movie's or show's backdrop.
-    func imageURL(_ item: JellyfinItem, width: Int, wide: Bool = false) -> URL? {
+    func imageURL(_ item: WatchItem, width: Int, wide: Bool = false) -> URL? {
         let id: String
         var type = "Primary"
         if wide && item.type != "Episode" && item.type != "CollectionFolder" {
@@ -163,24 +188,22 @@ struct JellyfinAPI: Sendable {
 
     // MARK: Remote control
 
-    func sessions(user: String) async throws -> [JellyfinSession] {
-        let all: [JellyfinSession] = try await get("Sessions", ["controllableByUserId": user, "activeWithinSeconds": "960"])
+    func sessions(user: String) async throws -> [WatchPlayer] {
+        let all: [WatchPlayer] = try await get("Sessions", ["controllableByUserId": user, "activeWithinSeconds": "960"])
         return all.filter { $0.supportsRemoteControl && $0.deviceID != deviceID }
     }
 
-    enum PlayCommand: String { case now = "PlayNow", shuffle = "PlayShuffle" }
-
     /// Shuffle takes a container (a series, a season) and plays everything in it in random order.
-    func play(_ items: [String], on session: String, command: PlayCommand = .now, startTicks: Int64? = nil) async throws {
+    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
+              deadline: ContinuousClock.Instant? = nil) async throws -> WatchPlayReceipt {
         _ = try await request("POST", "Sessions/\(session)/Playing", query: [
             "playCommand": command.rawValue, "itemIds": items.joined(separator: ","), "startPositionTicks": startTicks.map(String.init),
         ])
+        return .sent
     }
 
-    enum PlayState: String { case playPause = "PlayPause", stop = "Stop", next = "NextTrack", previous = "PreviousTrack", seek = "Seek" }
-
-    func send(_ command: PlayState, to session: String, seekTicks: Int64? = nil) async throws {
-        _ = try await request("POST", "Sessions/\(session)/Playing/\(command.rawValue)", query: ["seekPositionTicks": seekTicks.map(String.init)])
+    func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws {
+        _ = try await request("POST", "Sessions/\(session.id)/Playing/\(command.rawValue)", query: ["seekPositionTicks": seekTicks.map(String.init)])
     }
 }
 
@@ -215,12 +238,12 @@ struct JellyfinAuth: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case accessToken = "AccessToken", user = "User" }
 }
 
-struct JellyfinItems: Decodable, Sendable {
-    let items: [JellyfinItem]
+struct WatchItems: Decodable, Sendable {
+    let items: [WatchItem]
     enum CodingKeys: String, CodingKey { case items = "Items" }
 }
 
-struct JellyfinItem: Decodable, Identifiable, Hashable, Sendable {
+struct WatchItem: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let type: String
@@ -265,14 +288,14 @@ struct JellyfinItem: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-struct JellyfinSession: Decodable, Identifiable, Hashable, Sendable {
+struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let deviceID: String?
     let deviceName: String?
     let client: String?
     let remoteEndPoint: String?
     let remoteControl: Bool?
-    let nowPlaying: JellyfinItem?
+    let nowPlaying: WatchItem?
     let playState: PlayState?
 
     struct PlayState: Decodable, Hashable, Sendable {

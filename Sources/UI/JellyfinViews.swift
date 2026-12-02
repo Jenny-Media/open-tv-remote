@@ -1,6 +1,10 @@
 import SwiftUI
 
-private let jellyfinPurple = Color(red: 0.42, green: 0.27, blue: 0.82)
+private extension WatchLibraryStore {
+    var tint: Color {
+        provider == .jellyfin ? Color(red: 0.42, green: 0.27, blue: 0.82) : Color(red: 0.9, green: 0.63, blue: 0.05)
+    }
+}
 
 // MARK: - Settings (in the TV list)
 
@@ -25,7 +29,7 @@ struct JellyfinSettingsSection: View {
     }
 
     @ViewBuilder
-    private func content(_ jellyfin: JellyfinStore) -> some View {
+    private func content(_ jellyfin: WatchLibraryStore) -> some View {
         if let server = jellyfin.server, jellyfin.isReady {
             LabeledContent(server.name, value: server.userName)
             Button("Sign out", role: .destructive) { jellyfin.signOut() }
@@ -36,7 +40,7 @@ struct JellyfinSettingsSection: View {
                 Button {
                     jellyfin.signIn(to: found.url)
                 } label: {
-                    LabeledContent(found.info.serverName, value: found.url.host() ?? "")
+                    LabeledContent(found.name, value: found.url.host() ?? "")
                 }
             }
             if jellyfin.isScanning {
@@ -64,7 +68,7 @@ struct JellyfinSettingsSection: View {
     }
 
     @ViewBuilder
-    private func signIn(_ jellyfin: JellyfinStore, url: URL) -> some View {
+    private func signIn(_ jellyfin: WatchLibraryStore, url: URL) -> some View {
         if let code = jellyfin.quickConnectCode {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Quick Connect code").font(.footnote).foregroundStyle(.secondary)
@@ -103,19 +107,29 @@ struct JellyfinSettingsSection: View {
 
 // MARK: - Rows on the remote
 
-/// Continue watching and libraries, shown under the app shortcuts once signed in to Jellyfin.
-struct JellyfinRows: View {
+/// Continue watching and libraries for the connected media server.
+struct WatchLibraryRows: View {
+    @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
 
+    private struct LoadID: Equatable {
+        let server: WatchLibraryStore.Server?
+        let revision: Int
+    }
+
     var body: some View {
-        let jellyfin = model.jellyfin
         VStack(alignment: .leading, spacing: 14) {
-            if !jellyfin.resume.isEmpty {
+            if let error = library.homeError ?? library.resumeError {
+                Text(error).font(.footnote).foregroundStyle(Theme.secondary)
+                Button("Try again") { Task { await library.refreshHome() } }
+                    .buttonStyle(.borderless)
+            }
+            if !library.resume.isEmpty {
                 row(String(localized: "Continue watching")) {
-                    ForEach(jellyfin.resume) { item in
+                    ForEach(library.resume) { item in
                         Button {
                             Haptics.tap()
-                            jellyfin.play(item, resume: true, on: model.current, launch: model.launch(_:isCurrent:))
+                            library.play(item, resume: true, on: model.current, launch: model.launch)
                         } label: {
                             Card(item: item, title: item.seriesName ?? item.name,
                                  subtitle: item.type == "Episode" ? item.label : nil, progress: item.progress)
@@ -123,33 +137,33 @@ struct JellyfinRows: View {
                         .buttonStyle(PressScaleStyle())
                         .contextMenu {
                             Button("Play from the beginning", systemImage: "backward.end") {
-                                jellyfin.play(item, resume: false, on: model.current, launch: model.launch(_:isCurrent:))
+                                library.play(item, resume: false, on: model.current, launch: model.launch)
                             }
                             PinButton(item: item.pinTarget)
                         }
                     }
                 }
             }
-            if let server = jellyfin.server, !jellyfin.libraries.isEmpty {
+            if let server = library.server, !library.libraries.isEmpty {
                 row(String(localized: "Libraries")) {
-                    ForEach(jellyfin.libraries) { library in
-                        NavigationLink(value: JellyfinRoute.library(library, on: server)) {
-                            Card(item: library, title: library.name, subtitle: nil, progress: nil)
+                    ForEach(library.libraries) { folder in
+                        NavigationLink(value: WatchLibraryRoute(folder, on: server, provider: library.provider)) {
+                            Card(item: folder, title: folder.name, subtitle: nil, progress: nil)
                         }
                         .buttonStyle(PressScaleStyle())
-                        .contextMenu { PinButton(item: library) }
+                        .contextMenu { PinButton(item: folder) }
                     }
                 }
             }
-            if !jellyfin.sessions.isEmpty || jellyfin.destination(for: model.current).selectedClient != nil {
+            if !library.sessions.isEmpty || library.destination(for: model.current).selectedClient != nil {
                 SessionPicker()
             }
         }
-        .task(id: jellyfin.server) {
-            await jellyfin.refreshHome()
+        .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
+            await library.refreshHome()
             // Keep now playing and the session list current while the remote is on screen.
             while !Task.isCancelled {
-                await jellyfin.refreshSessions()
+                await library.refreshSessions()
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -168,17 +182,58 @@ struct JellyfinRows: View {
     }
 }
 
+private struct WatchArtwork<Content: View, Placeholder: View>: View {
+    @Environment(WatchLibraryStore.self) private var library
+    @State private var plexImage: Image?
+    let item: WatchItem
+    let width: Int
+    var wide = false
+    @ViewBuilder let content: (Image) -> Content
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    var body: some View {
+        if library.provider == .plex {
+            let request = Request(server: library.server, revision: library.credentialRevision, item: item)
+            Group {
+                if let plexImage { content(plexImage) }
+                else { placeholder() }
+            }
+            .task(id: request) {
+                plexImage = nil
+                guard let api = library.api as? PlexAPI,
+                      let data = try? await api.artwork(item, width: width, wide: wide),
+                      !Task.isCancelled, library.server == request.server,
+                      library.credentialRevision == request.revision else { return }
+                #if os(macOS)
+                plexImage = NSImage(data: data).map { Image(nsImage: $0) }
+                #else
+                plexImage = UIImage(data: data).map { Image(uiImage: $0) }
+                #endif
+            }
+        } else {
+            AsyncImage(url: (library.api as? JellyfinAPI)?.imageURL(item, width: width, wide: wide),
+                       content: content, placeholder: placeholder)
+        }
+    }
+
+    private struct Request: Equatable {
+        let server: WatchLibraryStore.Server?
+        let revision: Int
+        let item: WatchItem
+    }
+}
+
 /// A 16:9 picture with a title under it.
 private struct Card: View {
-    @Environment(AppModel.self) private var model
-    let item: JellyfinItem
+    @Environment(WatchLibraryStore.self) private var library
+    let item: WatchItem
     let title: String
     let subtitle: String?
     let progress: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            AsyncImage(url: model.jellyfin.api?.imageURL(item, width: 400, wide: true)) { image in
+            WatchArtwork(item: item, width: 400, wide: true) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 ZStack {
@@ -191,7 +246,7 @@ private struct Card: View {
                 if let progress {
                     GeometryReader { g in
                         Capsule().fill(.white.opacity(0.25)).overlay(alignment: .leading) {
-                            Capsule().fill(jellyfinPurple).frame(width: g.size.width * progress)
+                            Capsule().fill(library.tint).frame(width: g.size.width * progress)
                         }
                     }
                     .frame(height: 4)
@@ -211,22 +266,24 @@ private struct Card: View {
     }
 }
 
-/// Pick a Jellyfin client or return to the selected TV.
+/// Pick a media player or return to the selected TV.
 private struct SessionPicker: View {
+    @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let jellyfin = model.jellyfin
-        let target = jellyfin.target(for: model.current)
+        let target = library.target(for: model.current)
         Menu {
             if model.current != nil {
-                Button("Use selected TV") { jellyfin.choose(nil, for: model.current) }
+                Button("Use selected TV") { library.choose(nil, for: model.current) }
             }
-            ForEach(jellyfin.sessions) { session in
-                Button(session.title) { jellyfin.choose(session, for: model.current) }
+            ForEach(library.sessions) { session in
+                Button(session.title) { library.choose(session, for: model.current) }
             }
         } label: {
-            Label("Jellyfin plays on: \(target?.title ?? String(localized: "Choose…"))", systemImage: "play.tv")
+            let title = target?.title ?? String(localized: "Choose…")
+            Label(library.provider == .jellyfin ? String(localized: "Jellyfin plays on: \(title)")
+                  : String(localized: "Plex plays on: \(title)"), systemImage: "play.tv")
                 .font(.footnote.weight(.semibold))
         }
         .menuStyle(.button)
@@ -235,29 +292,32 @@ private struct SessionPicker: View {
     }
 }
 
-enum JellyfinRoute: Hashable {
-    case library(JellyfinItem, on: JellyfinStore.Server)
-    case series(JellyfinItem, on: JellyfinStore.Server)
+struct WatchLibraryRoute: Hashable {
+    let item: WatchItem
+    let server: WatchLibraryStore.Server
+    let provider: WatchProvider
 
-    init(_ item: JellyfinItem, on server: JellyfinStore.Server) {
-        self = item.type == "Series" ? .series(item, on: server) : .library(item, on: server)
-    }
-
-    var server: JellyfinStore.Server {
-        switch self {
-        case .library(_, let server), .series(_, let server): server
-        }
+    init(_ item: WatchItem, on server: WatchLibraryStore.Server, provider: WatchProvider) {
+        self.item = item
+        self.server = server
+        self.provider = provider
     }
 }
 
 extension View {
-    func jellyfinDestinations(on server: JellyfinStore.Server?) -> some View {
-        navigationDestination(for: JellyfinRoute.self) { route in
-            if route.server == server {
-                switch route {
-                case .library(let item, let server): LibraryGallery(folder: item, server: server)
-                case .series(let item, let server): SeriesView(series: item, server: server)
+    func watchLibraryDestinations(jellyfin: WatchLibraryStore, plex: WatchLibraryStore) -> some View {
+        navigationDestination(for: WatchLibraryRoute.self) { route in
+            let library = route.provider == .jellyfin ? jellyfin : plex
+            if route.server == library.server, library.isReady {
+                Group {
+                    if route.item.type == "Series" {
+                        SeriesView(series: route.item, server: route.server)
+                    } else {
+                        LibraryGallery(folder: route.item, server: route.server)
+                    }
                 }
+                .environment(library)
+                .id(library.credentialRevision)
             }
         }
     }
@@ -266,9 +326,10 @@ extension View {
 // MARK: - Library gallery
 
 private struct LibraryGallery: View {
+    @Environment(WatchLibraryStore.self) private var library
     private enum LoadState {
         case loading, failed
-        case loaded([JellyfinItem])
+        case loaded([WatchItem])
     }
 
     private struct LoadRequest: Equatable {
@@ -276,9 +337,8 @@ private struct LibraryGallery: View {
         let retryCount: Int
     }
 
-    @Environment(AppModel.self) private var model
-    let folder: JellyfinItem
-    let server: JellyfinStore.Server
+    let folder: WatchItem
+    let server: WatchLibraryStore.Server
     @State private var loadState: LoadState = .loading
     @State private var query = ""
     @State private var retryCount = 0
@@ -299,7 +359,8 @@ private struct LibraryGallery: View {
                 ProgressView().padding(40)
             case .failed:
                 VStack(spacing: 12) {
-                    Text("Couldn't load the Jellyfin library.").foregroundStyle(Theme.secondary)
+                    Text(library.provider == .jellyfin ? String(localized: "Couldn't load the Jellyfin library.")
+                         : String(localized: "Couldn't load the Plex library.")).foregroundStyle(Theme.secondary)
                     Button("Try again") { retryCount += 1 }
                 }
                 .frame(maxWidth: .infinity)
@@ -313,21 +374,21 @@ private struct LibraryGallery: View {
     }
 
     private func load(_ request: LoadRequest) async {
-        guard !Task.isCancelled, model.jellyfin.server == server else { return }
+        guard !Task.isCancelled, library.server == server else { return }
         loadState = .loading
         do {
             let search = request.search.isEmpty ? nil : request.search
             if search != nil { try await Task.sleep(for: .milliseconds(300)) }
-            guard !Task.isCancelled, model.jellyfin.server == server else { return }
-            guard let api = model.jellyfin.api else {
+            guard !Task.isCancelled, library.server == server else { return }
+            guard let api = library.api else {
                 loadState = .failed
                 return
             }
             let items = try await api.items(user: server.userID, parent: folder.id, search: search)
-            guard !Task.isCancelled, model.jellyfin.server == server else { return }
+            guard !Task.isCancelled, library.server == server else { return }
             loadState = .loaded(items)
         } catch {
-            guard !Task.isCancelled, model.jellyfin.server == server else { return }
+            guard !Task.isCancelled, library.server == server else { return }
             loadState = .failed
         }
     }
@@ -335,8 +396,9 @@ private struct LibraryGallery: View {
 
 /// A 2:3 poster. Shows and folders open; movies play.
 private struct Poster: View {
+    @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
-    let item: JellyfinItem
+    let item: WatchItem
     @State private var asking = false
 
     var body: some View {
@@ -350,8 +412,8 @@ private struct Poster: View {
                 Button("Resume") { play(resume: true) }
                 Button("Play from the beginning") { play(resume: false) }
             }
-        } else if let server = model.jellyfin.server {
-            NavigationLink(value: JellyfinRoute(item, on: server)) { poster }
+        } else if let server = library.server {
+            NavigationLink(value: WatchLibraryRoute(item, on: server, provider: library.provider)) { poster }
                 .buttonStyle(PressScaleStyle())
                 .contextMenu { PinButton(item: item) }
         }
@@ -362,7 +424,7 @@ private struct Poster: View {
             Color.white.opacity(0.06)
                 .aspectRatio(2 / 3, contentMode: .fit)
                 .overlay {
-                    AsyncImage(url: model.jellyfin.api?.imageURL(item, width: 300)) { image in
+                    WatchArtwork(item: item, width: 300) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
                         Text(item.name).font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
@@ -371,7 +433,7 @@ private struct Poster: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     if item.userData?.played == true {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, jellyfinPurple).padding(6)
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, library.tint).padding(6)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -385,29 +447,30 @@ private struct Poster: View {
 
     private func play(resume: Bool) {
         Haptics.tap()
-        model.jellyfin.play(item, resume: resume, on: model.current, launch: model.launch(_:isCurrent:))
+        library.play(item, resume: resume, on: model.current, launch: model.launch)
     }
 }
 
 private struct NowPlaying: View {
-    @Environment(AppModel.self) private var model
-    let session: JellyfinSession
+    @Environment(WatchLibraryStore.self) private var library
+    let session: WatchPlayer
 
     var body: some View {
-        let jellyfin = model.jellyfin
         VStack(alignment: .leading, spacing: 10) {
             Text(session.title).font(.caption).foregroundStyle(.secondary)
             if let item = session.nowPlaying {
                 Text(item.seriesName.map { "\($0) — \(item.label)" } ?? item.label).font(.headline).lineLimit(2)
                 if let position = session.playState?.positionTicks, let total = item.runTimeTicks, total > 0 {
-                    ProgressView(value: Double(position), total: Double(total)).tint(jellyfinPurple)
+                    ProgressView(value: Double(position), total: Double(total)).tint(library.tint)
                 }
                 HStack(spacing: 28) {
-                    control("gobackward.30") { jellyfin.send(.seek, to: session, seekBy: -30) }
-                    control(session.playState?.isPaused == true ? "play.fill" : "pause.fill") { jellyfin.send(.playPause, to: session) }
-                    control("goforward.30") { jellyfin.send(.seek, to: session, seekBy: 30) }
-                    control("stop.fill") { jellyfin.send(.stop, to: session) }
-                    control("forward.end.fill") { jellyfin.send(.next, to: session) }
+                    control("gobackward.30") { library.send(.seek, to: session, seekBy: -30) }
+                        .disabled(library.provider == .plex && session.playState?.positionTicks == nil)
+                    control(session.playState?.isPaused == true ? "play.fill" : "pause.fill") { library.send(.playPause, to: session) }
+                    control("goforward.30") { library.send(.seek, to: session, seekBy: 30) }
+                        .disabled(library.provider == .plex && session.playState?.positionTicks == nil)
+                    control("stop.fill") { library.send(.stop, to: session) }
+                    control("forward.end.fill") { library.send(.next, to: session) }
                 }
                 .frame(maxWidth: .infinity)
             } else {
@@ -424,63 +487,105 @@ private struct NowPlaying: View {
 }
 
 private struct SeriesView: View {
+    private enum LoadState {
+        case loading, failed, loaded([WatchItem])
+    }
+
+    private struct EpisodeRequest: Equatable {
+        let season: String?
+        let retry: Int
+    }
+
+    @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
-    let series: JellyfinItem
-    let server: JellyfinStore.Server
-    @State private var seasons: [JellyfinItem] = []
+    let series: WatchItem
+    let server: WatchLibraryStore.Server
+    @State private var seasons: LoadState = .loading
     @State private var season: String?
-    @State private var episodes: [JellyfinItem]?
+    @State private var episodes: LoadState = .loading
+    @State private var episodeSeason: String?
+    @State private var seasonRetry = 0
+    @State private var episodeRetry = 0
 
     var body: some View {
         List {
             Section {
                 HStack(spacing: 10) {
                     bigButton(String(localized: "Next episode"), systemImage: "play.fill", filled: true) {
-                        model.jellyfin.playNext(in: series, on: model.current, launch: model.launch(_:isCurrent:))
+                        library.playNext(in: series, on: model.current, launch: model.launch)
                     }
                     bigButton(String(localized: "Shuffle"), systemImage: "shuffle", filled: false) {
-                        model.jellyfin.shuffle(series, on: model.current, launch: model.launch(_:isCurrent:))
+                        library.shuffle(series, on: model.current, launch: model.launch)
                     }
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
-            if seasons.count > 1 {
-                Picker("Season", selection: $season) {
-                    ForEach(seasons) { Text($0.name).tag(Optional($0.id)) }
-                }
-            }
-            if let episodes {
-                ForEach(episodes) { ItemRow(item: $0) }
-            } else {
-                ProgressView()
-            }
+            episodeList
         }
         .navigationTitle(series.name)
         .scrollContentBackground(.hidden)
         .background(Theme.background)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                let pinned = model.jellyfin.isPinned(series)
+                let pinned = library.isPinned(series)
                 Button(pinned ? "Unpin" : "Pin to Watch", systemImage: pinned ? "pin.slash" : "pin") {
-                    model.jellyfin.togglePin(series)
+                    library.togglePin(series)
                 }
             }
         }
-        .task {
-            guard !Task.isCancelled, model.jellyfin.server == server, let api = model.jellyfin.api else { return }
+        .task(id: seasonRetry) {
+            guard !Task.isCancelled, library.server == server, let api = library.api else { return }
+            seasons = .loading
             let loaded = try? await api.seasons(user: server.userID, series: series.id)
-            guard !Task.isCancelled, model.jellyfin.server == server else { return }
-            seasons = loaded ?? []
-            // Start on the first season with something unwatched.
-            season = seasons.first { $0.userData?.played != true }?.id ?? seasons.first?.id
+            guard !Task.isCancelled, library.server == server else { return }
+            seasons = loaded.map(LoadState.loaded) ?? .failed
+            season = loaded?.first { $0.userData?.played != true }?.id ?? loaded?.first?.id
         }
-        .task(id: season) {
-            guard !Task.isCancelled, model.jellyfin.server == server, let season, let api = model.jellyfin.api else { return }
-            episodes = nil
+        .task(id: EpisodeRequest(season: season, retry: episodeRetry)) {
+            guard !Task.isCancelled, library.server == server, let season, let api = library.api else { return }
+            episodeSeason = season
+            episodes = .loading
             let loaded = try? await api.episodes(user: server.userID, series: series.id, season: season)
-            guard !Task.isCancelled, model.jellyfin.server == server else { return }
-            episodes = loaded ?? []
+            guard !Task.isCancelled, library.server == server, self.season == season else { return }
+            episodes = loaded.map(LoadState.loaded) ?? .failed
+        }
+    }
+
+    @ViewBuilder private var episodeList: some View {
+        switch seasons {
+        case .loading:
+            ProgressView()
+        case .failed:
+            retryRow("Couldn't load seasons.") { seasonRetry += 1 }
+        case .loaded(let items):
+            if items.count > 1 {
+                Picker("Season", selection: $season) {
+                    ForEach(items) { Text($0.name).tag(Optional($0.id)) }
+                }
+            }
+            if items.isEmpty {
+                Text("No episodes are available.").foregroundStyle(Theme.secondary)
+            } else if episodeSeason != season {
+                ProgressView()
+            } else {
+                switch episodes {
+                case .loading:
+                    ProgressView()
+                case .failed:
+                    retryRow("Couldn't load episodes.") { episodeRetry += 1 }
+                case .loaded(let items):
+                    if items.isEmpty { Text("No episodes are available.").foregroundStyle(Theme.secondary) }
+                    ForEach(items) { ItemRow(item: $0) }
+                }
+            }
+        }
+    }
+
+    private func retryRow(_ message: LocalizedStringKey, retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(message).foregroundStyle(Theme.secondary)
+            Button("Try again", action: retry).buttonStyle(.borderless)
         }
     }
 }
@@ -496,7 +601,7 @@ extension SeriesView {
                 .foregroundStyle(filled ? Color.white : Theme.label)
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(filled ? jellyfinPurple : Color.white.opacity(0.08)))
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(filled ? library.tint : Color.white.opacity(0.08)))
         }
         .buttonStyle(PressScaleStyle())
     }
@@ -506,38 +611,39 @@ extension SeriesView {
 
 /// Pin or unpin something on the Watch page.
 private struct PinButton: View {
-    @Environment(AppModel.self) private var model
-    let item: JellyfinItem?
+    @Environment(WatchLibraryStore.self) private var library
+    let item: WatchItem?
 
     var body: some View {
         if let item {
-            let pinned = model.jellyfin.isPinned(item)
+            let pinned = library.isPinned(item)
             Button(pinned ? "Unpin \(item.name)" : "Pin \(item.name) to Watch", systemImage: pinned ? "pin.slash" : "pin") {
-                model.jellyfin.togglePin(item)
+                library.togglePin(item)
             }
         }
     }
 }
 
 /// Big posters for the things pinned to the Watch page. Shows open with Next episode and Shuffle.
-struct JellyfinPinnedGrid: View {
-    @Environment(AppModel.self) private var model
+struct WatchPinnedGrid: View {
+    @Environment(WatchLibraryStore.self) private var library
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(String(localized: "Pinned"))
+            SectionTitle(library.provider == .plex ? String(localized: "Pinned in Plex") : String(localized: "Pinned"))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 14)], spacing: 16) {
-                ForEach(model.jellyfin.pins) { Poster(item: $0) }
+                ForEach(library.pins) { Poster(item: $0) }
             }
         }
     }
 }
 
-struct JellyfinNowPlayingCard: View {
+struct WatchNowPlayingCard: View {
+    @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let target = model.jellyfin.target(for: model.current), target.nowPlaying != nil {
+        if let target = library.target(for: model.current), target.nowPlaying != nil {
             NowPlaying(session: target)
                 .padding(14)
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
@@ -545,12 +651,12 @@ struct JellyfinNowPlayingCard: View {
     }
 }
 
-extension JellyfinItem {
+extension WatchItem {
     /// What "pin" means for this item: an episode pins its show.
-    var pinTarget: JellyfinItem? {
+    var pinTarget: WatchItem? {
         guard type == "Episode" else { return self }
         guard let seriesID else { return nil }
-        return JellyfinItem(id: seriesID, name: seriesName ?? name, type: "Series", collectionType: nil, seriesName: nil,
+        return WatchItem(id: seriesID, name: seriesName ?? name, type: "Series", collectionType: nil, seriesName: nil,
                             seriesID: nil, seasonNumber: nil, episodeNumber: nil, year: nil, overview: nil,
                             runTimeTicks: nil, imageTags: ["Primary": ""], userData: nil)
     }
@@ -558,8 +664,9 @@ extension JellyfinItem {
 
 /// One show, movie or episode. Tapping a playable item plays it on the TV.
 private struct ItemRow: View {
+    @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
-    let item: JellyfinItem
+    let item: WatchItem
     @State private var asking = false
 
     var body: some View {
@@ -572,14 +679,14 @@ private struct ItemRow: View {
                 Button("Resume") { play(resume: true) }
                 Button("Play from the beginning") { play(resume: false) }
             }
-        } else if let server = model.jellyfin.server {
-            NavigationLink(value: JellyfinRoute(item, on: server)) { row }
+        } else if let server = library.server {
+            NavigationLink(value: WatchLibraryRoute(item, on: server, provider: library.provider)) { row }
         }
     }
 
     private var row: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: model.jellyfin.api?.imageURL(item, width: 240)) { image in
+            WatchArtwork(item: item, width: 240) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 Color.white.opacity(0.06)
@@ -599,7 +706,7 @@ private struct ItemRow: View {
             if item.userData?.played == true {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary)
             } else if item.isPlayable {
-                Image(systemName: "play.fill").foregroundStyle(jellyfinPurple)
+                Image(systemName: "play.fill").foregroundStyle(library.tint)
             }
         }
         .contentShape(Rectangle())
@@ -607,20 +714,21 @@ private struct ItemRow: View {
 
     private func play(resume: Bool) {
         Haptics.tap()
-        model.jellyfin.play(item, resume: resume, on: model.current, launch: model.launch(_:isCurrent:))
+        library.play(item, resume: resume, on: model.current, launch: model.launch)
     }
 }
 
 /// Progress and errors for the last play request.
-struct JellyfinStatusBar: View {
-    @Environment(AppModel.self) private var model
+struct WatchPlaybackBanner: View {
+    @Environment(WatchLibraryStore.self) private var library
 
     var body: some View {
-        let jellyfin = model.jellyfin
         Group {
-            switch jellyfin.playStatus {
+            switch library.playStatus {
             case .idle: EmptyView()
-            case .openingApp: banner(String(localized: "Opening Jellyfin on the TV…"), progress: true)
+            case .openingApp:
+                banner(library.provider == .jellyfin ? String(localized: "Opening Jellyfin on the TV…")
+                       : String(localized: "Opening Plex on the TV…"), progress: true)
             case let .starting(name, shuffled):
                 banner(shuffled ? String(localized: "Shuffling \(name)…") : String(localized: "Starting \(name)…"), progress: true)
             case let .sent(name, shuffled):
@@ -628,10 +736,10 @@ struct JellyfinStatusBar: View {
             case .failed(let message): banner(message, progress: false, isError: true)
             }
         }
-        .task(id: jellyfin.playStatus) {
-            if case .sent = jellyfin.playStatus {
+        .task(id: library.playStatus) {
+            if case .sent = library.playStatus {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                jellyfin.clearStatus()
+                library.clearStatus()
             }
         }
     }
@@ -653,7 +761,7 @@ struct JellyfinStatusBar: View {
                 .frame(maxWidth: .infinity, maxHeight: 104, alignment: .topLeading)
 
                 Button {
-                    model.jellyfin.clearStatus()
+                    library.clearStatus()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.footnote.weight(.semibold))
@@ -662,7 +770,8 @@ struct JellyfinStatusBar: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.secondary)
-                .accessibilityLabel("Dismiss Jellyfin message")
+                .accessibilityLabel(library.provider == .jellyfin ? String(localized: "Dismiss Jellyfin message")
+                                    : String(localized: "Dismiss Plex message"))
             } else {
                 message.lineLimit(2)
                 Spacer(minLength: 0)

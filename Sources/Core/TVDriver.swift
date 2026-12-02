@@ -62,6 +62,20 @@ struct TVApp: Identifiable, Hashable, Sendable {
 struct TVAppLaunch {
     let app: TVApp
     let isCurrent: @MainActor () -> Bool
+    private let onDispatch: @MainActor () -> Void
+
+    init(app: TVApp, isCurrent: @escaping @MainActor () -> Bool, onDispatch: @escaping @MainActor () -> Void = {}) {
+        self.app = app
+        self.isCurrent = isCurrent
+        self.onDispatch = onDispatch
+    }
+
+    @MainActor
+    func beginDispatch() -> Bool {
+        guard isCurrent() else { return false }
+        onDispatch()
+        return true
+    }
 }
 
 @MainActor

@@ -158,7 +158,7 @@ final class RokuDriver: TVDriver {
     }
 
     func launch(_ launch: TVAppLaunch) {
-        enqueue("launch/\(launch.app.launchID)", isCurrent: launch.isCurrent)
+        enqueue("launch/\(launch.app.launchID)", isCurrent: launch.beginDispatch)
     }
 
     func installedApps() async -> [TVApp]? {

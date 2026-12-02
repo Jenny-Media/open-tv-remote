@@ -273,7 +273,8 @@ final class SamsungDriver: TVDriver {
             if socket == nil { open(prompting: false) }
             return
         }
-        socket?.send(json: [
+        guard let socket, socket.isReady, launch.beginDispatch() else { return }
+        socket.send(json: [
             "method": "ms.channel.emit",
             "params": [
                 "event": "ed.apps.launch",

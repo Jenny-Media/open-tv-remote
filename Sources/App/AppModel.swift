@@ -7,7 +7,13 @@ final class AppModel: TVDriverDelegate {
     private(set) var devices: [TVDevice]
     let hadLocalPairingAtLaunch: Bool
     private(set) var currentID: String? = DeviceStore.currentID {
-        didSet { if currentID != oldValue { jellyfin.cancelPlayback() } }
+        didSet {
+            if currentID != oldValue {
+                directLaunchID = nil
+                jellyfin.cancelPlayback()
+                plex.cancelPlayback()
+            }
+        }
     }
     private(set) var state: ConnectionState = .idle
     private(set) var supportsCursor = false
@@ -80,7 +86,13 @@ final class AppModel: TVDriverDelegate {
     #endif
 
     let discovery = Discovery()
-    let jellyfin = JellyfinStore()
+    let jellyfin = WatchLibraryStore()
+    let plex = WatchLibraryStore(provider: .plex)
+
+    private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
+        jellyfin.reconcileTVs(changes)
+        plex.reconcileTVs(changes)
+    }
 
     @ObservationIgnored private var driver: TVDriver? {
         didSet {
@@ -88,6 +100,7 @@ final class AppModel: TVDriverDelegate {
             reportedForegroundApp = nil
         }
     }
+    @ObservationIgnored private var directLaunchID: UUID?
     @ObservationIgnored private var relocateTask: Task<Void, Never>?
     @ObservationIgnored private var relocationAttempted = false
     @ObservationIgnored private var pairingFeedback = PairingFeedback()
@@ -99,6 +112,7 @@ final class AppModel: TVDriverDelegate {
         if DemoMode.isEnabled {
             hadLocalPairingAtLaunch = DemoMode.guideTestProfile == nil
             devices = DemoMode.devices
+            configureWatchPlayback()
             let device = devices[0]
             currentID = device.id
             let driver = DemoDriver(device: device)
@@ -127,6 +141,7 @@ final class AppModel: TVDriverDelegate {
         devices = localDevices
         // Roku needs no pairing. A saved Roku alone is no evidence of a local connection.
         hadLocalPairingAtLaunch = localDevices.contains { $0.brand != .roku && $0.hasCredentials }
+        configureWatchPlayback()
         #if os(iOS)
         NotificationCenter.default.addObserver(forName: RemoteActivityPersistence.actionNotification, object: nil, queue: .main) { [weak self] note in
             guard let event = note.object as? RemoteActivityActionEvent else { return }
@@ -157,7 +172,7 @@ final class AppModel: TVDriverDelegate {
         guard let shared = DeviceStore.loadShared() else { return }
         let mine = devices
         let previous = current
-        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes, didReconcile: jellyfin.reconcileTVs)
+        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes, didReconcile: reconcileWatchTVs)
         DeviceStore.saveLocally(devices)
         guard let previous else { return }
         let matches = TVDeviceSync.previousDevices(for: shared, from: mine)
@@ -192,7 +207,7 @@ final class AppModel: TVDriverDelegate {
                       expected.hardwareMatches(saved) == true else { return false }
                 if currentID == saved.id { clearSelection() }
                 remoteModes.forget(saved.id)
-                jellyfin.reconcileTVs(TVDeviceChanges(removed: [saved.id]))
+                reconcileWatchTVs(TVDeviceChanges(removed: [saved.id]))
                 devices.remove(at: index)
                 selected = device.withoutCredentials
             } else {
@@ -220,7 +235,7 @@ final class AppModel: TVDriverDelegate {
 
     func forget(_ device: TVDevice) {
         remoteModes.forget(device.id)
-        jellyfin.reconcileTVs(TVDeviceChanges(removed: [device.id]))
+        reconcileWatchTVs(TVDeviceChanges(removed: [device.id]))
         devices.removeAll { $0.id == device.id }
         DeviceStore.save(devices)
         if device.id == currentID { clearSelection() }
@@ -424,7 +439,7 @@ final class AppModel: TVDriverDelegate {
     private func move(_ device: TVDevice, to match: TVDevice) {
         guard let recovered = TVDeviceSync.recover(device, at: match, saved: devices,
                                                    discovered: discovery.completedResults?.map(\.device) ?? [], modes: remoteModes,
-                                                   didReconcile: jellyfin.reconcileTVs),
+                                                   didReconcile: reconcileWatchTVs),
               let moved = recovered.first(where: { $0.id == match.id }) else { return }
         devices = recovered
         DeviceStore.save(devices)
@@ -670,15 +685,35 @@ final class AppModel: TVDriverDelegate {
         typed = ""
     }
 
+    private func configureWatchPlayback() {
+        jellyfin.onPlaybackRequest = { [weak self] in
+            self?.directLaunchID = nil
+            self?.plex.cancelPlayback()
+        }
+        plex.onPlaybackRequest = { [weak self] in
+            self?.directLaunchID = nil
+            self?.jellyfin.cancelPlayback()
+        }
+    }
+
     /// Returns false when there's no paired TV to send it to.
     @discardableResult
-    func launch(_ app: TVApp, isCurrent: @escaping @MainActor () -> Bool = { true }) -> Bool {
-        guard isCurrent(), let driver, current?.hasCredentials == true else { return false }
+    func launch(_ app: TVApp) -> Bool {
+        jellyfin.cancelPlayback()
+        plex.cancelPlayback()
+        let id = UUID()
+        directLaunchID = id
+        return launch(TVAppLaunch(app: app, isCurrent: { [weak self] in self?.directLaunchID == id }))
+    }
+
+    @discardableResult
+    func launch(_ request: TVAppLaunch) -> Bool {
+        guard request.isCurrent(), let driver, current?.hasCredentials == true else { return false }
         if isConnectionPaused { reconnect() }
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
-        driver.launch(TVAppLaunch(app: app, isCurrent: isCurrent))
+        driver.launch(request)
         return true
     }
 

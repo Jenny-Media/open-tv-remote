@@ -28,7 +28,9 @@ typealias AndroidTVDriver = DemoDriver
     func stop() {}
 }
 
-@MainActor final class JellyfinStore {
+@MainActor final class WatchLibraryStore {
+    init(provider: WatchProvider = .jellyfin) {}
+    var onPlaybackRequest: (() -> Void)?
     func settingsChanged(_ keys: [String]) {}
     private(set) var deviceChanges: [TVDeviceChanges] = []
     func reconcileTVs(_ changes: TVDeviceChanges) { deviceChanges.append(changes) }

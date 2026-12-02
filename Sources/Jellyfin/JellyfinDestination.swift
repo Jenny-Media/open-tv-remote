@@ -10,20 +10,26 @@ struct JellyfinDestination {
         tvHost != nil && (selectedClient == nil || selectedOnTV)
     }
 
-    func session(in sessions: [JellyfinSession]) -> JellyfinSession? {
+    func session(in sessions: [WatchPlayer]) -> WatchPlayer? {
         if let selectedClient { return sessions.first { $0.destinationID == selectedClient } }
         guard let tvHost else { return nil }
         let local = sessions.filter { $0.isAt(tvHost) }
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
     }
 
-    func shouldOpenApp(for session: JellyfinSession?) -> Bool {
+    func shouldOpenApp(for session: WatchPlayer?) -> Bool {
         guard let tvHost, session?.nowPlaying == nil else { return false }
         if let session { return session.isAt(tvHost) }
         return targetsSelectedTV
     }
 
-    func unavailablePlayerMessage(on brand: TVBrand?, refreshed: Bool, hasOtherPlayers: Bool) -> String {
+    func unavailablePlayerMessage(on brand: TVBrand?, refreshed: Bool, hasOtherPlayers: Bool,
+                                  provider: WatchProvider = .jellyfin) -> String {
+        if provider == .plex {
+            if !refreshed { return String(localized: "Couldn't check for Plex players. Check your server connection and try again.") }
+            if hasOtherPlayers { return String(localized: "Choose a Plex player on the Watch tab.") }
+            return String(localized: "No Plex player is available. Open Plex on the device you want to use and enable its remote control setting if available.")
+        }
         guard refreshed else {
             return String(localized: "Couldn't check for Jellyfin players. Check your server connection and try again.")
         }
@@ -42,7 +48,7 @@ struct JellyfinDestination {
     }
 
     /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
-    func prepare(for session: JellyfinSession?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
+    func prepare(for session: WatchPlayer?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
         if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
             if opened { return .openingApp }
             if session == nil { return .couldNotOpen(tv.name, needsPairing: !tv.hasCredentials) }
@@ -54,7 +60,7 @@ struct JellyfinDestination {
 struct JellyfinPlaybackAttempt {
     enum Action: Equatable {
         case wait, confirmed
-        case send(JellyfinSession)
+        case send(WatchPlayer)
     }
 
     private enum Rejection { case awaitingDisappearance, canRetry, exhausted }
@@ -68,17 +74,20 @@ struct JellyfinPlaybackAttempt {
         self.destination = destination
     }
 
-    func failureMessage(on brand: TVBrand?, sessions: [JellyfinSession], refreshed: Bool) -> String {
+    func failureMessage(on brand: TVBrand?, sessions: [WatchPlayer], refreshed: Bool,
+                        provider: WatchProvider = .jellyfin) -> String {
         if let deliveryError { return deliveryError.localizedDescription }
         if lastDelivery != nil {
-            return String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again.")
+            return provider == .plex
+                ? String(localized: "Couldn't confirm playback. Check your selected Plex player before trying again.")
+                : String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again.")
         }
         return destination.unavailablePlayerMessage(on: brand, refreshed: refreshed || !rejections.isEmpty,
-            hasOtherPlayers: refreshed && sessions.contains { rejections[$0.id] == nil })
+            hasOtherPlayers: refreshed && sessions.contains { rejections[$0.id] == nil }, provider: provider)
     }
 
-    mutating func next(in sessions: [JellyfinSession], refreshed: Bool, at now: ContinuousClock.Instant,
-                       playing: (JellyfinItem) -> Bool) -> Action {
+    mutating func next(in sessions: [WatchPlayer], refreshed: Bool, at now: ContinuousClock.Instant,
+                       playing: (WatchItem) -> Bool) -> Action {
         if !rejections.isEmpty {
             guard refreshed else { return .wait }
             // Jellyfin can reuse the same session ID when a player reconnects.
@@ -100,8 +109,8 @@ struct JellyfinPlaybackAttempt {
         return .send(session)
     }
 
-    mutating func record(_ error: Error?, for session: JellyfinSession, at now: ContinuousClock.Instant) {
-        if let failure = error as? JellyfinAPI.Failure, case .status(404) = failure {
+    mutating func record(_ error: Error?, for session: WatchPlayer, at now: ContinuousClock.Instant) {
+        if Self.missingPlayer(error) {
             deliveryError = nil
             rejections[session.id] = rejections[session.id] == nil ? .awaitingDisappearance : .exhausted
         } else {
@@ -110,9 +119,23 @@ struct JellyfinPlaybackAttempt {
             lastDelivery = (session.destinationID, now)
         }
     }
+
+    func awaitsDisappearance(of playerID: String) -> Bool {
+        rejections[playerID] == .awaitingDisappearance
+    }
+
+    mutating func allowRetryAfterReopen(for playerID: String) {
+        if awaitsDisappearance(of: playerID) { rejections[playerID] = .canRetry }
+    }
+
+    static func missingPlayer(_ error: Error?) -> Bool {
+        if case .status(404) = error as? JellyfinAPI.Failure { return true }
+        if case .playerUnavailable = error as? PlexAPI.Failure { return true }
+        return false
+    }
 }
 
-extension JellyfinSession {
+extension WatchPlayer {
     var destinationID: String { deviceID.map { "device:" + $0 } ?? "session:" + id }
 }
 
@@ -125,14 +148,17 @@ struct JellyfinTargetPreferences: Equatable {
 
     private var choices: [String: [String: Choice]]
     private static let key = "jellyfin.explicitTargets.v3"
+    private let storageKey: String
 
-    init(defaults: UserDefaults = .standard) {
-        if let data = defaults.data(forKey: Self.key),
+    init(defaults: UserDefaults = .standard, provider: WatchProvider = .jellyfin) {
+        storageKey = provider == .jellyfin ? Self.key : "plex.explicitTargets.v1"
+        if let data = defaults.data(forKey: storageKey),
            let saved = try? JSONDecoder().decode([String: [String: Choice]].self, from: data) {
             choices = saved
             return
         }
         choices = [:]
+        guard provider == .jellyfin else { return }
         // v2 held explicit client IDs but did not record whether that client was on the TV.
         // v1 also held inferred destinations and cannot establish a picker choice.
         let legacy = defaults.dictionary(forKey: "jellyfin.explicitTargets.v2") as? [String: String] ?? [:]
@@ -145,7 +171,7 @@ struct JellyfinTargetPreferences: Equatable {
     }
 
     func save(to defaults: UserDefaults = .standard) {
-        defaults.set(try? JSONEncoder().encode(choices), forKey: Self.key)
+        defaults.set(try? JSONEncoder().encode(choices), forKey: storageKey)
     }
 
     subscript(server: String, user: String, tvID: String?) -> Choice? {
@@ -157,7 +183,19 @@ struct JellyfinTargetPreferences: Equatable {
         }
     }
 
-    mutating func observe(_ sessions: [JellyfinSession], server: String, user: String) {
+    /// Keep the destination account's explicit choice and fill in any missing choices.
+    mutating func migrateAccounts(from sources: [String], to destination: String) {
+        for (tvID, var accounts) in choices {
+            for source in sources {
+                if let choice = accounts.removeValue(forKey: source), accounts[destination] == nil {
+                    accounts[destination] = choice
+                }
+            }
+            choices[tvID] = accounts
+        }
+    }
+
+    mutating func observe(_ sessions: [WatchPlayer], server: String, user: String) {
         let account = server + "/" + user
         for (tvID, accounts) in choices {
             // Only enrich an older choice. A backgrounded TV can keep reporting its pre-move address.

@@ -7,11 +7,11 @@ struct JellyfinDestinationTests {
     let livingRoom = "192.0.2.10"
     let bedroom = "192.0.2.20"
 
-    private func client(_ id: String, host: String, device: String? = nil, playing: Bool = false) -> JellyfinSession {
-        let movie = JellyfinItem(id: "movie", name: "Movie", type: "Movie", collectionType: nil,
+    private func client(_ id: String, host: String, device: String? = nil, playing: Bool = false) -> WatchPlayer {
+        let movie = WatchItem(id: "movie", name: "Movie", type: "Movie", collectionType: nil,
                                  seriesName: nil, seriesID: nil, seasonNumber: nil, episodeNumber: nil, year: nil,
                                  overview: nil, runTimeTicks: nil, imageTags: nil, userData: nil)
-        return JellyfinSession(id: id, deviceID: device, deviceName: id, client: nil, remoteEndPoint: host,
+        return WatchPlayer(id: id, deviceID: device, deviceName: id, client: nil, remoteEndPoint: host,
                                remoteControl: true, nowPlaying: playing ? movie : nil, playState: nil)
     }
 
@@ -84,7 +84,7 @@ struct JellyfinDestinationTests {
         let elsewhere = client("Bedroom", host: bedroom, playing: true)
         let start = ContinuousClock.now
         var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
-        let playing: (JellyfinItem) -> Bool = { $0.id == "movie" }
+        let playing: (WatchItem) -> Bool = { $0.id == "movie" }
         #expect(attempt.next(in: [elsewhere, stale], refreshed: true, at: start, playing: playing) == .send(stale))
         attempt.record(JellyfinAPI.Failure.status(404), for: stale, at: start)
 
@@ -148,6 +148,24 @@ struct JellyfinDestinationTests {
         attempt.record(JellyfinAPI.Failure.status(404), for: first, at: later)
         #expect(attempt.next(in: [first, other], refreshed: true, at: later) { _ in true } == .wait)
         #expect(attempt.next(in: [first, other, renewed], refreshed: true, at: later) { _ in true } == .send(renewed))
+    }
+
+    @Test func plexReopenAllowsOneRetryForAPlayerThatNeverDisappears() {
+        let player = client("Plex", host: livingRoom)
+        let now = ContinuousClock.now
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
+
+        attempt.record(PlexAPI.Failure.playerUnavailable, for: player, at: now)
+        #expect(attempt.awaitsDisappearance(of: player.id))
+        #expect(attempt.next(in: [player], refreshed: true, at: now) { _ in false } == .wait)
+
+        attempt.allowRetryAfterReopen(for: player.id)
+        #expect(attempt.next(in: [player], refreshed: false, at: now) { _ in false } == .wait)
+        #expect(attempt.next(in: [player], refreshed: true, at: now) { _ in false } == .send(player))
+
+        attempt.record(PlexAPI.Failure.playerUnavailable, for: player, at: now)
+        attempt.allowRetryAfterReopen(for: player.id)
+        #expect(attempt.next(in: [player], refreshed: true, at: now) { _ in false } == .wait)
     }
 
     @Test func chosenRoomWinsAndNeverOpensTheOtherTV() {

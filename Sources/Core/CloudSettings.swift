@@ -104,7 +104,7 @@ enum CloudSettings {
         case jellyfinEnabled:
             return (local as? Bool ?? false) || (cloud as? Bool ?? false)
         case jellyfinPins:
-            return union(JellyfinStore.Pin.self, local, cloud) { "\($0.server)/\($0.item.id)" }
+            return union(WatchLibraryStore.Pin.self, local, cloud) { "\($0.server)/\($0.item.id)" }
         case devices:
             guard let localData = local as? Data, let cloudData = cloud as? Data,
                   let mine = try? JSONDecoder().decode([TVDevice].self, from: localData),

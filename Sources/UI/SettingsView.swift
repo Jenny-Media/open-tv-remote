@@ -88,23 +88,10 @@ struct SettingsView: View {
                 }
 
                 JellyfinSettingsSection()
+                PlexSettingsSection()
 
-                if model.jellyfin.isReady && !model.jellyfin.pins.isEmpty {
-                    Section {
-                        ForEach(model.jellyfin.pins) { pin in
-                            Label(pin.name, systemImage: pin.type == "Series" ? "tv" : pin.type == "Movie" ? "film" : "folder")
-                        }
-                        .onMove { model.jellyfin.movePins(from: $0, to: $1) }
-                        .onDelete { model.jellyfin.removePins(at: $0) }
-                    } header: {
-                        Text("Pinned")
-                    } footer: {
-                        #if os(macOS)
-                        Text("On Watch, Control-click a show, movie or library, then choose to pin it to Watch.")
-                        #else
-                        Text("On Watch, press and hold a show, movie or library, then choose to pin it to Watch.")
-                        #endif
-                    }
+                ForEach(pinnedLibraries, id: \.provider) { library in
+                    pinnedSection(library)
                 }
 
                 if model.current != nil {
@@ -187,7 +174,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                if model.jellyfin.isReady && !model.jellyfin.pins.isEmpty {
+                if !pinnedLibraries.isEmpty {
                     ToolbarItem(placement: .topBarLeading) { EditButton() }
                 }
             }
@@ -197,6 +184,28 @@ struct SettingsView: View {
         #if os(macOS)
         .frame(width: 460, height: 620)
         #endif
+    }
+
+    private var pinnedLibraries: [WatchLibraryStore] {
+        [model.jellyfin, model.plex].filter { $0.isReady && !$0.pins.isEmpty }
+    }
+
+    private func pinnedSection(_ library: WatchLibraryStore) -> some View {
+        Section {
+            ForEach(library.pins) { pin in
+                Label(pin.name, systemImage: pin.type == "Series" ? "tv" : pin.type == "Movie" ? "film" : "folder")
+            }
+            .onMove { library.movePins(from: $0, to: $1) }
+            .onDelete { library.removePins(at: $0) }
+        } header: {
+            Text(library.provider == .jellyfin ? String(localized: "Pinned") : String(localized: "Pinned in Plex"))
+        } footer: {
+            #if os(macOS)
+            Text("On Watch, Control-click a show, movie or library, then choose to pin it to Watch.")
+            #else
+            Text("On Watch, press and hold a show, movie or library, then choose to pin it to Watch.")
+            #endif
+        }
     }
 }
 
