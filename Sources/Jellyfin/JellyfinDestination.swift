@@ -86,7 +86,7 @@ struct JellyfinPlaybackAttempt {
             hasOtherPlayers: refreshed && sessions.contains { rejections[$0.id] == nil }, provider: provider)
     }
 
-    mutating func next(in sessions: [WatchPlayer], refreshed: Bool, at now: ContinuousClock.Instant, retryUnconfirmed: Bool = true,
+    mutating func next(in sessions: [WatchPlayer], refreshed: Bool, at now: ContinuousClock.Instant,
                        playing: (WatchItem) -> Bool) -> Action {
         if !rejections.isEmpty {
             guard refreshed else { return .wait }
@@ -104,7 +104,7 @@ struct JellyfinPlaybackAttempt {
         guard let session = destination.session(in: candidates) else { return .wait }
         if let lastDelivery {
             if let item = session.nowPlaying, playing(item) { return .confirmed }
-            if !retryUnconfirmed || now - lastDelivery.time <= .seconds(8) { return .wait }
+            if now - lastDelivery.time <= .seconds(8) { return .wait }
         }
         return .send(session)
     }

@@ -111,6 +111,9 @@ struct RootView: View {
             .onChange(of: model.plex.server) { _, server in
                 watchPath.removeAll { $0.provider == .plex && $0.server != server }
             }
+            .onChange(of: model.jellyfin.isEnabled) { _, enabled in
+                if !enabled { watchPath.removeAll { $0.provider == .jellyfin } }
+            }
             .onChange(of: model.plex.isEnabled) { _, enabled in
                 if !enabled { watchPath.removeAll { $0.provider == .plex } }
             }

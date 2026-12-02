@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Observation
 import Security
@@ -166,26 +165,32 @@ final class WatchLibraryStore {
 
     // MARK: Signing in
 
-    func connectPlex(to url: URL, token: String) {
+    func connectPlex(to url: URL, token: String, updating existing: Server? = nil) {
         guard provider == .plex, let url = PlexAPI.localURL(url.absoluteString), !token.isEmpty else { return }
+        if let existing, existing != server { return }
         cancelSignIn()
         signInError = nil
         isSigningIn = true
         signInTask = Task {
             defer { if !Task.isCancelled { isSigningIn = false } }
             do {
-                let api = PlexAPI(baseURL: url, deviceID: Keys.deviceID, token: token)
+                let probe = PlexAPI(baseURL: url, deviceID: Keys.deviceID, token: nil)
+                let discovered = try await probe.publicIdentity()
+                if let existing, existing.id != discovered.machineIdentifier { throw PlexAPI.Failure.differentServer }
+                let api = PlexAPI(baseURL: url, deviceID: Keys.deviceID, token: token, serverID: discovered.machineIdentifier)
                 let info = try await api.identity()
                 try Task.checkCancellation()
+                if let existing, existing != server { return }
                 guard Keychain.savePlexToken(token) else {
                     signInError = String(localized: "Couldn't save your Plex token.")
                     return
                 }
-                let profile = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
                 let connected = Server(url: url, name: info.friendlyName ?? "Plex", id: info.machineIdentifier,
-                                       userID: profile, userName: "")
+                                       userID: existing?.userID ?? UUID().uuidString, userName: "")
+                cancelPlayback()
                 server = connected
                 Keys.saveServer(connected, provider: .plex)
+                if existing != nil { await refreshHome() }
             } catch {
                 guard !Task.isCancelled else { return }
                 signInError = error.localizedDescription
@@ -262,8 +267,12 @@ final class WatchLibraryStore {
     }
 
     func signOut() {
-        if provider == .plex { _ = Keychain.savePlexToken(nil) }
-        else if let server { Keychain.setToken(nil, for: server.id) }
+        if provider == .plex {
+            cancelSignIn()
+            _ = Keychain.savePlexToken(nil)
+        } else if let server {
+            Keychain.setToken(nil, for: server.id)
+        }
         server = nil
         Keys.saveServer(nil, provider: provider)
     }
@@ -344,9 +353,23 @@ final class WatchLibraryStore {
         onPlaybackRequest?()
         cancelPlayback()
         attempt = Task {
-            let next = try? await api.nextUp(user: user, series: series.id)
+            let next: WatchItem?
+            do {
+                next = try await api.nextUp(user: user, series: series.id)
+            } catch {
+                guard !Task.isCancelled else { return }
+                if provider == .plex {
+                    playStatus = .failed(error.localizedDescription)
+                    return
+                }
+                next = nil
+            }
             guard !Task.isCancelled else { return }
             guard let next else {
+                if provider == .plex {
+                    playStatus = .failed(String(localized: "No next episode is available."))
+                    return
+                }
                 // Everything watched (or never started): start from the first episode.
                 perform(series.name, on: tv, launch: launch, playing: { $0.seriesID == series.id }) { api, session in
                     try await api.play([series.id], on: session, command: .now, startTicks: nil)
@@ -372,7 +395,7 @@ final class WatchLibraryStore {
     private func perform(_ name: String, on tv: TVDevice?, launch: @escaping Launch,
                          shuffled: Bool = false,
                          playing: @escaping (WatchItem) -> Bool,
-                         command: @escaping (any WatchLibraryAPI, String) async throws -> Void) {
+                         command: @escaping (any WatchLibraryAPI, String) async throws -> WatchPlayReceipt) {
         guard let api else { return }
         cancelPlayback()
         let id = UUID()
@@ -383,8 +406,14 @@ final class WatchLibraryStore {
             var refreshed = await refreshSessions()
             guard !Task.isCancelled else { return }
             let destination = destination(for: tv)
+            if provider == .plex, !refreshed {
+                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: false,
+                                                                          hasOtherPlayers: false, provider: .plex))
+                return
+            }
             let session = destination.session(in: sessions)
-            let preparation = destination.prepare(for: session, on: tv) { tv in
+            let preparation: JellyfinDestination.Preparation = provider == .plex && session != nil ? .ready
+                : destination.prepare(for: session, on: tv) { tv in
                 let app = provider == .jellyfin ? Self.launchApp(for: tv.brand)
                     : CatalogApp.all.first { $0.id == "plex" }?.tvApp(for: tv.brand)
                 guard let app else { return nil }
@@ -414,20 +443,23 @@ final class WatchLibraryStore {
             while clock.now < deadline, !Task.isCancelled {
                 refreshed = await refreshSessions()
                 guard !Task.isCancelled else { return }
-                switch playback.next(in: sessions, refreshed: refreshed, at: clock.now,
-                                     retryUnconfirmed: provider == .jellyfin, playing: playing) {
+                switch playback.next(in: provider == .plex && !refreshed ? [] : sessions,
+                                     refreshed: refreshed, at: clock.now, playing: playing) {
                 case .wait:
                     break
                 case .confirmed:
-                    launchID = nil
-                    playStatus = .sent(name, shuffled: shuffled)
-                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                    await refreshHome()
+                    await didStartPlayback(name, shuffled: shuffled)
                     return
                 case .send(let session):
                     let failure: Error?
+                    if provider == .plex { playStatus = .starting(name, shuffled: shuffled) }
                     do {
-                        try await command(api, session.id)
+                        let receipt = try await command(api, session.id)
+                        guard !Task.isCancelled else { return }
+                        if case .plexQueue(let queueID) = receipt, let plex = api as? PlexAPI {
+                            await confirmPlexPlayback(plex, queueID: queueID, on: session.id, name: name, shuffled: shuffled)
+                            return
+                        }
                         failure = nil
                     } catch {
                         failure = error
@@ -445,6 +477,28 @@ final class WatchLibraryStore {
             guard !Task.isCancelled else { return }
             playStatus = .failed(playback.failureMessage(on: tv?.brand, sessions: sessions, refreshed: refreshed, provider: provider))
         }
+    }
+
+    private func confirmPlexPlayback(_ plex: PlexAPI, queueID: Int, on player: String, name: String, shuffled: Bool) async {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !Task.isCancelled {
+            if (try? await plex.isPlaying(queueID: queueID, on: player)) == true {
+                guard !Task.isCancelled else { return }
+                await didStartPlayback(name, shuffled: shuffled)
+                return
+            }
+            if ContinuousClock.now >= deadline { break }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        playStatus = .failed(PlexAPI.Failure.deliveryUnknown.localizedDescription)
+    }
+
+    private func didStartPlayback(_ name: String, shuffled: Bool) async {
+        launchID = nil
+        playStatus = .sent(name, shuffled: shuffled)
+        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        await refreshHome()
     }
 
     // MARK: Pins
@@ -487,6 +541,7 @@ final class WatchLibraryStore {
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekBy seconds: Int64? = nil) {
         guard let api else { return }
+        if provider == .plex, command == .seek, session.playState?.positionTicks == nil { return }
         Task {
             var ticks: Int64?
             if let seconds {

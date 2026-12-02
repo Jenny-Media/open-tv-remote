@@ -6,14 +6,24 @@ import Testing
 struct PlexAPITests {
     @Test func serverAddressKeepsPlexRequestsLocal() {
         #expect(PlexAPI.localURL(" 192.168.1.10 ")?.absoluteString == "http://192.168.1.10:32400")
-        #expect(PlexAPI.localURL("https://192-168-1-10.example.plex.direct:32400")?.scheme == "https")
         #expect(PlexAPI.localURL("http://[fd00::1]")?.port == 32400)
-        #expect(PlexAPI.localURL("https://plex.local:443")?.port == 443)
-        for address in ["https://plex.tv", "https://fd-control.example", "http://192-168-1-10.example.plex.direct",
+        #expect(PlexAPI.localURL("https://192.168.1.10:443")?.port == 443)
+        for address in ["https://plex.tv", "https://fd-control.example", "https://plex.local",
+                        "https://192-168-1-10.example.plex.direct",
                         "https://203-0-113-5.example.plex.direct", "http://192.168.1.10/?X-Plex-Token=token",
-                        "http://192.168.1.10@plex.tv", "http://192.168.1000.10", "file:///tmp/plex"] {
+                        "http://192.168.1.10@plex.tv", "http://192.168.1000.10", "http://[::ffff:8.8.8.8]",
+                        "file:///tmp/plex"] {
             #expect(PlexAPI.localURL(address) == nil)
         }
+    }
+
+    @Test func changedServerNeverReceivesACredential() async throws {
+        let calls = RequestLog()
+        let api = mockAPI(identity: "replacement-server", calls: calls) { _ in (500, "") }
+        await #expect(throws: PlexAPI.Failure.differentServer) { _ = try await api.views(user: "") }
+        let requests = await calls.requests
+        #expect(requests.map { $0.url?.path } == ["/identity"])
+        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "X-Plex-Token") == nil })
     }
 
     @Test func readsLibrariesResumeAndSelectedPlayer() async throws {
@@ -22,7 +32,14 @@ struct PlexAPITests {
             case "/library/sections":
                 return (200, #"{"MediaContainer":{"Directory":[{"key":"1","title":"Movies","type":"movie"},{"key":"2","title":"Music","type":"artist"}]}}"#)
             case "/hubs/continueWatching":
-                return (200, #"{"MediaContainer":{"Hub":[{"Metadata":[{"ratingKey":"42","type":"episode","title":"Episode","grandparentRatingKey":9,"grandparentTitle":"Series","viewOffset":12000,"duration":24000,"parentIndex":2,"index":3}]}]}}"#)
+                return (200, """
+                    {"MediaContainer":{"Hub":[
+                      {"hubIdentifier":"home.continue","Metadata":[
+                        {"ratingKey":"42","type":"episode","title":"Episode","grandparentRatingKey":9,"grandparentTitle":"Series","viewOffset":12000,"duration":24000,"parentIndex":2,"index":3},
+                        {"ratingKey":"42","type":"episode","title":"Episode"}]},
+                      {"hubIdentifier":"home.movies.recent","Metadata":[{"ratingKey":"55","type":"movie","title":"Recently added"}]}
+                    ]}}
+                    """)
             case "/status/sessions":
                 return (200, #"{"MediaContainer":{"Metadata":[{"ratingKey":42,"type":"movie","title":"Movie","Player":{"machineIdentifier":"living","state":"paused","local":true}}]}}"#)
             case "/clients":
@@ -35,7 +52,9 @@ struct PlexAPITests {
         }
         let libraries = try await api.views(user: "")
         #expect(libraries.map(\.id) == ["section:1"])
-        let item = try #require(try await api.resume(user: "").first)
+        let resume = try await api.resume(user: "")
+        #expect(resume.map(\.id) == ["42"])
+        let item = try #require(resume.first)
         #expect(item.seriesID == "9")
         #expect(item.progress == 0.5)
         #expect(item.label == "S2 · E3 · Episode")
@@ -48,8 +67,7 @@ struct PlexAPITests {
 
     @Test func sendsResumeThroughTheSelectedPlayerWithATemporaryToken() async throws {
         let calls = RequestLog()
-        let api = mockAPI { request in
-            await calls.append(request)
+        let api = mockAPI(calls: calls) { request in
             switch request.url?.path {
             case "/playQueues": return (200, #"{"MediaContainer":{"playQueueID":123,"playQueueSelectedMetadataItemID":42}}"#)
             case "/security/token": return (200, #"{"MediaContainer":{"token":"short-lived"}}"#)
@@ -57,10 +75,11 @@ struct PlexAPITests {
             default: return (404, "")
             }
         }
-        try await api.play(["42"], on: "bedroom", command: .now, startTicks: 120_000_000)
+        let receipt = try await api.play(["42"], on: "bedroom", command: .now, startTicks: 120_000_000)
+        #expect(receipt == .plexQueue(123))
         let all = await calls.requests
-        #expect(all.map { $0.url?.path } == ["/playQueues", "/security/token", "/player/playback/playMedia"])
-        #expect(all.map(\.httpMethod) == ["POST", "POST", "GET"])
+        #expect(all.map { $0.url?.path } == ["/identity", "/playQueues", "/identity", "/security/token", "/identity", "/player/playback/playMedia"])
+        #expect(all.filter { $0.url?.path == "/identity" }.allSatisfy { $0.value(forHTTPHeaderField: "X-Plex-Token") == nil })
         #expect(all.allSatisfy { $0.url?.host() == "192.168.1.10" })
         let sent = try #require(all.last)
         let url = try #require(sent.url)
@@ -69,6 +88,54 @@ struct PlexAPITests {
         #expect(params.first { $0.name == "token" }?.value == "short-lived")
         #expect(params.first { $0.name == "offset" }?.value == "12000")
         #expect(sent.url?.absoluteString.contains("setup-token") == false)
+    }
+
+    @Test func aLostPlayReplyIsVerifiedAgainstTheNewQueueWithoutResending() async throws {
+        let calls = RequestLog()
+        let api = mockAPI(calls: calls) { request in
+            switch request.url?.path {
+            case "/playQueues": return (200, #"{"MediaContainer":{"playQueueID":123}}"#)
+            case "/security/token": return (200, #"{"MediaContainer":{"token":"short-lived"}}"#)
+            case "/player/playback/playMedia": throw URLError(.timedOut)
+            case "/player/timeline/poll":
+                return (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" ratingKey="42" playQueueID="123"/></MediaContainer>"#)
+            default: return (404, "")
+            }
+        }
+        #expect(try await api.play(["42"], on: "bedroom", command: .now, startTicks: nil) == .plexQueue(123))
+        #expect(try await api.isPlaying(queueID: 123, on: "bedroom"))
+        #expect(try await !api.isPlaying(queueID: 122, on: "bedroom"))
+        let requests = await calls.requests
+        #expect(requests.filter { $0.url?.path == "/player/playback/playMedia" }.count == 1)
+        #expect(requests.filter { $0.url?.path == "/player/timeline/poll" }.allSatisfy {
+            $0.value(forHTTPHeaderField: "X-Plex-Target-Client-Identifier") == "bedroom"
+        })
+    }
+
+    @Test func nextEpisodeComesFromOnDeckAndRetainsItsPosition() async throws {
+        let api = mockAPI { request in
+            guard request.url?.path == "/library/metadata/9", request.url?.query() == "includeOnDeck=1" else { return (404, "") }
+            return (200, """
+                {"MediaContainer":{"Metadata":[{"ratingKey":"9","type":"show","title":"Series","viewedLeafCount":1,
+                "OnDeck":{"Metadata":[{"ratingKey":"43","type":"episode","title":"Third episode","viewOffset":12000}]}}]}}
+                """)
+        }
+        let next = try await api.nextUp(user: "", series: "9")
+        #expect(next?.id == "43")
+        #expect(next?.resumeTicks == 120_000_000)
+    }
+
+    @Test func seasonCompletionUsesEpisodeCounts() async throws {
+        let api = mockAPI { _ in
+            (200, """
+                {"MediaContainer":{"Metadata":[
+                    {"ratingKey":"21","type":"season","title":"First","leafCount":20,"viewedLeafCount":20},
+                    {"ratingKey":"22","type":"season","title":"Second","leafCount":20,"viewedLeafCount":2}
+                ]}}
+                """)
+        }
+        let seasons = try await api.seasons(user: "", series: "9")
+        #expect(seasons.map { $0.userData?.played } == [true, false])
     }
 
     @Test func searchesBeyondTheFirstLibraryPage() async throws {
@@ -102,11 +169,58 @@ struct PlexAPITests {
         }
     }
 
-    private func mockAPI(_ reply: @escaping @Sendable (URLRequest) async -> (Int, String)) -> PlexAPI {
+    @Test func readsPaginationHeadersWhenJSONHasNoTotal() async throws {
+        let api = mockAPI(headers: { ["X-Plex-Container-Total-Size": "2", "X-Plex-Container-Start": Self.offset(in: $0)] }) { request in
+            let offset = Self.offset(in: request)
+            return (200, """
+                {"MediaContainer":{"Metadata":[{"ratingKey":"\(offset == "0" ? "11" : "12")","title":"Moon","type":"movie"}]}}
+                """)
+        }
+        let items = try await api.items(user: "", parent: "section:1", search: nil)
+        #expect(items.map(\.id) == ["11", "12"])
+    }
+
+    @Test func unknownSeekPositionDoesNotSendACommand() async throws {
+        let calls = RequestLog()
+        let api = mockAPI(calls: calls) { _ in (500, "") }
+        let player = WatchPlayer(id: "player", deviceID: nil, deviceName: nil, client: nil, remoteEndPoint: nil,
+                                 remoteControl: true, nowPlaying: nil, playState: nil)
+        try await api.send(.seek, to: player, seekTicks: nil)
+        #expect(await calls.requests.isEmpty)
+    }
+
+    @Test func readsAllPagesWithoutATotalAndStopsAtAnEmptyPage() async throws {
+        let api = mockAPI(headers: { ["X-Plex-Container-Start": Self.offset(in: $0)] }) { request in
+            switch Self.offset(in: request) {
+            case "0":
+                return (200, #"{"MediaContainer":{"Metadata":[{"ratingKey":"11","title":"Moon","type":"movie"}]}}"#)
+            case "1":
+                return (200, #"{"MediaContainer":{"Metadata":[{"ratingKey":"12","title":"Moonrise","type":"movie"}]}}"#)
+            case "2":
+                return (200, #"{"MediaContainer":{"size":0}}"#)
+            default: return (400, "")
+            }
+        }
+        let items = try await api.items(user: "", parent: "section:1", search: nil)
+        #expect(items.map(\.id) == ["11", "12"])
+    }
+
+    private static func offset(in request: URLRequest) -> String {
+        guard let url = request.url else { return "" }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name == "X-Plex-Container-Start" }?.value ?? ""
+    }
+
+    private func mockAPI(identity: String = "server-id", calls: RequestLog? = nil,
+                         headers: @escaping @Sendable (URLRequest) -> [String: String] = { _ in [:] },
+                         _ reply: @escaping @Sendable (URLRequest) async throws -> (Int, String)) -> PlexAPI {
         PlexAPI(baseURL: URL(string: "http://192.168.1.10:32400")!, deviceID: "controller", token: "setup-token",
                 serverID: "server-id", transport: { request in
-            let (status, body) = await reply(request)
-            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            await calls?.append(request)
+            let (status, body) = request.url?.path == "/identity"
+                ? (200, #"{"MediaContainer":{"machineIdentifier":"\#(identity)"}}"#)
+                : try await reply(request)
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers(request))!)
         })
     }
 

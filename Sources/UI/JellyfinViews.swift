@@ -453,8 +453,10 @@ private struct NowPlaying: View {
                 }
                 HStack(spacing: 28) {
                     control("gobackward.30") { library.send(.seek, to: session, seekBy: -30) }
+                        .disabled(library.provider == .plex && session.playState?.positionTicks == nil)
                     control(session.playState?.isPaused == true ? "play.fill" : "pause.fill") { library.send(.playPause, to: session) }
                     control("goforward.30") { library.send(.seek, to: session, seekBy: 30) }
+                        .disabled(library.provider == .plex && session.playState?.positionTicks == nil)
                     control("stop.fill") { library.send(.stop, to: session) }
                     control("forward.end.fill") { library.send(.next, to: session) }
                 }
@@ -473,13 +475,25 @@ private struct NowPlaying: View {
 }
 
 private struct SeriesView: View {
+    private enum LoadState {
+        case loading, failed, loaded([WatchItem])
+    }
+
+    private struct EpisodeRequest: Equatable {
+        let season: String?
+        let retry: Int
+    }
+
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
     let series: WatchItem
     let server: WatchLibraryStore.Server
-    @State private var seasons: [WatchItem] = []
+    @State private var seasons: LoadState = .loading
     @State private var season: String?
-    @State private var episodes: [WatchItem]?
+    @State private var episodes: LoadState = .loading
+    @State private var episodeSeason: String?
+    @State private var seasonRetry = 0
+    @State private var episodeRetry = 0
 
     var body: some View {
         List {
@@ -495,16 +509,7 @@ private struct SeriesView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
-            if seasons.count > 1 {
-                Picker("Season", selection: $season) {
-                    ForEach(seasons) { Text($0.name).tag(Optional($0.id)) }
-                }
-            }
-            if let episodes {
-                ForEach(episodes) { ItemRow(item: $0) }
-            } else {
-                ProgressView()
-            }
+            episodeList
         }
         .navigationTitle(series.name)
         .scrollContentBackground(.hidden)
@@ -517,20 +522,58 @@ private struct SeriesView: View {
                 }
             }
         }
-        .task {
+        .task(id: seasonRetry) {
             guard !Task.isCancelled, library.server == server, let api = library.api else { return }
+            seasons = .loading
             let loaded = try? await api.seasons(user: server.userID, series: series.id)
             guard !Task.isCancelled, library.server == server else { return }
-            seasons = loaded ?? []
-            // Start on the first season with something unwatched.
-            season = seasons.first { $0.userData?.played != true }?.id ?? seasons.first?.id
+            seasons = loaded.map(LoadState.loaded) ?? .failed
+            season = loaded?.first { $0.userData?.played != true }?.id ?? loaded?.first?.id
         }
-        .task(id: season) {
+        .task(id: EpisodeRequest(season: season, retry: episodeRetry)) {
             guard !Task.isCancelled, library.server == server, let season, let api = library.api else { return }
-            episodes = nil
+            episodeSeason = season
+            episodes = .loading
             let loaded = try? await api.episodes(user: server.userID, series: series.id, season: season)
-            guard !Task.isCancelled, library.server == server else { return }
-            episodes = loaded ?? []
+            guard !Task.isCancelled, library.server == server, self.season == season else { return }
+            episodes = loaded.map(LoadState.loaded) ?? .failed
+        }
+    }
+
+    @ViewBuilder private var episodeList: some View {
+        switch seasons {
+        case .loading:
+            ProgressView()
+        case .failed:
+            retryRow("Couldn't load seasons.") { seasonRetry += 1 }
+        case .loaded(let items):
+            if items.count > 1 {
+                Picker("Season", selection: $season) {
+                    ForEach(items) { Text($0.name).tag(Optional($0.id)) }
+                }
+            }
+            if items.isEmpty {
+                Text("No episodes are available.").foregroundStyle(Theme.secondary)
+            } else if episodeSeason != season {
+                ProgressView()
+            } else {
+                switch episodes {
+                case .loading:
+                    ProgressView()
+                case .failed:
+                    retryRow("Couldn't load episodes.") { episodeRetry += 1 }
+                case .loaded(let items):
+                    if items.isEmpty { Text("No episodes are available.").foregroundStyle(Theme.secondary) }
+                    ForEach(items) { ItemRow(item: $0) }
+                }
+            }
+        }
+    }
+
+    private func retryRow(_ message: LocalizedStringKey, retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(message).foregroundStyle(Theme.secondary)
+            Button("Try again", action: retry).buttonStyle(.borderless)
         }
     }
 }
