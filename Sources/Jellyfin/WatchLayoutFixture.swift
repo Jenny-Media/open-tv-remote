@@ -2,13 +2,26 @@
 import Foundation
 
 /// An offline library for exercising the same browser and playback paths as a connected server.
-actor WatchLayoutFixture: WatchLibraryAPI {
+actor WatchLayoutFixture: WatchQueuePlaybackAPI {
+    enum Scenario: String {
+        case plexIdle, delayedPlayback, staleSession
+    }
+
     let token: String? = "demo"
     let provider: WatchProvider
-    private var current = 1
+    private let scenario: Scenario?
+    private var current: Int?
     private var paused = false
+    private var playbackVisibleAt: ContinuousClock.Instant?
+    private var libraryReads = 0
+    private var sessionReads = 0
 
-    init(provider: WatchProvider) { self.provider = provider }
+    init(provider: WatchProvider, scenario: Scenario? = nil) {
+        self.provider = provider
+        self.scenario = scenario
+        let plexIsIdle = provider == .plex && (scenario == .plexIdle || scenario == .delayedPlayback)
+        current = plexIsIdle ? nil : 1
+    }
 
     private var show: String { provider == .plex ? "Northbound" : "Signal Fires" }
 
@@ -23,8 +36,15 @@ actor WatchLayoutFixture: WatchLibraryAPI {
                   runTimeTicks: episode == nil ? nil : 2_880 * .ticksPerSecond, imageTags: nil, userData: nil)
     }
 
-    func views(user: String) async throws -> [WatchItem] { [item("library", "Demo Library", type: "CollectionFolder")] }
-    func resume(user: String) async throws -> [WatchItem] { [episode(current)] }
+    func views(user: String) async throws -> [WatchItem] {
+        libraryReads += 1
+        if provider == .plex, scenario == .staleSession, libraryReads > 1 {
+            try await Task.sleep(for: .seconds(9))
+        }
+        return [item("library", "Demo Library", type: "CollectionFolder")]
+    }
+
+    func resume(user: String) async throws -> [WatchItem] { [episode(current ?? 1)] }
     func nextUp(user: String, series: String) async throws -> WatchItem? { episode(2) }
     func items(user: String, parent: String, search: String?) async throws -> [WatchItem] {
         let items = [item("show", show, type: "Series"), item("movie", "After the Rain", type: "Movie")]
@@ -35,9 +55,21 @@ actor WatchLayoutFixture: WatchLibraryAPI {
     func episodes(user: String, series: String, season: String) async throws -> [WatchItem] { [episode(1), episode(2)] }
 
     func sessions(user: String) async throws -> [WatchPlayer] {
-        [WatchPlayer(id: "demo-\(provider.rawValue)", deviceID: provider.rawValue, deviceName: "Living Room TV",
-                     client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
-                     nowPlaying: episode(current), playState: .init(positionTicks: 42 * .ticksPerSecond, isPaused: paused))]
+        if scenario == .staleSession {
+            guard provider == .plex else { return [] }
+            sessionReads += 1
+            if sessionReads == 2 {
+                try await Task.sleep(for: .seconds(3))
+                paused = true
+            }
+        }
+        let isVisible = playbackVisibleAt.map { ContinuousClock.now >= $0 } ?? true
+        let item = isVisible ? current.map(episode) : nil
+        return [WatchPlayer(id: "demo-\(provider.rawValue)", deviceID: provider.rawValue, deviceName: "Living Room TV",
+                            client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
+                            nowPlaying: item, playState: item.map { _ in
+                                .init(positionTicks: 42 * .ticksPerSecond, isPaused: paused)
+                            })]
     }
 
     func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
@@ -45,7 +77,15 @@ actor WatchLayoutFixture: WatchLibraryAPI {
         if items.first == "movie" { throw PlexAPI.Failure.status(503) }
         current = items.first == "episode-2" ? 2 : 1
         paused = false
+        if provider == .plex, scenario == .delayedPlayback {
+            playbackVisibleAt = ContinuousClock.now + .seconds(4)
+            return .plexQueue(1)
+        }
         return .sent
+    }
+
+    func isPlaying(queueID: Int, on session: String) async throws -> Bool {
+        queueID == 1 && current != nil
     }
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws {

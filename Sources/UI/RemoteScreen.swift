@@ -272,12 +272,12 @@ struct RemoteScreen: View {
                     Group {
                         if tabletop {
                             tabletopCompanion(keyboard: tabletopTyping)
+                                .id([companion.minX, companion.minY, companion.width, companion.height])
                         } else {
                             bookCompanion(showsPlaybackDock: showsBookPlayback)
                                 .clipped()
                         }
                     }
-                    .id([companion.minX, companion.minY, companion.width, companion.height])
                     .frame(width: companion.width, height: visibleHeight)
                     .position(x: companion.midX, y: companion.minY + visibleHeight / 2)
                 }

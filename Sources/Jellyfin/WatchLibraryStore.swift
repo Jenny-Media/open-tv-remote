@@ -85,12 +85,20 @@ final class WatchLibraryStore {
     private(set) var signInError: String?
     private(set) var isSigningIn = false
     private(set) var sessions: [WatchPlayer] = []
+    private(set) var watchSessionsCurrent = false
+    @ObservationIgnored private var watchSessionPollers = 0
     private(set) var playStatus: PlayStatus = .idle
+    @ObservationIgnored private var matchesConfirmedPlayback: (([WatchPlayer]) -> Bool)?
     private var attempt: Task<Void, Never>?
     typealias Launch = @MainActor (TVAppLaunch) -> Bool
     @ObservationIgnored private var launchID: UUID?
     private var selectedTargets: JellyfinTargetPreferences {
-        didSet { if selectedTargets != oldValue { selectedTargets.save() } }
+        didSet {
+            #if DEBUG
+            guard layoutFixture == nil else { return }
+            #endif
+            if selectedTargets != oldValue { selectedTargets.save() }
+        }
     }
     /// Rows on the remote screen.
     private(set) var resume: [WatchItem] = []
@@ -115,7 +123,9 @@ final class WatchLibraryStore {
         selectedTargets = JellyfinTargetPreferences(provider: provider)
         #if DEBUG
         if DemoMode.isEnabled && UserDefaults.standard.bool(forKey: "demoWatchLibrary") {
-            layoutFixture = WatchLayoutFixture(provider: provider)
+            let scenario = UserDefaults.standard.string(forKey: "demoWatchScenario")
+                .flatMap(WatchLayoutFixture.Scenario.init(rawValue:))
+            layoutFixture = WatchLayoutFixture(provider: provider, scenario: scenario)
             isEnabled = true
             server = Server(url: URL(string: "http://127.0.0.1")!, name: provider.name,
                             id: "demo-watch-\(provider.rawValue)", userID: "demo", userName: "Demo")
@@ -405,12 +415,28 @@ final class WatchLibraryStore {
 
     // MARK: Playing on the TV
 
+    func pollWatchSessions() async {
+        watchSessionPollers += 1
+        watchSessionsCurrent = false
+        defer {
+            watchSessionPollers -= 1
+            if watchSessionPollers == 0 { watchSessionsCurrent = false }
+        }
+        while !Task.isCancelled {
+            let refreshed = await refreshSessions()
+            guard !Task.isCancelled else { return }
+            watchSessionsCurrent = refreshed
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        }
+    }
+
     @discardableResult
     func refreshSessions() async -> Bool {
         let revision = credentialRevision
         guard let api, let server, let fresh = try? await api.sessions(user: server.userID),
               !Task.isCancelled, self.server == server, revision == credentialRevision else { return false }
         sessions = fresh
+        if matchesConfirmedPlayback?(fresh) == true { clearStatus() }
         selectedTargets.observe(fresh, server: server.id, user: server.userID)
         return true
     }
@@ -444,7 +470,7 @@ final class WatchLibraryStore {
         launchID = nil
         attempt?.cancel()
         attempt = nil
-        playStatus = .idle
+        clearStatus()
     }
 
     /// Plays an item on the TV, opening the provider's app first if it isn't running.
@@ -615,8 +641,9 @@ final class WatchLibraryStore {
                     do {
                         let receipt = try await command(api, session.id, plexDeadline)
                         guard !Task.isCancelled else { return }
-                        if case .plexQueue(let queueID) = receipt, let plex = api as? PlexAPI {
-                            await confirmPlexPlayback(plex, queueID: queueID, on: session.id, name: name, shuffled: shuffled)
+                        if case .plexQueue(let queueID) = receipt, let playerAPI = api as? any WatchQueuePlaybackAPI {
+                            await confirmPlexPlayback(playerAPI, queueID: queueID, on: session.id, name: name,
+                                                      shuffled: shuffled, playing: playing)
                             return
                         }
                         failure = nil
@@ -645,12 +672,15 @@ final class WatchLibraryStore {
         }
     }
 
-    private func confirmPlexPlayback(_ plex: PlexAPI, queueID: Int, on player: String, name: String, shuffled: Bool) async {
+    private func confirmPlexPlayback(_ api: any WatchQueuePlaybackAPI, queueID: Int, on player: String,
+                                     name: String, shuffled: Bool, playing: @escaping (WatchItem) -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(20)
         while ContinuousClock.now < deadline, !Task.isCancelled {
-            if (try? await plex.isPlaying(queueID: queueID, on: player)) == true {
+            if (try? await api.isPlaying(queueID: queueID, on: player)) == true {
                 guard !Task.isCancelled else { return }
-                await didStartPlayback(name, shuffled: shuffled)
+                await didStartPlayback(name, shuffled: shuffled) { sessions in
+                    sessions.first { $0.id == player }?.nowPlaying.map(playing) == true
+                }
                 return
             }
             if ContinuousClock.now >= deadline { break }
@@ -660,12 +690,19 @@ final class WatchLibraryStore {
         playStatus = .failed(PlexAPI.Failure.deliveryUnknown.localizedDescription)
     }
 
-    private func didStartPlayback(_ name: String, shuffled: Bool) async {
+    private func didStartPlayback(_ name: String, shuffled: Bool,
+                                  sessionMatches: (([WatchPlayer]) -> Bool)? = nil) async {
         launchID = nil
-        let status = PlayStatus.sent(name, shuffled: shuffled)
-        playStatus = status
-        do { try await Task.sleep(for: .seconds(5)) } catch { return }
-        if playStatus == status { clearStatus() }
+        if let sessionMatches, !sessionMatches(sessions) {
+            matchesConfirmedPlayback = sessionMatches
+            playStatus = .sent(name, shuffled: shuffled)
+            await refreshSessions()
+        } else {
+            clearStatus()
+        }
+        let acknowledgmentWindow: Duration = matchesConfirmedPlayback == nil ? .seconds(5) : .seconds(10)
+        do { try await Task.sleep(for: acknowledgmentWindow) } catch { return }
+        if matchesConfirmedPlayback != nil { clearStatus() }
         await refreshHome()
     }
 
@@ -722,7 +759,12 @@ final class WatchLibraryStore {
     }
 
     private var allPins: [Pin] {
-        didSet { Keys.savePins(allPins, provider: provider) }
+        didSet {
+            #if DEBUG
+            guard layoutFixture == nil else { return }
+            #endif
+            Keys.savePins(allPins, provider: provider)
+        }
     }
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekBy seconds: Int64? = nil) {
@@ -743,7 +785,10 @@ final class WatchLibraryStore {
         if replacesPlexPlayback { attempt = task }
     }
 
-    func clearStatus() { playStatus = .idle }
+    func clearStatus() {
+        matchesConfirmedPlayback = nil
+        playStatus = .idle
+    }
 
     /// Picks up settings changed on the user's other devices.
     func settingsChanged(_ keys: [String]) {

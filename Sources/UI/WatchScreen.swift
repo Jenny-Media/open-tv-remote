@@ -7,10 +7,14 @@ extension EnvironmentValues {
 extension AppModel {
     var watchLibraries: [WatchLibraryStore] { [jellyfin, plex].filter(\.isReady) }
 
+    var watchPlayingLibraries: [WatchLibraryStore] {
+        watchLibraries.filter { $0.target(for: current)?.nowPlaying != nil }
+    }
+
     func watchPlaybackLibrary(preferred: WatchProvider, includeFeedback: Bool = true) -> WatchLibraryStore? {
         let libraries = watchLibraries
         if includeFeedback, let responding = libraries.first(where: { $0.playStatus.showsFeedback }) { return responding }
-        let playing = libraries.filter { $0.target(for: current)?.nowPlaying != nil }
+        let playing = watchPlayingLibraries
         return playing.first { $0.provider == watchPlaybackProvider }
             ?? playing.first { $0.provider == preferred }
             ?? playing.first
@@ -41,7 +45,7 @@ struct WatchScreen: View {
             layout {
                 browser
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if !split && !playbackInRemotePane {
+                    if !split {
                         WatchPlaybackDock(placement: .feedback)
                     }
                 }
@@ -174,10 +178,9 @@ private struct WatchLibraryRefresh: View {
             .frame(width: 0, height: 0)
             .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
                 await library.refreshHome()
-                while !Task.isCancelled {
-                    await library.refreshSessions()
-                    try? await Task.sleep(for: .seconds(5))
-                }
+            }
+            .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
+                await library.pollWatchSessions()
             }
     }
 }

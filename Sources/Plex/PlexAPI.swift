@@ -3,7 +3,7 @@ import Network
 import os
 
 /// Plex Media Server and its Companion proxy. Credentials stay on the configured server.
-struct PlexAPI: WatchLibraryAPI {
+struct PlexAPI: WatchQueuePlaybackAPI {
     let baseURL: URL
     let deviceID: String
     let token: String?

@@ -416,6 +416,7 @@ private struct LibraryGallery: View {
                 TextField("Search \(folder.name)", text: $query)
                     .textFieldStyle(.plain)
                     .focused($searching)
+                    .accessibilityIdentifier("watchLibrarySearch")
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
@@ -727,9 +728,14 @@ private struct ItemRow: View {
 extension WatchLibraryStore.PlayStatus {
     var showsFeedback: Bool {
         switch self {
-        case .openingApp, .starting, .failed: true
-        case .idle, .sent: false
+        case .openingApp, .starting, .sent, .failed: true
+        case .idle: false
         }
+    }
+
+    var confirmedTitle: String? {
+        guard case let .sent(name, _) = self else { return nil }
+        return name
     }
 }
 
@@ -740,10 +746,13 @@ struct WatchPlaybackDock: View {
     @Environment(AppModel.self) private var model
     @AppStorage(WatchScreen.providerKey) private var preferred = WatchProvider.jellyfin
     @State private var showsControls = false
+    @State private var bookProvider: WatchProvider?
     let placement: Placement
 
     var body: some View {
-        if let library = model.watchPlaybackLibrary(preferred: preferred, includeFeedback: placement != .compact) {
+        let bookChoice = placement == .book ? model.watchPlayingLibraries.first { $0.provider == bookProvider } : nil
+        let showsFeedback = placement == .sidebar || placement == .feedback
+        if let library = bookChoice ?? model.watchPlaybackLibrary(preferred: preferred, includeFeedback: showsFeedback) {
             let session = library.target(for: model.current)
             switch placement {
             case .sidebar:
@@ -754,8 +763,8 @@ struct WatchPlaybackDock: View {
                     }
                 }
             case .book:
-                if session?.nowPlaying != nil || library.playStatus.showsFeedback {
-                    WatchPlayerPanel(library: library)
+                if session?.nowPlaying != nil {
+                    WatchPlayerPanel(library: library, showsFeedback: false, playbackPicker: bookPicker(library))
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
@@ -778,7 +787,12 @@ struct WatchPlaybackDock: View {
     }
 
     private func otherPlaying(beside library: WatchLibraryStore) -> [WatchLibraryStore] {
-        model.watchLibraries.filter { $0.provider != library.provider && $0.target(for: model.current)?.nowPlaying != nil }
+        model.watchPlayingLibraries.filter { $0.provider != library.provider }
+    }
+
+    private func bookPicker(_ library: WatchLibraryStore) -> Binding<WatchProvider>? {
+        guard model.watchPlayingLibraries.count > 1 else { return nil }
+        return Binding(get: { library.provider }, set: { bookProvider = $0 })
     }
 
     private func miniPlayer(_ library: WatchLibraryStore, session: WatchPlayer, item: WatchItem) -> some View {
@@ -787,7 +801,9 @@ struct WatchPlaybackDock: View {
                 showsControls = true
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.playbackTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(library.playStatus.confirmedTitle ?? item.playbackTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                     WatchPlayerTarget(library: library)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -851,14 +867,26 @@ private struct WatchPlayerPanel: View {
     @Environment(AppModel.self) private var model
     let library: WatchLibraryStore
     var showsArtwork = false
+    var showsFeedback = true
+    var playbackPicker: Binding<WatchProvider>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: showsArtwork ? 12 : 6) {
-            Text("Now Playing").font(.headline)
+            if let playbackPicker {
+                Picker("Now Playing", selection: playbackPicker) {
+                    ForEach(model.watchPlayingLibraries, id: \.provider) {
+                        Text($0.provider.name).tag($0.provider)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("watchBookPlaybackPicker")
+            } else {
+                Text("Now Playing").font(.headline)
+            }
             WatchPlayerTarget(library: library)
-            WatchPlaybackFeedback(library: library)
+            if showsFeedback { WatchPlaybackFeedback(library: library) }
             if let session = library.target(for: model.current), let item = session.nowPlaying {
-                if showsArtwork {
+                if showsArtwork && library.playStatus.confirmedTitle == nil {
                     Rectangle().fill(Theme.well)
                         .aspectRatio(16.0 / 9, contentMode: .fit)
                         .overlay {
@@ -872,10 +900,15 @@ private struct WatchPlayerPanel: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .accessibilityHidden(true)
                 }
-                Text(item.playbackTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("watchPlayingTitle")
-                if let position = session.playState?.positionTicks, let total = item.runTimeTicks, total > 0 {
+                if let confirmed = library.playStatus.confirmedTitle {
+                    if !showsFeedback { Text(confirmed).font(.subheadline.weight(.semibold)) }
+                } else {
+                    Text(item.playbackTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("watchPlayingTitle")
+                }
+                if library.playStatus.confirmedTitle == nil,
+                   let position = session.playState?.positionTicks, let total = item.runTimeTicks, total > 0 {
                     ProgressView(value: Double(min(max(0, position), total)), total: Double(total))
                         .tint(library.tint)
                         .accessibilityLabel("Playback")
@@ -934,7 +967,9 @@ private struct WatchTransportButton: View {
         case .stop: ("stop.fill", "Stop")
         case .next: ("forward.end.fill", "Next episode")
         }
+        let enabled = library.watchSessionsCurrent && library.playStatus.confirmedTitle == nil
         Button {
+            guard enabled else { return }
             switch action {
             case .playPause: library.send(.playPause, to: session)
             case .back: library.send(.seek, to: session, seekBy: -30)
@@ -950,34 +985,42 @@ private struct WatchTransportButton: View {
                 .background(action == .playPause ? Theme.accent : Theme.keyTop, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel(presentation.label)
     }
 }
 
-/// Loading and errors belong to the affected player. Confirmed playback is shown by the player itself.
+/// Playback feedback belongs to the affected player.
 private struct WatchPlaybackFeedback: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let library: WatchLibraryStore
 
     var body: some View {
         switch library.playStatus {
-        case .idle, .sent: EmptyView()
+        case .idle: EmptyView()
         case .openingApp:
             message(library.provider == .jellyfin ? String(localized: "Opening Jellyfin on the TV…")
                     : String(localized: "Opening Plex on the TV…"))
         case let .starting(name, shuffled):
             message(shuffled ? String(localized: "Shuffling \(name)…") : String(localized: "Starting \(name)…"))
+        case let .sent(name, shuffled):
+            message(shuffled ? String(localized: "Playing \(name) on shuffle") : String(localized: "Playing \(name)"),
+                    confirmed: true)
         case .failed(let text): message(text, isError: true)
         }
     }
 
-    private func message(_ text: String, isError: Bool = false) -> some View {
+    private func message(_ text: String, isError: Bool = false, confirmed: Bool = false) -> some View {
         let message = Text(text)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(isError ? Theme.power : Theme.label)
             .fixedSize(horizontal: false, vertical: true)
         return HStack(alignment: .center, spacing: 10) {
-            if !isError { ProgressView().controlSize(.small).accessibilityHidden(true) }
+            if confirmed {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent).accessibilityHidden(true)
+            } else if !isError {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            }
             if isError {
                 Group {
                     if dynamicTypeSize.isAccessibilitySize {

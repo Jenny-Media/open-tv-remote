@@ -25,6 +25,11 @@ protocol WatchLibraryAPI: Sendable {
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws
 }
 
+/// Some players acknowledge Play through a separate queue timeline.
+protocol WatchQueuePlaybackAPI: WatchLibraryAPI {
+    func isPlaying(queueID: Int, on session: String) async throws -> Bool
+}
+
 /// A Jellyfin server on the local network: its HTTP API for browsing, signing in, and telling
 /// another Jellyfin client (like the app on the TV) what to play.
 struct JellyfinAPI: WatchLibraryAPI {
