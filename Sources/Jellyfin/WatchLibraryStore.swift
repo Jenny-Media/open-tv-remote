@@ -96,6 +96,7 @@ final class WatchLibraryStore {
     private struct PlexConfirmation {
         let queueID: Int
         let time: ContinuousClock.Instant
+        let previousItemID: String?
         let matchesItem: (WatchItem) -> Bool
     }
 
@@ -526,21 +527,27 @@ final class WatchLibraryStore {
                                         matchesRequestedItem: confirmation?.matchesItem ?? { _ in false })
     }
 
-    @discardableResult
-    private func updatePlexPlayback(on player: String, snapshot: PlexPlaybackSnapshot?, started: ContinuousClock.Instant) -> Bool {
-        if let confirmation = plexConfirmations[player], started < confirmation.time { return false }
-        if let latestPlexRead, started < latestPlexRead { return false }
+    private func updatePlexPlayback(on player: String, snapshot: PlexPlaybackSnapshot?, started: ContinuousClock.Instant) {
+        if let confirmation = plexConfirmations[player], started < confirmation.time { return }
+        if let latestPlexRead, started < latestPlexRead { return }
         latestPlexRead = started
         plexPlayback = (player, snapshot)
         reconcilePlexConfirmation()
-        return true
     }
 
     private func reconcilePlexConfirmation() {
         guard let (player, snapshot) = plexPlayback, let snapshot,
-              let confirmation = plexConfirmations[player], snapshot.queueID == confirmation.queueID,
-              let listed = sessions.first(where: { $0.id == player }),
-              resolvePlexPlayback(listed, using: snapshot) != nil else { return }
+              let confirmation = plexConfirmations[player], let queueID = snapshot.queueID,
+              snapshot.state.isPaused != nil else { return }
+        if queueID == confirmation.queueID {
+            guard let listed = sessions.first(where: { $0.id == player }) else { return }
+            // If a receiver skips the requested episode before it is listed, a post-confirmation
+            // listing can still establish that the old episode is gone. The fallback has no seek position.
+            let listingAdvanced = snapshot.itemID == nil
+                && latestSessionRefresh.map { $0 >= confirmation.time } == true
+                && listed.nowPlaying.map { $0.id != confirmation.previousItemID } == true
+            guard resolvePlexPlayback(listed, using: snapshot) != nil || listingAdvanced else { return }
+        }
         plexConfirmations.removeValue(forKey: player)
         if case .sent = playStatus, player == confirmedFeedbackPlayer { clearStatus() }
     }
@@ -786,7 +793,8 @@ final class WatchLibraryStore {
             if let snapshot = try? await api.confirmedPlayback(queueID: queueID, on: player.id) {
                 guard !Task.isCancelled else { return }
                 let confirmedAt = ContinuousClock.now
-                plexConfirmations[player.id] = PlexConfirmation(queueID: queueID, time: confirmedAt, matchesItem: playing)
+                plexConfirmations[player.id] = PlexConfirmation(queueID: queueID, time: confirmedAt,
+                                                                 previousItemID: player.nowPlaying?.id, matchesItem: playing)
                 if plexPlayback?.player == player.id {
                     updatePlexPlayback(on: player.id, snapshot: snapshot, started: confirmedAt)
                 }
@@ -889,10 +897,16 @@ final class WatchLibraryStore {
                 let started = ContinuousClock.now
                 let snapshot = try? await plex.videoPlayback(on: presented.id)
                 guard !Task.isCancelled, isSelected(), revision == credentialRevision, selection == plexSelectionRevision,
-                      let current = sessions.first(where: { $0.id == presented.id }),
-                      let player = resolvePlexPlayback(current, using: snapshot),
-                      player.nowPlaying?.id == presented.nowPlaying?.id,
-                      updatePlexPlayback(on: presented.id, snapshot: snapshot, started: started) else { return }
+                      let current = sessions.first(where: { $0.id == presented.id }) else { return }
+                updatePlexPlayback(on: presented.id, snapshot: snapshot, started: started)
+                // A background poll may have published a newer reading for this tap.
+                guard let (receiver, latestSnapshot) = plexPlayback, receiver == presented.id,
+                      let latestPlexRead,
+                      plexConfirmations[receiver].map({ latestPlexRead >= $0.time }) ?? true,
+                      let player = resolvePlexPlayback(current, using: latestSnapshot),
+                      player.nowPlaying?.id == presented.nowPlaying?.id else { return }
+                if let readQueue = snapshot?.queueID, let latestQueue = latestSnapshot?.queueID,
+                   readQueue != latestQueue { return }
                 if command == .playPause {
                     // Plex derives the command from the presented state. A fresh read can make it redundant.
                     let wantsPaused = presented.playState?.isPaused != true

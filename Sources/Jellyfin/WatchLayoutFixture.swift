@@ -5,7 +5,7 @@ import Foundation
 actor WatchLayoutFixture: WatchQueuePlaybackAPI {
     enum Scenario: String {
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
-        case itemlessTimeline
+        case itemlessTimeline, itemlessAdvanceBeforeListing
     }
 
     let token: String? = "demo"
@@ -30,7 +30,8 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
     private var show: String { provider == .plex ? "Northbound" : "Signal Fires" }
 
     private func episode(_ number: Int) -> WatchItem {
-        item("episode-\(number)", number == 1 ? "Low Tide" : "Last Light", type: "Episode", episode: number)
+        let names = ["Low Tide", "Last Light", "Onward"]
+        return item("episode-\(number)", names[number - 1], type: "Episode", episode: number)
     }
 
     private func item(_ id: String, _ name: String, type: String, episode: Int? = nil) -> WatchItem {
@@ -104,6 +105,10 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
             playbackVisibleAt = ContinuousClock.now + .seconds(35)
             return .plexQueue(1)
         }
+        if provider == .plex, scenario == .itemlessAdvanceBeforeListing {
+            current = 3
+            return .plexQueue(1)
+        }
         if provider == .plex, scenario == .itemlessTimeline { return .plexQueue(1) }
         if paused { return .plexQueue(1) }
         if provider == .plex, scenario == .delayedPlayback || scenario == .veryDelayedPlayback {
@@ -119,7 +124,8 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
             return PlexPlaybackSnapshot(queueID: 2, itemID: number.map { episode($0).id },
                                         state: number == nil ? .stopped : .playing, positionTicks: 0)
         }
-        let itemID = scenario == .itemlessTimeline ? nil : current.map { episode($0).id }
+        let isItemless = scenario == .itemlessTimeline || scenario == .itemlessAdvanceBeforeListing
+        let itemID = isItemless ? nil : current.map { episode($0).id }
         return PlexPlaybackSnapshot(queueID: 1, itemID: itemID,
                                     state: current == nil ? .stopped : paused ? .paused : .playing,
                                     positionTicks: (scenario == .pausedReplay && paused ? 2 : 42) * .ticksPerSecond)
