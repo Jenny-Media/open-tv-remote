@@ -102,13 +102,16 @@ struct PlexAPITests {
                 if let status { return (status, "") }
                 throw URLError(.timedOut)
             case "/player/timeline/poll":
-                return (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" ratingKey="42" playQueueID="123"/></MediaContainer>"#)
+                return (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" ratingKey="42" playQueueID="123" time="12000"/></MediaContainer>"#)
             default: return (404, "")
             }
         }
         #expect(try await api.play(["42"], on: "bedroom", command: .now, startTicks: nil) == .plexQueue(123))
-        #expect(try await api.isPlaying(queueID: 123, on: "bedroom"))
-        #expect(try await !api.isPlaying(queueID: 122, on: "bedroom"))
+        let confirmed = try await api.confirmedPlayback(queueID: 123, on: "bedroom")
+        let playback = try #require(confirmed)
+        #expect(playback.itemID == "42")
+        #expect(playback.positionTicks == 12 * .ticksPerSecond)
+        #expect(try await api.confirmedPlayback(queueID: 122, on: "bedroom") == nil)
         let requests = await calls.requests
         #expect(requests.filter { $0.url?.path == "/player/playback/playMedia" }.count == 1)
         #expect(requests.filter { $0.url?.path == "/player/timeline/poll" }.allSatisfy {
@@ -144,7 +147,24 @@ struct PlexAPITests {
         let api = mockAPI(headers: { _ in identifier.map { ["X-Plex-Client-Identifier": $0] } ?? [:] }) { _ in
             (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" playQueueID="123"/></MediaContainer>"#)
         }
-        #expect(try await api.isPlaying(queueID: 123, on: "bedroom") == (identifier == "bedroom"))
+        #expect((try await api.confirmedPlayback(queueID: 123, on: "bedroom") != nil) == (identifier == "bedroom"))
+    }
+
+    @Test func replayWaitsForTheCurrentPauseStateAndPosition() throws {
+        let decoder = JSONDecoder()
+        func player(offset: Int64, paused: Bool) throws -> WatchPlayer {
+            try decoder.decode(WatchPlayer.self, from: Data("""
+                {"Id":"living","NowPlayingItem":{"Id":"42","Name":"Episode","Type":"Episode"},
+                 "PlayState":{"PositionTicks":\(offset * .ticksPerSecond),"IsPaused":\(paused)}}
+                """.utf8))
+        }
+        let now = ContinuousClock.now
+        let previous = try player(offset: 45, paused: true)
+        let handoff = PlexPlaybackHandoff(player: previous, snapshot: .init(itemID: "42", positionTicks: 0),
+                                          confirmedAt: now, matchesRequestedItem: { $0.id == "42" })
+        #expect(!handoff.accepts(previous, at: now))
+        #expect(try !handoff.accepts(player(offset: 45, paused: false), at: now + .seconds(60)))
+        #expect(try handoff.accepts(player(offset: 4, paused: false), at: now + .seconds(4)))
     }
 
     @Test func connectionRequiresPlaybackPermissionEvenWhenLibraryReadsSucceed() async throws {

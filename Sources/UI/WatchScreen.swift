@@ -2,13 +2,14 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var watchPath: Binding<[WatchLibraryRoute]> = .constant([])
+    @Entry var watchBrowserIsActive = true
 }
 
 extension AppModel {
     var watchLibraries: [WatchLibraryStore] { [jellyfin, plex].filter(\.isReady) }
 
     var watchPlayingLibraries: [WatchLibraryStore] {
-        watchLibraries.filter { $0.target(for: current)?.nowPlaying != nil }
+        watchLibraries.filter { $0.playbackSession(for: current)?.nowPlaying != nil }
     }
 
     func watchPlaybackLibrary(preferred: WatchProvider, includeFeedback: Bool = true) -> WatchLibraryStore? {
@@ -50,6 +51,7 @@ struct WatchScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.watchBrowserIsActive, isActive)
                 if !playbackInRemotePane {
                     if split {
                         ScrollView { WatchPlaybackDock(placement: .sidebar) }

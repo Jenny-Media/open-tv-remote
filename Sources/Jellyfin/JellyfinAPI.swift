@@ -27,7 +27,7 @@ protocol WatchLibraryAPI: Sendable {
 
 /// Some players acknowledge Play through a separate queue timeline.
 protocol WatchQueuePlaybackAPI: WatchLibraryAPI {
-    func isPlaying(queueID: Int, on session: String) async throws -> Bool
+    func confirmedPlayback(queueID: Int, on session: String) async throws -> PlexPlaybackSnapshot?
 }
 
 /// A Jellyfin server on the local network: its HTTP API for browsing, signing in, and telling
@@ -322,6 +322,7 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
         return remoteEndPoint == host || remoteEndPoint.hasSuffix(":\(host)")
     }
     var title: String { [deviceName, client].compactMap { $0 }.joined(separator: " · ") }
+    var displayName: String? { [deviceName, client].compactMap { $0 }.first { !$0.isEmpty } }
 }
 
 extension Int64 {

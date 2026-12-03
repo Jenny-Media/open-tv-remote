@@ -302,17 +302,21 @@ struct PlexAPI: WatchQueuePlaybackAPI {
         return token
     }
 
-    func isPlaying(queueID: Int, on session: String) async throws -> Bool {
+    func confirmedPlayback(queueID: Int, on session: String) async throws -> PlexPlaybackSnapshot? {
         let (data, response) = try await companion("timeline/poll", to: session, query: [.init(name: "wait", value: "0")])
-        guard response.value(forHTTPHeaderField: "X-Plex-Client-Identifier") == session else { return false }
+        guard response.value(forHTTPHeaderField: "X-Plex-Client-Identifier") == session else { return nil }
         let timeline = CompanionXML()
         guard timeline.parse(data), timeline.hasContainer else { throw Failure.invalidResponse }
-        return timeline.videoTimelines.contains { entry in
+        let entry = timeline.videoTimelines.first { entry in
             let reportedQueue = entry["playQueueID"].flatMap(Int.init)
                 ?? entry["containerKey"].flatMap { URLComponents(string: $0)?.path }
                     .flatMap { path in path.hasPrefix("/playQueues/") ? Int(path.dropFirst("/playQueues/".count)) : nil }
             return entry["machineIdentifier"] == serverID
                 && reportedQueue == queueID && entry["state"] == "playing"
+        }
+        return entry.map {
+            PlexPlaybackSnapshot(itemID: $0["ratingKey"].flatMap(Int.init).map(String.init),
+                                 positionTicks: Self.ticks($0["time"].flatMap(Int64.init)))
         }
     }
 
@@ -357,6 +361,36 @@ struct PlexAPI: WatchQueuePlaybackAPI {
 
     fileprivate static func ticks(_ milliseconds: Int64?) -> Int64? {
         milliseconds.flatMap { (0...(Int64.max / 10_000)).contains($0) ? $0 * 10_000 : nil }
+    }
+}
+
+/// A playing queue reported by the player itself. The server can still describe its previous queue.
+struct PlexPlaybackSnapshot: Sendable {
+    let itemID: String?
+    let positionTicks: Int64?
+}
+
+struct PlexPlaybackHandoff {
+    let player: WatchPlayer
+    let snapshot: PlexPlaybackSnapshot
+    let confirmedAt: ContinuousClock.Instant
+    let matchesRequestedItem: (WatchItem) -> Bool
+
+    func accepts(_ listed: WatchPlayer, at now: ContinuousClock.Instant) -> Bool {
+        guard let item = listed.nowPlaying else { return false }
+        let previousItem = player.nowPlaying?.id
+        let matches = snapshot.itemID.map { $0 == item.id } ?? matchesRequestedItem(item)
+        // Fresh metadata for a third item can come from a later action on the TV itself.
+        guard matches else { return item.id != previousItem && !matchesRequestedItem(item) }
+        guard item.id == previousItem else { return true }
+        guard let state = listed.playState, state.isPaused == false else { return false }
+        guard let position = snapshot.positionTicks else { return state != player.playState || state.positionTicks == nil }
+        guard let listedPosition = state.positionTicks else { return false }
+        if listedPosition == player.playState?.positionTicks && listedPosition != position { return false }
+        // Compare replay offsets against the player timeline instead of trusting the same title.
+        let elapsed = Double((now - confirmedAt).components.seconds)
+        let delta = (Double(listedPosition) - Double(position)) / Double(Int64.ticksPerSecond)
+        return delta >= -2 && delta <= elapsed + 2
     }
 }
 

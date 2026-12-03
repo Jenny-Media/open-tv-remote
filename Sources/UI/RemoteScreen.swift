@@ -51,6 +51,7 @@ struct RemoteScreen: View {
     @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @AppStorage("duo.bookRemoteOnRight") private var bookRemoteOnRight = false
+    @State private var bookPlaybackProvider: WatchProvider?
     @AppStorage("ipad.remoteOnRight") private var tabletRemoteOnRight = false
     @State private var tabletopHeaderHeight: CGFloat = 64
     @State private var tabletopControlsHeight: CGFloat = 0
@@ -256,7 +257,7 @@ struct RemoteScreen: View {
                         }
                     }
                     if showsBookPlayback, case .watch = bookPage.wrappedValue {
-                        WatchPlaybackDock(placement: .book)
+                        WatchPlaybackDock(placement: .book, bookProvider: $bookPlaybackProvider)
                     }
                 }
                     // Recreate transient input when its hit targets move. The selected TV,

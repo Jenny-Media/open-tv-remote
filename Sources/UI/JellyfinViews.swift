@@ -365,6 +365,7 @@ struct WatchLibraryPage: View {
 private struct LibraryGallery: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(\.watchPath) private var path
+    @Environment(\.watchBrowserIsActive) private var browserIsActive
     @FocusState private var searching: Bool
     private enum LoadState {
         case loading, failed
@@ -427,6 +428,8 @@ private struct LibraryGallery: View {
         }
         .background(Theme.background)
         .onChange(of: path.wrappedValue) { searching = false }
+        .onChange(of: browserIsActive) { _, active in if !active { searching = false } }
+        .onDisappear { searching = false }
         .task(id: request) { await load(request) }
     }
 
@@ -733,10 +736,6 @@ extension WatchLibraryStore.PlayStatus {
         }
     }
 
-    var confirmedTitle: String? {
-        guard case let .sent(name, _) = self else { return nil }
-        return name
-    }
 }
 
 /// Playback stays outside the library's navigation so it can be used from any Watch screen.
@@ -746,14 +745,14 @@ struct WatchPlaybackDock: View {
     @Environment(AppModel.self) private var model
     @AppStorage(WatchScreen.providerKey) private var preferred = WatchProvider.jellyfin
     @State private var showsControls = false
-    @State private var bookProvider: WatchProvider?
     let placement: Placement
+    var bookProvider: Binding<WatchProvider?> = .constant(nil)
 
     var body: some View {
-        let bookChoice = placement == .book ? model.watchPlayingLibraries.first { $0.provider == bookProvider } : nil
+        let bookChoice = placement == .book ? model.watchPlayingLibraries.first { $0.provider == bookProvider.wrappedValue } : nil
         let showsFeedback = placement == .sidebar || placement == .feedback
         if let library = bookChoice ?? model.watchPlaybackLibrary(preferred: preferred, includeFeedback: showsFeedback) {
-            let session = library.target(for: model.current)
+            let session = library.playbackSession(for: model.current)
             switch placement {
             case .sidebar:
                 VStack(spacing: 12) {
@@ -775,7 +774,8 @@ struct WatchPlaybackDock: View {
             case .feedback:
                 if library.playStatus.showsFeedback {
                     VStack(alignment: .leading, spacing: 4) {
-                        WatchPlayerTarget(library: library)
+                        WatchPlayerTarget(provider: library.provider, name: library.playbackFeedbackTarget)
+                            .accessibilityIdentifier("watchPlaybackFeedbackTarget")
                         WatchPlaybackFeedback(library: library)
                     }
                     .padding(.horizontal, 20)
@@ -792,7 +792,7 @@ struct WatchPlaybackDock: View {
 
     private func bookPicker(_ library: WatchLibraryStore) -> Binding<WatchProvider>? {
         guard model.watchPlayingLibraries.count > 1 else { return nil }
-        return Binding(get: { library.provider }, set: { bookProvider = $0 })
+        return Binding(get: { library.provider }, set: { bookProvider.wrappedValue = $0 })
     }
 
     private func miniPlayer(_ library: WatchLibraryStore, session: WatchPlayer, item: WatchItem) -> some View {
@@ -801,10 +801,10 @@ struct WatchPlaybackDock: View {
                 showsControls = true
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(library.playStatus.confirmedTitle ?? item.playbackTitle)
+                    Text(item.playbackTitle)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                    WatchPlayerTarget(library: library)
+                    WatchPlayerTarget(provider: library.provider, name: session.displayName)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -844,16 +844,12 @@ struct WatchPlaybackDock: View {
 }
 
 private struct WatchPlayerTarget: View {
-    @Environment(AppModel.self) private var model
-    let library: WatchLibraryStore
+    let provider: WatchProvider
+    let name: String?
 
     var body: some View {
-        let session = library.target(for: model.current)
-        let destination = library.destination(for: model.current)
-        let name = [session?.deviceName, session?.client, destination.targetsSelectedTV ? model.current?.name : nil]
-            .compactMap { $0 }.first { !$0.isEmpty }
         Label {
-            Text(name.map { "\(library.provider.name) · \($0)" } ?? library.provider.name)
+            Text(name.map { "\(provider.name) · \($0)" } ?? provider.name)
                 .lineLimit(2)
         } icon: {
             Image(systemName: "tv")
@@ -871,6 +867,11 @@ private struct WatchPlayerPanel: View {
     var playbackPicker: Binding<WatchProvider>?
 
     var body: some View {
+        let session = library.playbackSession(for: model.current)
+        let destination = library.destination(for: model.current)
+        let tvName = destination.targetsSelectedTV ? model.current?.name : nil
+        let showsRequest = showsFeedback && library.playStatus.showsFeedback
+        let targetName = session?.displayName ?? (showsRequest ? library.playbackFeedbackTarget : tvName)
         VStack(alignment: .leading, spacing: showsArtwork ? 12 : 6) {
             if let playbackPicker {
                 Picker("Now Playing", selection: playbackPicker) {
@@ -883,10 +884,16 @@ private struct WatchPlayerPanel: View {
             } else {
                 Text("Now Playing").font(.headline)
             }
-            WatchPlayerTarget(library: library)
-            if showsFeedback { WatchPlaybackFeedback(library: library) }
-            if let session = library.target(for: model.current), let item = session.nowPlaying {
-                if showsArtwork && library.playStatus.confirmedTitle == nil {
+            WatchPlayerTarget(provider: library.provider, name: targetName)
+            if showsRequest {
+                if session != nil, library.playbackFeedbackTarget != targetName {
+                    WatchPlayerTarget(provider: library.provider, name: library.playbackFeedbackTarget)
+                        .accessibilityIdentifier("watchPlaybackFeedbackTarget")
+                }
+                WatchPlaybackFeedback(library: library)
+            }
+            if let session, let item = session.nowPlaying {
+                if showsArtwork {
                     Rectangle().fill(Theme.well)
                         .aspectRatio(16.0 / 9, contentMode: .fit)
                         .overlay {
@@ -900,21 +907,16 @@ private struct WatchPlayerPanel: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .accessibilityHidden(true)
                 }
-                if let confirmed = library.playStatus.confirmedTitle {
-                    if !showsFeedback { Text(confirmed).font(.subheadline.weight(.semibold)) }
-                } else {
-                    Text(item.playbackTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityIdentifier("watchPlayingTitle")
-                }
-                if library.playStatus.confirmedTitle == nil,
-                   let position = session.playState?.positionTicks, let total = item.runTimeTicks, total > 0 {
+                Text(item.playbackTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("watchPlayingTitle")
+                if let position = session.playState?.positionTicks, let total = item.runTimeTicks, total > 0 {
                     ProgressView(value: Double(min(max(0, position), total)), total: Double(total))
                         .tint(library.tint)
                         .accessibilityLabel("Playback")
                 }
                 transport(session)
-            } else if !library.playStatus.showsFeedback {
+            } else if !showsRequest {
                 Text("Nothing playing").font(.subheadline).foregroundStyle(Theme.secondary)
             }
         }
@@ -967,7 +969,7 @@ private struct WatchTransportButton: View {
         case .stop: ("stop.fill", "Stop")
         case .next: ("forward.end.fill", "Next episode")
         }
-        let enabled = library.watchSessionsCurrent && library.playStatus.confirmedTitle == nil
+        let enabled = library.watchSessionsCurrent
         Button {
             guard enabled else { return }
             switch action {
