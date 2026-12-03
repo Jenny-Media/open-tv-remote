@@ -237,20 +237,26 @@ struct RemoteScreen: View {
                 (!model.typesLive || shortDuoLandscape || compactTablet)
             let showsNativeKeyboard = mode == .keyboard && model.typesLive && !usesKeyboardSheet
             let wide = UIDevice.current.userInterfaceIdiom == .phone && usesSystemToolbar && layout.hasWideFlatSurface
+            let showsBookPlayback = book && mode != .keyboard && !dynamicTypeSize.isAccessibilitySize && layout.controls.height >= 460
 
             ZStack {
-                HStack(alignment: .top, spacing: 0) {
-                    if tablet {
-                        tabletRemote(width: layout.controls.width, showsNativeKeyboard: showsNativeKeyboard)
-                    } else if tabletop {
-                        tabletopInputPane
-                    } else {
-                        remote(showHeader: !book, book: book, wide: wide, compactHeight: layout.usesTrailingShortcuts,
-                               showsShortcuts: !usesSystemToolbar && !book && !layout.usesTrailingShortcuts,
-                               showsNativeKeyboard: showsNativeKeyboard)
-                        if !usesSystemToolbar && layout.usesTrailingShortcuts {
-                            shortcutColumn
+                VStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        if tablet {
+                            tabletRemote(width: layout.controls.width, showsNativeKeyboard: showsNativeKeyboard)
+                        } else if tabletop {
+                            tabletopInputPane
+                        } else {
+                            remote(showHeader: !book, book: book, wide: wide, compactHeight: layout.usesTrailingShortcuts,
+                                   showsShortcuts: !usesSystemToolbar && !book && !layout.usesTrailingShortcuts,
+                                   showsNativeKeyboard: showsNativeKeyboard)
+                            if !usesSystemToolbar && layout.usesTrailingShortcuts {
+                                shortcutColumn
+                            }
                         }
+                    }
+                    if showsBookPlayback, case .watch = bookPage.wrappedValue {
+                        WatchPlaybackDock(placement: .book)
                     }
                 }
                     // Recreate transient input when its hit targets move. The selected TV,
@@ -267,7 +273,7 @@ struct RemoteScreen: View {
                         if tabletop {
                             tabletopCompanion(keyboard: tabletopTyping)
                         } else {
-                            bookCompanion
+                            bookCompanion(showsPlaybackDock: showsBookPlayback)
                                 .clipped()
                         }
                     }
@@ -324,13 +330,14 @@ struct RemoteScreen: View {
         return RemoteWindowLayout(size: geometry.size, division: nil)
     }
 
-    private var bookCompanion: some View {
+    private func bookCompanion(showsPlaybackDock: Bool) -> some View {
         VStack(spacing: 0) {
             switch bookPage.wrappedValue {
             case .remote:
                 bookControls
             case .watch:
-                WatchScreen(openApps: { bookPage.wrappedValue.showApps() })
+                WatchScreen(playbackInRemotePane: showsPlaybackDock,
+                            openApps: { bookPage.wrappedValue.showApps() })
             case let .apps(returnToWatch):
                 BookAppsPane { bookPage.wrappedValue = returnToWatch ? .watch : .remote }
             }

@@ -104,22 +104,39 @@ final class WatchLibraryStore {
     @ObservationIgnored private var pending: URL?
     private var plexConnection: PlexConnection?
     private var pendingPlexConnectionUpdate: (@MainActor () -> Void)?
+    #if DEBUG
+    private let layoutFixture: WatchLayoutFixture?
+    #endif
 
     var needsPlexConnectionConfirmation: Bool { pendingPlexConnectionUpdate != nil }
 
     init(provider: WatchProvider = .jellyfin) {
         self.provider = provider
+        selectedTargets = JellyfinTargetPreferences(provider: provider)
+        #if DEBUG
+        if DemoMode.isEnabled && UserDefaults.standard.bool(forKey: "demoWatchLibrary") {
+            layoutFixture = WatchLayoutFixture(provider: provider)
+            isEnabled = true
+            server = Server(url: URL(string: "http://127.0.0.1")!, name: provider.name,
+                            id: "demo-watch-\(provider.rawValue)", userID: "demo", userName: "Demo")
+            allPins = []
+            return
+        }
+        layoutFixture = nil
+        #endif
         isEnabled = UserDefaults.standard.bool(forKey: provider == .jellyfin ? Keys.enabled : Keys.plexEnabled)
         let connection = provider == .plex ? Keychain.plexConnection() : nil
         plexConnection = connection
         server = provider == .plex ? connection?.server ?? Keys.legacyPlexServer() : Keys.loadServer()
         allPins = Keys.loadPins(provider)
-        selectedTargets = JellyfinTargetPreferences(provider: provider)
     }
 
     var isReady: Bool { isEnabled && api?.token != nil }
 
     var api: (any WatchLibraryAPI)? {
+        #if DEBUG
+        if let layoutFixture { return layoutFixture }
+        #endif
         guard let server else { return nil }
         if provider == .plex {
             guard let plexConnection else { return nil }
@@ -645,8 +662,10 @@ final class WatchLibraryStore {
 
     private func didStartPlayback(_ name: String, shuffled: Bool) async {
         launchID = nil
-        playStatus = .sent(name, shuffled: shuffled)
+        let status = PlayStatus.sent(name, shuffled: shuffled)
+        playStatus = status
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        if playStatus == status { clearStatus() }
         await refreshHome()
     }
 

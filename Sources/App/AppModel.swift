@@ -88,6 +88,7 @@ final class AppModel: TVDriverDelegate {
     let discovery = Discovery()
     let jellyfin = WatchLibraryStore()
     let plex = WatchLibraryStore(provider: .plex)
+    private(set) var watchPlaybackProvider: WatchProvider?
 
     private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
         jellyfin.reconcileTVs(changes)
@@ -688,10 +689,12 @@ final class AppModel: TVDriverDelegate {
     private func configureWatchPlayback() {
         jellyfin.onPlaybackRequest = { [weak self] in
             self?.directLaunchID = nil
+            self?.watchPlaybackProvider = .jellyfin
             self?.plex.cancelPlayback()
         }
         plex.onPlaybackRequest = { [weak self] in
             self?.directLaunchID = nil
+            self?.watchPlaybackProvider = .plex
             self?.jellyfin.cancelPlayback()
         }
     }

@@ -101,9 +101,9 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack(path: $watchPath) {
+        NavigationStack {
             pager
-                .watchLibraryDestinations(jellyfin: model.jellyfin, plex: model.plex)
+                .environment(\.watchPath, $watchPath)
         }
             .onChange(of: model.jellyfin.server) { _, server in
                 watchPath.removeAll { $0.provider == .jellyfin && $0.server != server }
@@ -132,12 +132,6 @@ struct RootView: View {
                     }
                     .padding(.horizontal)
                     .background(.bar)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 0) {
-                    WatchPlaybackBanner().environment(model.jellyfin)
-                    WatchPlaybackBanner().environment(model.plex)
                 }
             }
             #if os(iOS)
@@ -345,7 +339,7 @@ private struct Pager: View {
                     .containerRelativeFrame(.horizontal)
                     .id(0)
                 if !isBook && !locksRemotePage {
-                    WatchScreen()
+                    WatchScreen(isActive: page == 1)
                         .containerRelativeFrame(.horizontal)
                         .id(1)
                 }
