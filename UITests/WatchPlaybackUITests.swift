@@ -134,7 +134,9 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
         XCTAssertTrue(confirmation.waitForNonExistence(timeout: 13))
         XCTAssertFalse(oldTitle.exists)
-        XCTAssertTrue(playingTitle(containing: "Northbound — S1 · E2 · Last Light").waitForExistence(timeout: 13))
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
+        // The fixture delays the listing by 16 seconds, followed by the next polling interval.
+        XCTAssertTrue(playingTitle(containing: "Northbound — S1 · E2 · Last Light").waitForExistence(timeout: 23))
     }
 
     func testPlaybackFeedbackKeepsThePlayerThatReceivedPlay() throws {
@@ -187,9 +189,13 @@ final class WatchPlaybackUITests: XCTestCase {
         let panel = element("watchNowPlayingPanel")
         let next = panel.buttons["Next episode"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(panel.staticTexts["watchGenericPlaybackTitle"].exists)
         next.tap()
-        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 8))
-        XCTAssertTrue(panel.buttons["Pause"].isEnabled)
+        let play = panel.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        XCTAssertTrue(play.isEnabled)
+        XCTAssertTrue(panel.staticTexts["watchGenericPlaybackTitle"].exists)
+        XCTAssertFalse(playingTitle(containing: "Last Light").exists)
         let seek = panel.buttons["Forward 30 seconds"]
         XCTAssertTrue(seek.exists)
         XCTAssertFalse(seek.isEnabled)
@@ -203,11 +209,12 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(requested.waitForExistence(timeout: 5))
         requested.tap()
 
-        XCTAssertTrue(playingTitle(containing: "Onward").waitForExistence(timeout: 8))
         element("watchOpenPlaybackControls").tap()
         let panel = element("watchNowPlayingPanel")
+        XCTAssertTrue(panel.staticTexts["watchGenericPlaybackTitle"].waitForExistence(timeout: 8))
         XCTAssertTrue(panel.buttons["Pause"].waitForExistence(timeout: 5))
         XCTAssertTrue(panel.buttons["Pause"].isEnabled)
+        XCTAssertFalse(playingTitle(containing: "Onward").exists)
         let seek = panel.buttons["Forward 30 seconds"]
         XCTAssertTrue(seek.exists)
         XCTAssertFalse(seek.isEnabled)
@@ -227,9 +234,10 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 5))
 
         choosePlayer("demo-plex", label: "Plex · Living Room TV")
-        XCTAssertTrue(app.staticTexts["Updating playback…"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["watchGenericPlaybackTitle"].waitForExistence(timeout: 5))
         XCTAssertFalse(playingTitle(containing: "Low Tide").exists)
-        XCTAssertFalse(app.buttons.matching(identifier: "Forward 30 seconds").firstMatch.exists)
+        XCTAssertTrue(app.buttons["Pause"].isEnabled)
+        XCTAssertFalse(app.buttons["Forward 30 seconds"].isEnabled)
     }
 
     func testLibrarySupportsEdgeBackSwipe() throws {

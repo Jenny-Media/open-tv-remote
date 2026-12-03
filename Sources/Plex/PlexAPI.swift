@@ -70,7 +70,8 @@ struct PlexAPI: WatchQueuePlaybackAPI {
     private func request(_ path: String, method: String = "GET", query: [URLQueryItem] = [],
                          target: String? = nil, accept: String = "application/json",
                          authenticated: Bool = true, deliveryMayBeUnknown: Bool = false,
-                         deadline: ContinuousClock.Instant? = nil) async throws -> (Data, HTTPURLResponse) {
+                         deadline: ContinuousClock.Instant? = nil,
+                         isCurrent: (@MainActor @Sendable () -> Bool)? = nil) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         guard let local = Self.localURL(baseURL.absoluteString),
               var parts = URLComponents(url: local, resolvingAgainstBaseURL: false) else { throw Failure.invalidResponse }
@@ -92,6 +93,8 @@ struct PlexAPI: WatchQueuePlaybackAPI {
         request.setValue(AppBranding.name, forHTTPHeaderField: "X-Plex-Device-Name")
         request.setValue(target, forHTTPHeaderField: "X-Plex-Target-Client-Identifier")
         // Check after the identity round trip and outside the ambiguous-delivery catch.
+        if let isCurrent, !(await isCurrent()) { throw CancellationError() }
+        try Task.checkCancellation()
         if let deadline, ContinuousClock.now >= deadline { throw URLError(.timedOut) }
         let result: (Data, URLResponse)
         do {
@@ -302,38 +305,52 @@ struct PlexAPI: WatchQueuePlaybackAPI {
         return token
     }
 
-    func videoPlayback(on session: String) async throws -> PlexPlaybackSnapshot? {
+    func videoPlayback(on session: String) async throws -> PlexPlaybackRead {
         let (data, response) = try await companion("timeline/poll", to: session, query: [.init(name: "wait", value: "0")])
-        guard response.value(forHTTPHeaderField: "X-Plex-Client-Identifier") == session else { return nil }
+        guard response.value(forHTTPHeaderField: "X-Plex-Client-Identifier") == session else { return .unavailable }
         let timeline = CompanionXML()
         guard timeline.parse(data), timeline.hasContainer else { throw Failure.invalidResponse }
-        guard let entry = timeline.videoTimelines.first(where: { $0["machineIdentifier"] == serverID }),
-              let state = entry["state"] else { return nil }
+        if timeline.videoTimelines.contains(where: {
+            Self.isActive($0) && $0["machineIdentifier"].map { !$0.isEmpty && $0 != serverID } == true
+        }) { return .differentServer }
+        guard let entry = timeline.videoTimelines.first(where: { $0["machineIdentifier"] == serverID }) else {
+            if !timeline.videoTimelines.isEmpty && timeline.videoTimelines.allSatisfy({ $0["state"] == "stopped" }) {
+                return .stopped(queueID: nil)
+            }
+            return .unavailable
+        }
         let queue = entry["playQueueID"].flatMap(Int.init)
             ?? entry["containerKey"].flatMap { URLComponents(string: $0)?.path }
                 .flatMap { path in path.hasPrefix("/playQueues/") ? Int(path.dropFirst("/playQueues/".count)) : nil }
         let itemID = entry["ratingKey"].flatMap(Int.init)
             ?? entry["key"].flatMap { URLComponents(string: $0)?.path }
                 .flatMap { path in path.hasPrefix("/library/metadata/") ? Int(path.dropFirst("/library/metadata/".count)) : nil }
-        return PlexPlaybackSnapshot(queueID: queue, itemID: itemID.flatMap { $0 > 0 ? String($0) : nil },
-                                    state: .init(rawValue: state) ?? .unavailable,
-                                    positionTicks: Self.ticks(entry["time"].flatMap(Int64.init)))
+        if entry["state"] == "stopped" { return .stopped(queueID: queue) }
+        guard Self.isActive(entry) else { return .unavailable }
+        return .active(.init(queueID: queue, itemID: itemID.flatMap { $0 > 0 ? String($0) : nil },
+                             isPaused: entry["state"] == "paused",
+                             positionTicks: Self.ticks(entry["time"].flatMap(Int64.init))))
     }
 
-    func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws {
-        if command == .seek, seekTicks == nil { return }
-        let action = switch command {
-        case .playPause: session.playState?.isPaused == true ? "play" : "pause"
-        case .stop: "stop"
-        case .next: "skipNext"
-        case .seek: "seekTo"
+    private static func isActive(_ timeline: [String: String]) -> Bool {
+        timeline["state"] == "playing" || timeline["state"] == "paused"
+    }
+
+    func send(_ command: PlexTransportCommand, to player: String,
+              isCurrent: @escaping @MainActor @Sendable () -> Bool) async throws {
+        let (action, query): (String, [URLQueryItem]) = switch command {
+        case .pause: ("pause", [])
+        case .resume: ("play", [])
+        case .stop: ("stop", [])
+        case .next: ("skipNext", [])
+        case .seek(let ticks): ("seekTo", [.init(name: "offset", value: String(ticks / 10_000))])
         }
-        _ = try await companion("playback/" + action, to: session.id,
-                                query: seekTicks.map { [.init(name: "offset", value: String($0 / 10_000))] } ?? [])
+        _ = try await companion("playback/" + action, to: player, query: query, isCurrent: isCurrent)
     }
 
     private func companion(_ action: String, to id: String, query: [URLQueryItem],
-                           deadline: ContinuousClock.Instant? = nil) async throws -> (Data, HTTPURLResponse) {
+                           deadline: ContinuousClock.Instant? = nil,
+                           isCurrent: (@MainActor @Sendable () -> Bool)? = nil) async throws -> (Data, HTTPURLResponse) {
         let commandID = Self.commandIDs.withLock { value in
             value += 1
             return value
@@ -341,7 +358,7 @@ struct PlexAPI: WatchQueuePlaybackAPI {
         let isPlay = action == "playback/playMedia"
         let (data, response) = try await request("/player/\(action)", query: query + [
             .init(name: "type", value: "video"), .init(name: "commandID", value: String(commandID)),
-        ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay, deadline: deadline)
+        ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay, deadline: deadline, isCurrent: isCurrent)
         let status = response.statusCode
         let succeeded = (200..<300).contains(status)
         let result = CompanionXML()
@@ -361,36 +378,6 @@ struct PlexAPI: WatchQueuePlaybackAPI {
 
     fileprivate static func ticks(_ milliseconds: Int64?) -> Int64? {
         milliseconds.flatMap { (0...(Int64.max / 10_000)).contains($0) ? $0 * 10_000 : nil }
-    }
-}
-
-struct PlexPlaybackSnapshot: Sendable {
-    enum State: String, Sendable {
-        case playing, paused, stopped, unavailable
-
-        var isPaused: Bool? {
-            switch self {
-            case .playing: false
-            case .paused: true
-            case .stopped, .unavailable: nil
-            }
-        }
-    }
-
-    let queueID: Int?
-    let itemID: String?
-    let state: State
-    let positionTicks: Int64?
-
-    /// Library metadata supplies artwork and titles. The receiver supplies pause state and seek position.
-    func playbackSession(_ listed: WatchPlayer, confirmedQueue: Int?, matchesRequestedItem: (WatchItem) -> Bool) -> WatchPlayer? {
-        guard let item = listed.nowPlaying, let paused = state.isPaused else { return nil }
-        if let itemID {
-            guard item.id == itemID else { return nil }
-        } else {
-            guard let confirmedQueue, queueID == confirmedQueue, matchesRequestedItem(item) else { return nil }
-        }
-        return listed.withPlayState(.init(positionTicks: positionTicks, isPaused: paused))
     }
 }
 

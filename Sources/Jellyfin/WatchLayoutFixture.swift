@@ -2,7 +2,7 @@
 import Foundation
 
 /// An offline library for exercising the same browser and playback paths as a connected server.
-actor WatchLayoutFixture: WatchQueuePlaybackAPI {
+actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing
@@ -115,25 +115,34 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
             playbackVisibleAt = ContinuousClock.now + .seconds(scenario == .delayedPlayback ? 4 : 16)
             return .plexQueue(1)
         }
-        return .sent
+        return provider == .plex ? .plexQueue(1) : .sent
     }
 
-    func videoPlayback(on session: String) async throws -> PlexPlaybackSnapshot? {
+    func videoPlayback(on session: String) async throws -> PlexPlaybackRead {
         if session == "demo-plex-other" {
             let number = scenario == .switchPlayers ? otherEpisode : otherPlexPlayerIsPlaying ? 2 : nil
-            return PlexPlaybackSnapshot(queueID: 2, itemID: number.map { episode($0).id },
-                                        state: number == nil ? .stopped : .playing, positionTicks: 0)
+            guard let number else { return .stopped(queueID: 2) }
+            return .active(.init(queueID: 2, itemID: episode(number).id, isPaused: false, positionTicks: 0))
         }
+        guard let current else { return .stopped(queueID: 1) }
         let isItemless = scenario == .itemlessTimeline || scenario == .itemlessAdvanceBeforeListing
-        let itemID = isItemless ? nil : current.map { episode($0).id }
-        return PlexPlaybackSnapshot(queueID: 1, itemID: itemID,
-                                    state: current == nil ? .stopped : paused ? .paused : .playing,
-                                    positionTicks: (scenario == .pausedReplay && paused ? 2 : 42) * .ticksPerSecond)
+        return .active(.init(queueID: 1, itemID: isItemless ? nil : episode(current).id, isPaused: paused,
+                             positionTicks: (scenario == .pausedReplay && paused ? 2 : 42) * .ticksPerSecond))
     }
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws {
         if command == .playPause { paused.toggle() }
-        if command == .next, scenario == .itemlessTimeline { current = 2 }
+    }
+
+    func send(_ command: PlexTransportCommand, to player: String,
+              isCurrent: @escaping @MainActor @Sendable () -> Bool) async throws {
+        guard await isCurrent() else { return }
+        if command == .pause { paused = true }
+        if command == .resume { paused = false }
+        if command == .next, scenario == .itemlessTimeline {
+            current = 2
+            paused = true
+        }
     }
 }
 #endif

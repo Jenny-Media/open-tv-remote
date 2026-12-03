@@ -723,11 +723,6 @@ private struct ItemRow: View {
 }
 
 extension WatchLibraryStore.PlayStatus {
-    var hasConfirmedPlayback: Bool {
-        if case .sent = self { return true }
-        return false
-    }
-
     var showsFeedback: Bool {
         switch self {
         case .openingApp, .starting, .sent, .failed: true
@@ -779,15 +774,14 @@ struct WatchPlaybackDock: View {
     }
 
     private func miniPlayer(_ library: WatchLibraryStore) -> some View {
-        let session = library.playbackSession(for: model.current)
+        let session = library.playbackPresentation(for: model.current)
         return HStack(spacing: 12) {
             Button {
                 showsControls = true
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    if let item = session?.nowPlaying {
-                        Text(item.playbackTitle)
-                            .font(.subheadline.weight(.semibold))
+                    if let session {
+                        WatchPlayingTitle(item: session.item)
                             .lineLimit(1)
                     } else {
                         WatchPlaybackPlaceholder(library: library)
@@ -799,7 +793,7 @@ struct WatchPlaybackDock: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("watchOpenPlaybackControls")
-            if let session, session.nowPlaying != nil {
+            if let session {
                 WatchTransportButton(session: session, library: library)
             }
         }
@@ -838,11 +832,25 @@ private struct WatchPlaybackPlaceholder: View {
     let library: WatchLibraryStore
 
     var body: some View {
-        let updating = library.provider == .plex &&
-            (library.target(for: model.current)?.nowPlaying != nil || library.playStatus.hasConfirmedPlayback)
-        Text(updating ? "Updating playback…" : "Nothing playing")
+        Text(library.isUpdatingPlayback(for: model.current) ? "Updating playback…" : "Nothing playing")
             .font(.subheadline)
             .foregroundStyle(Theme.secondary)
+    }
+}
+
+private struct WatchPlayingTitle: View {
+    let item: WatchItem?
+
+    var body: some View {
+        if let item {
+            Text(item.playbackTitle)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("watchPlayingTitle")
+        } else {
+            Text("Playback")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("watchGenericPlaybackTitle")
+        }
     }
 }
 
@@ -925,12 +933,12 @@ private struct WatchPlayerPanel: View {
     var showsArtwork = false
 
     var body: some View {
-        let session = library.playbackSession(for: model.current)
+        let session = library.playbackPresentation(for: model.current)
         VStack(alignment: .leading, spacing: showsArtwork ? 12 : 6) {
             Text("Now Playing").font(.headline)
             WatchPlayerPicker(library: library)
-            if let session, let item = session.nowPlaying {
-                if showsArtwork {
+            if let session {
+                if let item = session.item, showsArtwork {
                     Rectangle().fill(Theme.well)
                         .aspectRatio(16.0 / 9, contentMode: .fit)
                         .overlay {
@@ -944,10 +952,8 @@ private struct WatchPlayerPanel: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                         .accessibilityHidden(true)
                 }
-                Text(item.playbackTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("watchPlayingTitle")
-                if let position = session.playState?.positionTicks, let total = item.runTimeTicks, total > 0 {
+                WatchPlayingTitle(item: session.item)
+                if let position = session.positionTicks, let total = session.item?.runTimeTicks, total > 0 {
                     ProgressView(value: Double(min(max(0, position), total)), total: Double(total))
                         .tint(library.tint)
                         .accessibilityLabel("Playback")
@@ -964,8 +970,8 @@ private struct WatchPlayerPanel: View {
         .accessibilityIdentifier("watchNowPlayingPanel")
     }
 
-    private func transport(_ session: WatchPlayer) -> some View {
-        let canSeek = library.provider != .plex || session.playState?.positionTicks != nil
+    private func transport(_ session: WatchLibraryStore.PlaybackPresentation) -> some View {
+        let canSeek = session.plex == nil || session.positionTicks != nil
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 4) {
                 WatchTransportButton(session: session, library: library, action: .back).disabled(!canSeek)
@@ -994,12 +1000,13 @@ private struct WatchTransportButton: View {
     enum Action { case playPause, back, forward, stop, next }
 
     @Environment(AppModel.self) private var model
-    let session: WatchPlayer
+    let session: WatchLibraryStore.PlaybackPresentation
     let library: WatchLibraryStore
     var action: Action = .playPause
 
     var body: some View {
-        let paused = session.playState?.isPaused == true
+        let paused = session.isPaused
+        let tvID = model.currentID
         let presentation: (symbol: String, label: LocalizedStringKey) = switch action {
         case .playPause: paused ? ("play.fill", "Play") : ("pause.fill", "Pause")
         case .back: ("gobackward.30", "Back 30 seconds")
@@ -1007,10 +1014,9 @@ private struct WatchTransportButton: View {
         case .stop: ("stop.fill", "Stop")
         case .next: ("forward.end.fill", "Next episode")
         }
-        let enabled = library.watchSessionsCurrent
+        let enabled = library.playbackControlsEnabled
         Button {
             guard enabled else { return }
-            let tvID = model.currentID
             let (command, offset): (WatchPlaybackControl, Int64?) = switch action {
             case .playPause: (.playPause, nil)
             case .back: (.seek, -30)
@@ -1020,7 +1026,7 @@ private struct WatchTransportButton: View {
             }
             library.send(command, to: session, seekBy: offset) {
                 model.currentID == tvID && model.watchPlaybackLibrary === library
-                    && library.target(for: model.current)?.id == session.id
+                    && library.target(for: model.current)?.id == session.player.id
             }
         } label: {
             Image(systemName: presentation.symbol)
