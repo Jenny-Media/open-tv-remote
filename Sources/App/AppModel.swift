@@ -88,7 +88,9 @@ final class AppModel: TVDriverDelegate {
     let discovery = Discovery()
     let jellyfin = WatchLibraryStore()
     let plex = WatchLibraryStore(provider: .plex)
-    private(set) var watchPlaybackProvider: WatchProvider?
+    let preferredWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
+        .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
+    var watchPlaybackProvider: WatchProvider?
 
     private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
         jellyfin.reconcileTVs(changes)
@@ -689,14 +691,14 @@ final class AppModel: TVDriverDelegate {
     private func configureWatchPlayback() {
         jellyfin.onPlaybackRequest = { [weak self] in
             self?.directLaunchID = nil
-            self?.watchPlaybackProvider = .jellyfin
             self?.plex.cancelPlayback()
         }
         plex.onPlaybackRequest = { [weak self] in
             self?.directLaunchID = nil
-            self?.watchPlaybackProvider = .plex
             self?.jellyfin.cancelPlayback()
         }
+        jellyfin.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .jellyfin }
+        plex.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .plex }
     }
 
     /// Returns false when there's no paired TV to send it to.

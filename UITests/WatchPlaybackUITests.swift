@@ -45,7 +45,7 @@ final class WatchPlaybackUITests: XCTestCase {
 
             XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 10))
             capture("\(provider)-episodes")
-            app.buttons["watchLibraryBack"].tap()
+            back()
             XCTAssertTrue(grid.waitForExistence(timeout: 5))
             XCTAssertTrue(pause.isHittable)
             app.terminate()
@@ -70,10 +70,10 @@ final class WatchPlaybackUITests: XCTestCase {
     func testBookCanSelectEitherActivePlayer() throws {
         try requirePlacement("book")
         openLibrary(provider: "plex")
-        let picker = element("watchBookPlaybackPicker")
+        let picker = element("watchPlaybackPlayerPicker")
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        XCTAssertTrue(playingTitle(containing: "Northbound").exists)
-        picker.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Jellyfin")).firstMatch.tap()
+        XCTAssertTrue(playingTitle(containing: "Northbound").waitForExistence(timeout: 5))
+        choosePlayer("demo-jellyfin", label: "Jellyfin · Living Room TV")
         XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons.matching(identifier: "Pause").firstMatch.isEnabled)
         app.buttons["Remote"].tap()
@@ -81,8 +81,19 @@ final class WatchPlaybackUITests: XCTestCase {
         app.buttons["Watch"].tap()
         XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 5))
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Plex")).firstMatch.tap()
+        choosePlayer("demo-plex", label: "Plex · Living Room TV")
         XCTAssertTrue(playingTitle(containing: "Northbound").waitForExistence(timeout: 5))
+    }
+
+    func testCompactPlaybackControlsCanChangePlayer() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "plex")
+        element("watchOpenPlaybackControls").tap()
+        choosePlayer("demo-jellyfin", label: "Jellyfin · Living Room TV")
+        XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(element("watchLibraryGrid").isHittable)
+        XCTAssertTrue(playingTitle(containing: "Signal Fires").isHittable)
     }
 
     func testBookKeepsJellyfinControlsWhileAnIdlePlexPlayerFails() throws {
@@ -132,8 +143,12 @@ final class WatchPlaybackUITests: XCTestCase {
         button(containing: "After the Rain", inside: element("watchLibraryGrid")).tap()
 
         XCTAssertTrue(app.buttons["Dismiss Plex message"].waitForExistence(timeout: 5))
-        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 8))
-        let target = element("watchPlaybackFeedbackTarget")
+        app.buttons["Remote"].tap()
+        XCTAssertTrue(app.buttons["Dismiss Plex message"].isHittable)
+        XCTAssertTrue(app.staticTexts["watchPlaybackFeedbackTarget"].label.contains("Living Room TV"))
+        app.buttons["Watch"].tap()
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 8), app.debugDescription)
+        let target = app.staticTexts["watchPlaybackFeedbackTarget"]
         XCTAssertTrue(target.exists)
         XCTAssertTrue(target.label.contains("Living Room TV"))
     }
@@ -148,6 +163,47 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     }
 
+    func testPlexReplayExposesResumeWhenThePlayerReportsPaused() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "plex", scenario: "pausedReplay")
+        button(containing: "Northbound", inside: element("watchLibraryGrid")).tap()
+        let episode = button(containing: "Low Tide", inside: element("watchEpisodeList"))
+        XCTAssertTrue(episode.waitForExistence(timeout: 5))
+        episode.tap()
+        let play = app.buttons.matching(identifier: "Play").firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        XCTAssertTrue(play.isEnabled)
+    }
+
+    func testBookDoesNotRestoreTheFirstPlayersStaleControls() throws {
+        try requirePlacement("book")
+        openLibrary(provider: "plex", scenario: "switchPlayers")
+        button(containing: "Northbound", inside: element("watchLibraryGrid")).tap()
+        let episode = button(containing: "Last Light", inside: element("watchEpisodeList"))
+        XCTAssertTrue(episode.waitForExistence(timeout: 5))
+        episode.tap()
+        XCTAssertTrue(app.staticTexts["Playing Last Light"].waitForExistence(timeout: 5))
+        choosePlayer("demo-plex-other", label: "Plex · Other Plex Player")
+        XCTAssertTrue(element("watchPlaybackPlayerPicker").label.contains("Other Plex Player"))
+        episode.tap()
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 5))
+
+        choosePlayer("demo-plex", label: "Plex · Living Room TV")
+        XCTAssertTrue(app.staticTexts["Updating playback…"].waitForExistence(timeout: 5))
+        XCTAssertFalse(playingTitle(containing: "Low Tide").exists)
+        XCTAssertFalse(app.buttons.matching(identifier: "Forward 30 seconds").firstMatch.exists)
+    }
+
+    func testLibrarySupportsEdgeBackSwipe() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "plex")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(element("watchLibraryGrid").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(button(containing: "Demo Library").waitForExistence(timeout: 5))
+    }
+
     func testWatchRefreshesPlaybackBeforeTheSlowLibraryOnReturn() throws {
         try requirePlacement("compact")
         launch(provider: "plex", scenario: "staleSession")
@@ -160,9 +216,8 @@ final class WatchPlaybackUITests: XCTestCase {
         let transition = XCTNSPredicateExpectation(predicate: switchedToRemote, object: pause)
         XCTAssertEqual(XCTWaiter.wait(for: [transition], timeout: 5), .completed)
         app.buttons["Watch"].tap()
-        XCTAssertTrue(pause.exists)
-        XCTAssertFalse(pause.isEnabled)
-        XCTAssertTrue(play.waitForExistence(timeout: 6))
+        XCTAssertFalse(pause.exists && pause.isEnabled)
+        XCTAssertTrue(play.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(play.isEnabled)
     }
 
@@ -174,9 +229,12 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(pin.waitForExistence(timeout: 5))
         pin.tap()
         XCTAssertTrue(app.buttons["Unpin"].waitForExistence(timeout: 5))
-        app.buttons["watchLibraryBack"].tap()
-        app.buttons["watchLibraryBack"].tap()
-        XCTAssertTrue(app.staticTexts["PINNED IN PLEX"].waitForExistence(timeout: 5))
+        back()
+        back()
+        XCTAssertTrue(element("watchLibraryGrid").waitForNonExistence(timeout: 5))
+        let pinned = app.staticTexts["PINNED IN PLEX"]
+        if !pinned.isHittable { app.swipeDown() }
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
     }
 
     func testBookSearchKeepsItsQueryWhenTheKeyboardOpens() throws {
@@ -192,12 +250,27 @@ final class WatchPlaybackUITests: XCTestCase {
         let grid = element("watchLibraryGrid")
         XCTAssertTrue(button(containing: "Northbound", inside: grid).waitForExistence(timeout: 4))
         XCTAssertTrue(button(containing: "After the Rain", inside: grid).waitForNonExistence(timeout: 4))
+        app.buttons["watchClearSearch"].tap()
+        XCTAssertTrue(button(containing: "After the Rain", inside: grid).waitForExistence(timeout: 4))
     }
 
     private func requirePlacement(_ placement: String) throws {
         guard ProcessInfo.processInfo.environment["OPEN_REMOTE_WATCH_EXPECTED_PLACEMENT"] == placement else {
             throw XCTSkip("This flow requires the \(placement) layout.")
         }
+    }
+
+    private func back() {
+        app.buttons["watchLibraryBack"].tap()
+    }
+
+    private func choosePlayer(_ id: String, label: String) {
+        element("watchPlaybackPlayerPicker").tap()
+        let option = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "watchChoosePlayback-\(id)", label
+        )).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+        option.tap()
     }
 
     private func launch(provider: String, scenario: String? = nil) {

@@ -51,7 +51,6 @@ struct RemoteScreen: View {
     @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @AppStorage("duo.bookRemoteOnRight") private var bookRemoteOnRight = false
-    @State private var bookPlaybackProvider: WatchProvider?
     @AppStorage("ipad.remoteOnRight") private var tabletRemoteOnRight = false
     @State private var tabletopHeaderHeight: CGFloat = 64
     @State private var tabletopControlsHeight: CGFloat = 0
@@ -83,15 +82,15 @@ struct RemoteScreen: View {
                 model.remoteCommandsAvailable && allowsRemoteRepeat && (!requiresCurrentConnection || !model.isConnectionPaused)
         })
         .background(Theme.background.ignoresSafeArea())
-        .focusable()
+        .focusable(pageIsActive())
         .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(phases: [.down, .repeat, .up], action: handleHardwareKey)
         .onAppear {
             #if os(iOS)
-            if mode != .keyboard { focused = true }
+            focused = pageIsActive() && mode != .keyboard
             #else
-            focused = true
+            focused = pageIsActive()
             #endif
         }
         .onDisappear { model.typed = "" }
@@ -100,13 +99,21 @@ struct RemoteScreen: View {
             #if os(iOS)
             if oldMode == .keyboard {
                 tabletopDraftSendFailed = false
-                focused = true
+                focused = pageIsActive()
             } else if newMode == .keyboard {
                 focused = false
             }
             #endif
         }
         .onChange(of: focused) { _, _ in heldHardwareKeys.removeAll() }
+        .onChange(of: pageIsActive()) { _, active in
+            heldHardwareKeys.removeAll()
+            #if os(iOS)
+            focused = active && mode != .keyboard
+            #else
+            focused = active
+            #endif
+        }
         #if os(iOS)
         .onChange(of: model.state) { _, state in
             if state == .connecting && usesBufferedTabletopKeyboard { heldHardwareKeys.removeAll() }
@@ -257,7 +264,7 @@ struct RemoteScreen: View {
                         }
                     }
                     if showsBookPlayback, case .watch = bookPage.wrappedValue {
-                        WatchPlaybackDock(placement: .book, bookProvider: $bookPlaybackProvider)
+                        WatchPlaybackDock(placement: .book)
                     }
                 }
                     // Recreate transient input when its hit targets move. The selected TV,
@@ -337,7 +344,7 @@ struct RemoteScreen: View {
             case .remote:
                 bookControls
             case .watch:
-                WatchScreen(playbackInRemotePane: showsPlaybackDock,
+                WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true,
                             openApps: { bookPage.wrappedValue.showApps() })
             case let .apps(returnToWatch):
                 BookAppsPane { bookPage.wrappedValue = returnToWatch ? .watch : .remote }
@@ -1046,7 +1053,8 @@ struct RemoteScreen: View {
 
     /// Hardware keyboard control.
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        guard model.remoteCommandsAvailable else { return .ignored }
+        guard pageIsActive(), model.remoteCommandsAvailable,
+              press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
         if mode == .keyboard, let result = typeKey(press) { return result }
         let key: RemoteKey? = switch press.key {
         case .upArrow: .up

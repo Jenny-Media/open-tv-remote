@@ -150,21 +150,35 @@ struct PlexAPITests {
         #expect((try await api.confirmedPlayback(queueID: 123, on: "bedroom") != nil) == (identifier == "bedroom"))
     }
 
-    @Test func replayWaitsForTheCurrentPauseStateAndPosition() throws {
+    @Test func pausedQueueConfirmsPlayback() async throws {
+        let api = mockAPI(headers: { _ in ["X-Plex-Client-Identifier": "bedroom"] }) { _ in
+            (200, #"<MediaContainer><Timeline type="video" state="paused" machineIdentifier="server-id" key="/library/metadata/42" containerKey="/playQueues/123?window=100" time="2000"/></MediaContainer>"#)
+        }
+        let confirmed = try await api.confirmedPlayback(queueID: 123, on: "bedroom")
+        let snapshot = try #require(confirmed)
+        #expect(snapshot.itemID == "42")
+        #expect(snapshot.state.isPaused == true)
+        #expect(snapshot.positionTicks == 2 * .ticksPerSecond)
+    }
+
+    @Test func timelineSuppliesCurrentControlsAndRejectsAnOldTitle() throws {
         let decoder = JSONDecoder()
-        func player(offset: Int64, paused: Bool) throws -> WatchPlayer {
+        func player(item: String) throws -> WatchPlayer {
             try decoder.decode(WatchPlayer.self, from: Data("""
-                {"Id":"living","NowPlayingItem":{"Id":"42","Name":"Episode","Type":"Episode"},
-                 "PlayState":{"PositionTicks":\(offset * .ticksPerSecond),"IsPaused":\(paused)}}
+                {"Id":"living","NowPlayingItem":{"Id":"\(item)","Name":"Episode","Type":"Episode"},
+                 "PlayState":{"PositionTicks":4500000000,"IsPaused":false}}
                 """.utf8))
         }
-        let now = ContinuousClock.now
-        let previous = try player(offset: 45, paused: true)
-        let handoff = PlexPlaybackHandoff(player: previous, snapshot: .init(itemID: "42", positionTicks: 0),
-                                          confirmedAt: now, matchesRequestedItem: { $0.id == "42" })
-        #expect(!handoff.accepts(previous, at: now))
-        #expect(try !handoff.accepts(player(offset: 45, paused: false), at: now + .seconds(60)))
-        #expect(try handoff.accepts(player(offset: 4, paused: false), at: now + .seconds(4)))
+        let active = PlexPlaybackSnapshot(queueID: 123, itemID: "42", state: .paused, positionTicks: 2 * .ticksPerSecond)
+        let result = active.playbackSession(try player(item: "42"), confirmedQueue: 123) { $0.id == "42" }
+        #expect(result?.playState?.isPaused == true)
+        #expect(result?.playState?.positionTicks == 2 * .ticksPerSecond)
+        #expect(try active.playbackSession(player(item: "41"), confirmedQueue: 123) { _ in true } == nil)
+
+        let unnamed = PlexPlaybackSnapshot(queueID: 123, itemID: nil, state: .playing, positionTicks: 0)
+        let current = try player(item: "42")
+        #expect(unnamed.playbackSession(current, confirmedQueue: 123) { $0.id == "42" }?.playState?.positionTicks == 0)
+        #expect(unnamed.playbackSession(current, confirmedQueue: 456) { _ in true } == nil)
     }
 
     @Test func connectionRequiresPlaybackPermissionEvenWhenLibraryReadsSucceed() async throws {

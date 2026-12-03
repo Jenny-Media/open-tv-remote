@@ -102,8 +102,11 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         NavigationStack {
-            pager
-                .environment(\.watchPath, $watchPath)
+            VStack(spacing: 0) {
+                WatchPlaybackStatus()
+                pager
+            }
+            .environment(\.watchPath, $watchPath)
         }
             .onChange(of: model.jellyfin.server) { _, server in
                 watchPath.removeAll { $0.provider == .jellyfin && $0.server != server }
@@ -246,6 +249,7 @@ private struct DuoPager: View {
 /// The remote and the Watch page side by side; swipe (or use the switcher) to move between them.
 private struct Pager: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.watchPath) private var watchPath
     @AppStorage("page") private var stored = 0
     @State private var page: Int? = 0
     @State private var bookPage = BookCompanionPage.remote
@@ -298,6 +302,13 @@ private struct Pager: View {
         }
         #if os(iOS)
         .onChange(of: model.remoteControlMode) { _, _ in hidesNativeKeyboard = false }
+        .overlay(alignment: .leading) {
+            if !isBook, page == 1, !watchPath.wrappedValue.isEmpty {
+                WatchBackSwipeZone {
+                    if !watchPath.wrappedValue.isEmpty { watchPath.wrappedValue.removeLast() }
+                }
+            }
+        }
         #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
         .onPreferenceChange(RemotePaneControlsKey.self) { showsPaneControls = $0 }

@@ -33,6 +33,8 @@ struct JellyfinSettingsSection: View {
         if let server = jellyfin.server, jellyfin.isReady {
             LabeledContent(server.name, value: server.userName)
             Button("Sign out", role: .destructive) { jellyfin.signOut() }
+        } else if jellyfin.usesDemoLibrary {
+            EmptyView()
         } else if let url = jellyfin.signingInTo {
             signIn(jellyfin, url: url)
         } else {
@@ -150,9 +152,6 @@ struct WatchLibraryRows: View {
                     }
                 }
             }
-            if !library.sessions.isEmpty || library.destination(for: model.current).selectedClient != nil {
-                SessionPicker()
-            }
         }
     }
 
@@ -180,7 +179,8 @@ private struct WatchArtwork<Content: View, Placeholder: View>: View {
 
     var body: some View {
         if library.provider == .plex {
-            let request = Request(server: library.server, revision: library.credentialRevision, item: item)
+            let request = Request(server: library.server, revision: library.credentialRevision, itemID: item.id,
+                                  tags: item.imageTags, width: width, wide: wide)
             Group {
                 if let plexImage { content(plexImage) }
                 else { placeholder() }
@@ -206,7 +206,10 @@ private struct WatchArtwork<Content: View, Placeholder: View>: View {
     private struct Request: Equatable {
         let server: WatchLibraryStore.Server?
         let revision: Int
-        let item: WatchItem
+        let itemID: String
+        let tags: [String: String]?
+        let width: Int
+        let wide: Bool
     }
 }
 
@@ -253,32 +256,6 @@ private struct Card: View {
     }
 }
 
-/// Pick a media player or return to the selected TV.
-private struct SessionPicker: View {
-    @Environment(WatchLibraryStore.self) private var library
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let target = library.target(for: model.current)
-        Menu {
-            if model.current != nil {
-                Button("Use selected TV") { library.choose(nil, for: model.current) }
-            }
-            ForEach(library.sessions) { session in
-                Button(session.title) { library.choose(session, for: model.current) }
-            }
-        } label: {
-            let title = target?.title ?? String(localized: "Choose…")
-            Label(library.provider == .jellyfin ? String(localized: "Jellyfin plays on: \(title)")
-                  : String(localized: "Plex plays on: \(title)"), systemImage: "play.tv")
-                .font(.footnote.weight(.semibold))
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.secondary)
-    }
-}
-
 struct WatchLibraryRoute: Hashable {
     let item: WatchItem
     let server: WatchLibraryStore.Server
@@ -291,7 +268,7 @@ struct WatchLibraryRoute: Hashable {
     }
 }
 
-/// Push only inside the browser. The window's navigation bar also hosts the Duo remote toolbar.
+/// Keep the push on the browser's path when the window also hosts a system toolbar.
 private struct WatchLibraryLink<Label: View>: View {
     @Environment(\.watchPath) private var path
     let route: WatchLibraryRoute
@@ -304,7 +281,9 @@ private struct WatchLibraryLink<Label: View>: View {
 
 struct WatchLibraryPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.watchBrowserIsActive) private var browserIsActive
     let route: WatchLibraryRoute
+    let isCurrent: Bool
     let goBack: () -> Void
 
     var body: some View {
@@ -321,6 +300,7 @@ struct WatchLibraryPage: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
                 .accessibilityIdentifier("watchLibraryBack")
+                .keyboardShortcut(isCurrent && browserIsActive ? KeyboardShortcut("[", modifiers: .command) : nil)
 
                 Text(route.item.name)
                     .font(.headline)
@@ -417,7 +397,21 @@ private struct LibraryGallery: View {
                 TextField("Search \(folder.name)", text: $query)
                     .textFieldStyle(.plain)
                     .focused($searching)
+                    .onSubmit { searching = false }
                     .accessibilityIdentifier("watchLibrarySearch")
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+                    .accessibilityIdentifier("watchClearSearch")
+                }
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
@@ -729,6 +723,11 @@ private struct ItemRow: View {
 }
 
 extension WatchLibraryStore.PlayStatus {
+    var hasConfirmedPlayback: Bool {
+        if case .sent = self { return true }
+        return false
+    }
+
     var showsFeedback: Bool {
         switch self {
         case .openingApp, .starting, .sent, .failed: true
@@ -738,80 +737,71 @@ extension WatchLibraryStore.PlayStatus {
 
 }
 
-/// Playback stays outside the library's navigation so it can be used from any Watch screen.
+/// The selected player stays separate from the library being browsed.
 struct WatchPlaybackDock: View {
-    enum Placement: Equatable { case sidebar, book, compact, feedback }
+    enum Placement { case sidebar, book, compact }
 
     @Environment(AppModel.self) private var model
-    @AppStorage(WatchScreen.providerKey) private var preferred = WatchProvider.jellyfin
     @State private var showsControls = false
     let placement: Placement
-    var bookProvider: Binding<WatchProvider?> = .constant(nil)
 
     var body: some View {
-        let bookChoice = placement == .book ? model.watchPlayingLibraries.first { $0.provider == bookProvider.wrappedValue } : nil
-        let showsFeedback = placement == .sidebar || placement == .feedback
-        if let library = bookChoice ?? model.watchPlaybackLibrary(preferred: preferred, includeFeedback: showsFeedback) {
-            let session = library.playbackSession(for: model.current)
+        if let library = model.watchPlaybackLibrary {
             switch placement {
             case .sidebar:
-                VStack(spacing: 12) {
-                    WatchPlayerPanel(library: library, showsArtwork: true)
-                    ForEach(otherPlaying(beside: library), id: \.provider) { other in
-                        WatchPlayerPanel(library: other)
-                    }
-                }
+                WatchPlayerPanel(library: library, showsArtwork: true)
             case .book:
-                if session?.nowPlaying != nil {
-                    WatchPlayerPanel(library: library, showsFeedback: false, playbackPicker: bookPicker(library))
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                }
+                WatchPlayerPanel(library: library)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
             case .compact:
-                if let session, let item = session.nowPlaying {
-                    miniPlayer(library, session: session, item: item)
-                }
-            case .feedback:
-                if library.playStatus.showsFeedback {
-                    VStack(alignment: .leading, spacing: 4) {
-                        WatchPlayerTarget(provider: library.provider, name: library.playbackFeedbackTarget)
-                            .accessibilityIdentifier("watchPlaybackFeedbackTarget")
-                        WatchPlaybackFeedback(library: library)
+                miniPlayer(library)
+                    .sheet(isPresented: $showsControls) {
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                HStack {
+                                    Spacer()
+                                    Button("Done") { showsControls = false }
+                                }
+                                if let selected = model.watchPlaybackLibrary {
+                                    WatchPlayerPanel(library: selected)
+                                }
+                            }
+                            .padding(20)
+                        }
+                        .background(Theme.background)
+                        #if os(macOS)
+                        .frame(minWidth: 340, minHeight: 240)
+                        #endif
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 6)
-                    .background(Theme.background)
-                }
             }
         }
     }
 
-    private func otherPlaying(beside library: WatchLibraryStore) -> [WatchLibraryStore] {
-        model.watchPlayingLibraries.filter { $0.provider != library.provider }
-    }
-
-    private func bookPicker(_ library: WatchLibraryStore) -> Binding<WatchProvider>? {
-        guard model.watchPlayingLibraries.count > 1 else { return nil }
-        return Binding(get: { library.provider }, set: { bookProvider.wrappedValue = $0 })
-    }
-
-    private func miniPlayer(_ library: WatchLibraryStore, session: WatchPlayer, item: WatchItem) -> some View {
-        HStack(spacing: 12) {
+    private func miniPlayer(_ library: WatchLibraryStore) -> some View {
+        let session = library.playbackSession(for: model.current)
+        return HStack(spacing: 12) {
             Button {
                 showsControls = true
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.playbackTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    WatchPlayerTarget(provider: library.provider, name: session.displayName)
+                    if let item = session?.nowPlaying {
+                        Text(item.playbackTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    } else {
+                        WatchPlaybackPlaceholder(library: library)
+                    }
+                    WatchPlayerTarget(provider: library.provider, name: library.target(for: model.current)?.displayName)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("watchOpenPlaybackControls")
-            WatchTransportButton(session: session, library: library)
+            if let session, session.nowPlaying != nil {
+                WatchTransportButton(session: session, library: library)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -821,25 +811,95 @@ struct WatchPlaybackDock: View {
         .background(Theme.background)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("watchMiniPlayer")
-        .sheet(isPresented: $showsControls) {
-            ScrollView {
-                VStack(spacing: 12) {
-                    HStack {
-                        Spacer()
-                        Button("Done") { showsControls = false }
-                    }
-                    WatchPlayerPanel(library: library)
-                    ForEach(otherPlaying(beside: library), id: \.provider) { other in
-                        WatchPlayerPanel(library: other)
+    }
+}
+
+struct WatchPlaybackStatus: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let library = model.watchLibraries.first(where: { $0.playStatus.showsFeedback }) {
+            VStack(alignment: .leading, spacing: 4) {
+                WatchPlayerTarget(provider: library.provider, name: library.playbackFeedbackTarget)
+                    .accessibilityIdentifier("watchPlaybackFeedbackTarget")
+                WatchPlaybackFeedback(library: library)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+            .background(Theme.background)
+        }
+    }
+}
+
+private struct WatchPlaybackPlaceholder: View {
+    @Environment(AppModel.self) private var model
+    let library: WatchLibraryStore
+
+    var body: some View {
+        let updating = library.provider == .plex &&
+            (library.target(for: model.current)?.nowPlaying != nil || library.playStatus.hasConfirmedPlayback)
+        Text(updating ? "Updating playback…" : "Nothing playing")
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondary)
+    }
+}
+
+private struct WatchPlayerPicker: View {
+    @Environment(AppModel.self) private var model
+    @State private var showingPlayers = false
+    let library: WatchLibraryStore
+
+    var body: some View {
+        let tv = model.current
+        let playerName = library.target(for: tv)?.displayName
+            ?? (library.destination(for: tv).targetsSelectedTV ? tv?.name : nil)
+        Button {
+            showingPlayers = true
+        } label: {
+            HStack {
+                WatchPlayerTarget(provider: library.provider, name: playerName)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("watchPlaybackPlayerPicker")
+        .sheet(isPresented: $showingPlayers) {
+            NavigationStack {
+                List {
+                    ForEach(model.watchLibraries, id: \.provider) { candidate in
+                        Section(candidate.provider.name) {
+                            if model.current != nil {
+                                Button("Use selected TV") { select(candidate, player: nil) }
+                            }
+                            ForEach(candidate.sessions) { player in
+                                let name = player.displayName ?? player.title
+                                Button(name) { select(candidate, player: player) }
+                                    .accessibilityLabel(candidate.provider.name + " · " + name)
+                                    .accessibilityIdentifier("watchChoosePlayback-\(player.id)")
+                            }
+                        }
                     }
                 }
-                .padding(20)
+                .navigationTitle("Now Playing")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showingPlayers = false }
+                    }
+                }
             }
-            .background(Theme.background)
             #if os(macOS)
-            .frame(minWidth: 340, minHeight: 240)
+            .frame(minWidth: 360, minHeight: 280)
             #endif
         }
+    }
+
+    private func select(_ candidate: WatchLibraryStore, player: WatchPlayer?) {
+        showingPlayers = false
+        model.selectWatchPlayback(candidate, player: player)
     }
 }
 
@@ -863,35 +923,12 @@ private struct WatchPlayerPanel: View {
     @Environment(AppModel.self) private var model
     let library: WatchLibraryStore
     var showsArtwork = false
-    var showsFeedback = true
-    var playbackPicker: Binding<WatchProvider>?
 
     var body: some View {
         let session = library.playbackSession(for: model.current)
-        let destination = library.destination(for: model.current)
-        let tvName = destination.targetsSelectedTV ? model.current?.name : nil
-        let showsRequest = showsFeedback && library.playStatus.showsFeedback
-        let targetName = session?.displayName ?? (showsRequest ? library.playbackFeedbackTarget : tvName)
         VStack(alignment: .leading, spacing: showsArtwork ? 12 : 6) {
-            if let playbackPicker {
-                Picker("Now Playing", selection: playbackPicker) {
-                    ForEach(model.watchPlayingLibraries, id: \.provider) {
-                        Text($0.provider.name).tag($0.provider)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("watchBookPlaybackPicker")
-            } else {
-                Text("Now Playing").font(.headline)
-            }
-            WatchPlayerTarget(provider: library.provider, name: targetName)
-            if showsRequest {
-                if session != nil, library.playbackFeedbackTarget != targetName {
-                    WatchPlayerTarget(provider: library.provider, name: library.playbackFeedbackTarget)
-                        .accessibilityIdentifier("watchPlaybackFeedbackTarget")
-                }
-                WatchPlaybackFeedback(library: library)
-            }
+            Text("Now Playing").font(.headline)
+            WatchPlayerPicker(library: library)
             if let session, let item = session.nowPlaying {
                 if showsArtwork {
                     Rectangle().fill(Theme.well)
@@ -916,8 +953,8 @@ private struct WatchPlayerPanel: View {
                         .accessibilityLabel("Playback")
                 }
                 transport(session)
-            } else if !showsRequest {
-                Text("Nothing playing").font(.subheadline).foregroundStyle(Theme.secondary)
+            } else {
+                WatchPlaybackPlaceholder(library: library)
             }
         }
         .padding(showsArtwork ? 16 : 12)
@@ -956,6 +993,7 @@ private struct WatchPlayerPanel: View {
 private struct WatchTransportButton: View {
     enum Action { case playPause, back, forward, stop, next }
 
+    @Environment(AppModel.self) private var model
     let session: WatchPlayer
     let library: WatchLibraryStore
     var action: Action = .playPause
@@ -972,12 +1010,17 @@ private struct WatchTransportButton: View {
         let enabled = library.watchSessionsCurrent
         Button {
             guard enabled else { return }
-            switch action {
-            case .playPause: library.send(.playPause, to: session)
-            case .back: library.send(.seek, to: session, seekBy: -30)
-            case .forward: library.send(.seek, to: session, seekBy: 30)
-            case .stop: library.send(.stop, to: session)
-            case .next: library.send(.next, to: session)
+            let tvID = model.currentID
+            let (command, offset): (WatchPlaybackControl, Int64?) = switch action {
+            case .playPause: (.playPause, nil)
+            case .back: (.seek, -30)
+            case .forward: (.seek, 30)
+            case .stop: (.stop, nil)
+            case .next: (.next, nil)
+            }
+            library.send(command, to: session, seekBy: offset) {
+                model.currentID == tvID && model.watchPlaybackLibrary === library
+                    && library.target(for: model.current)?.id == session.id
             }
         } label: {
             Image(systemName: presentation.symbol)

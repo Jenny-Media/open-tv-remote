@@ -3,6 +3,7 @@ import Foundation
 enum WatchProvider: String, CaseIterable {
     case jellyfin, plex
 
+    static let browsePreferenceKey = "watch.browseProvider"
     var name: String { self == .jellyfin ? "Jellyfin" : "Plex" }
 }
 
@@ -27,7 +28,15 @@ protocol WatchLibraryAPI: Sendable {
 
 /// Some players acknowledge Play through a separate queue timeline.
 protocol WatchQueuePlaybackAPI: WatchLibraryAPI {
-    func confirmedPlayback(queueID: Int, on session: String) async throws -> PlexPlaybackSnapshot?
+    func videoPlayback(on session: String) async throws -> PlexPlaybackSnapshot?
+}
+
+extension WatchQueuePlaybackAPI {
+    func confirmedPlayback(queueID: Int, on session: String) async throws -> PlexPlaybackSnapshot? {
+        guard let snapshot = try await videoPlayback(on: session),
+              snapshot.queueID == queueID, snapshot.state.isPaused != nil else { return nil }
+        return snapshot
+    }
 }
 
 /// A Jellyfin server on the local network: its HTTP API for browsing, signing in, and telling
@@ -323,6 +332,11 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
     }
     var title: String { [deviceName, client].compactMap { $0 }.joined(separator: " · ") }
     var displayName: String? { [deviceName, client].compactMap { $0 }.first { !$0.isEmpty } }
+
+    func withPlayState(_ state: PlayState) -> Self {
+        Self(id: id, deviceID: deviceID, deviceName: deviceName, client: client, remoteEndPoint: remoteEndPoint,
+             remoteControl: remoteControl, nowPlaying: nowPlaying, playState: state)
+    }
 }
 
 extension Int64 {

@@ -16,13 +16,15 @@ struct PlexSettingsSection: View {
                     connectionConfirmation
                 } else if let server = plex.server, plex.isReady, editingConnection == nil {
                     Label(server.name, systemImage: "checkmark.circle.fill")
-                    Button("Update Plex connection") {
-                        address = server.url.absoluteString
-                        token = ""
-                        editingConnection = server
+                    if !plex.usesDemoLibrary {
+                        Button("Update Plex connection") {
+                            address = server.url.absoluteString
+                            token = ""
+                            editingConnection = server
+                        }
                     }
                     Button("Disconnect", role: .destructive) { plex.signOut() }
-                } else {
+                } else if !plex.usesDemoLibrary {
                     connectionForm
                 }
                 if let error = plex.signInError {

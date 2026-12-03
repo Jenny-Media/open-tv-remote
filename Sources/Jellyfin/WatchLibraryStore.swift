@@ -61,8 +61,10 @@ final class WatchLibraryStore {
 
     var isEnabled: Bool {
         didSet {
-            if provider == .jellyfin { CloudSettings.set(isEnabled, forKey: Keys.enabled) }
-            else { UserDefaults.standard.set(isEnabled, forKey: Keys.plexEnabled) }
+            if !usesDemoLibrary {
+                if provider == .jellyfin { CloudSettings.set(isEnabled, forKey: Keys.enabled) }
+                else { UserDefaults.standard.set(isEnabled, forKey: Keys.plexEnabled) }
+            }
             if !isEnabled {
                 cancelSignIn()
                 cancelPlayback()
@@ -90,7 +92,16 @@ final class WatchLibraryStore {
     @ObservationIgnored private var latestSessionRefresh: ContinuousClock.Instant?
     private(set) var playStatus: PlayStatus = .idle
     private(set) var playbackFeedbackTarget: String?
-    private var plexPlaybackHandoff: PlexPlaybackHandoff?
+    @ObservationIgnored private var confirmedFeedbackPlayer: String?
+    private struct PlexConfirmation {
+        let queueID: Int
+        let time: ContinuousClock.Instant
+        let matchesItem: (WatchItem) -> Bool
+    }
+
+    private var plexConfirmations: [String: PlexConfirmation] = [:]
+    private var plexPlayback: (player: String, snapshot: PlexPlaybackSnapshot?)?
+    @ObservationIgnored private var latestPlexRead: ContinuousClock.Instant?
     private var attempt: Task<Void, Never>?
     typealias Launch = @MainActor (TVAppLaunch) -> Bool
     @ObservationIgnored private var launchID: UUID?
@@ -109,6 +120,7 @@ final class WatchLibraryStore {
     private(set) var resumeError: String?
     private(set) var credentialRevision = 0
     @ObservationIgnored var onPlaybackRequest: (() -> Void)?
+    @ObservationIgnored var onPlaybackStarted: (() -> Void)?
 
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var pending: URL?
@@ -145,6 +157,14 @@ final class WatchLibraryStore {
 
     var isReady: Bool { isEnabled && api?.token != nil }
 
+    var usesDemoLibrary: Bool {
+        #if DEBUG
+        layoutFixture != nil
+        #else
+        false
+        #endif
+    }
+
     var api: (any WatchLibraryAPI)? {
         guard let server else { return nil }
         #if DEBUG
@@ -162,7 +182,7 @@ final class WatchLibraryStore {
 
     /// Sweep the local subnet for the provider's public server identity.
     func scan() {
-        guard !isScanning else { return }
+        guard !usesDemoLibrary, !isScanning else { return }
         isScanning = true
         found = []
         Task {
@@ -202,7 +222,7 @@ final class WatchLibraryStore {
     // MARK: Signing in
 
     func connectPlex(to url: URL, token: String, updating existing: Server? = nil) {
-        guard provider == .plex, let url = PlexAPI.localURL(url.absoluteString), !token.isEmpty else { return }
+        guard !usesDemoLibrary, provider == .plex, let url = PlexAPI.localURL(url.absoluteString), !token.isEmpty else { return }
         if let existing, existing != server { return }
         cancelSignIn()
         let previousServer = server
@@ -288,6 +308,7 @@ final class WatchLibraryStore {
 
     /// Starts Quick Connect: the user approves our code from a Jellyfin app they're already signed in to.
     func signIn(to url: URL) {
+        guard !usesDemoLibrary else { return }
         cancelSignIn()
         pending = url
         signInError = nil
@@ -319,6 +340,7 @@ final class WatchLibraryStore {
     }
 
     func signIn(to url: URL, username: String, password: String) {
+        guard !usesDemoLibrary else { return }
         signInError = nil
         signInTask?.cancel()
         signInTask = Task {
@@ -357,13 +379,11 @@ final class WatchLibraryStore {
     }
 
     func signOut() {
-        #if DEBUG
-        if layoutFixture != nil {
+        if usesDemoLibrary {
             cancelSignIn()
             server = nil
             return
         }
-        #endif
         if provider == .plex {
             cancelSignIn()
             if let connection = plexConnection, !connection.server.userName.isEmpty {
@@ -389,7 +409,9 @@ final class WatchLibraryStore {
     private func clearContents() {
         sessions = []
         latestSessionRefresh = nil
-        plexPlaybackHandoff = nil
+        plexConfirmations = [:]
+        plexPlayback = nil
+        latestPlexRead = nil
         resume = []
         libraries = []
         homeError = nil
@@ -426,17 +448,23 @@ final class WatchLibraryStore {
 
     // MARK: Playing on the TV
 
-    func pollWatchSessions() async {
+    func pollWatchSessions(selectedPlexPlayer: @escaping @MainActor () -> String?) async {
         watchSessionPollers += 1
         watchSessionsCurrent = false
         defer {
             watchSessionPollers -= 1
-            if watchSessionPollers == 0 { watchSessionsCurrent = false }
+            if watchSessionPollers == 0 {
+                watchSessionsCurrent = false
+                plexPlayback = nil
+            }
         }
         while !Task.isCancelled {
             let refreshed = await refreshSessions()
             guard !Task.isCancelled else { return }
             watchSessionsCurrent = refreshed
+            if refreshed, let player = selectedPlexPlayer() {
+                await refreshPlexPlayback(on: player) { selectedPlexPlayer() == player }
+            }
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
         }
     }
@@ -450,12 +478,7 @@ final class WatchLibraryStore {
         if let latestSessionRefresh, started < latestSessionRefresh { return true }
         latestSessionRefresh = started
         sessions = fresh
-        if let handoff = plexPlaybackHandoff, started >= handoff.confirmedAt,
-           let listed = fresh.first(where: { $0.id == handoff.player.id }),
-           handoff.accepts(listed, at: .now) {
-            plexPlaybackHandoff = nil
-            if case .sent = playStatus { clearStatus() }
-        }
+        finishPlexFeedbackWithCurrentMetadata()
         selectedTargets.observe(fresh, server: server.id, user: server.userID)
         return true
     }
@@ -471,8 +494,52 @@ final class WatchLibraryStore {
     }
 
     func playbackSession(for tv: TVDevice?) -> WatchPlayer? {
-        guard let session = target(for: tv), session.id != plexPlaybackHandoff?.player.id else { return nil }
-        return session
+        guard let listed = target(for: tv) else { return nil }
+        guard provider == .plex else { return listed }
+        guard let plexPlayback, plexPlayback.player == listed.id else { return nil }
+        return resolvePlexPlayback(listed, using: plexPlayback.snapshot)
+    }
+
+    func refreshPlexPlayback(on player: String, isSelected: @MainActor () -> Bool) async {
+        guard let api = api as? any WatchQueuePlaybackAPI else { return }
+        let revision = credentialRevision
+        let watchedServer = server
+        let started = ContinuousClock.now
+        let snapshot = try? await api.videoPlayback(on: player)
+        guard !Task.isCancelled, isSelected(), server == watchedServer, credentialRevision == revision else { return }
+        updatePlexPlayback(on: player, snapshot: snapshot, started: started)
+    }
+
+    private func resolvePlexPlayback(_ listed: WatchPlayer, using snapshot: PlexPlaybackSnapshot?) -> WatchPlayer? {
+        let confirmation = plexConfirmations[listed.id]
+        // Older receivers can omit timeline metadata. A server offset is never used for a Plex seek.
+        guard let snapshot else {
+            guard confirmation == nil, let state = listed.playState else { return nil }
+            return listed.withPlayState(.init(positionTicks: nil, isPaused: state.isPaused))
+        }
+        if snapshot.itemID == nil, let paused = snapshot.state.isPaused, confirmation == nil {
+            return listed.withPlayState(.init(positionTicks: nil, isPaused: paused))
+        }
+        return snapshot.playbackSession(listed, confirmedQueue: confirmation?.queueID,
+                                        matchesRequestedItem: confirmation?.matchesItem ?? { _ in false })
+    }
+
+    private func updatePlexPlayback(on player: String, snapshot: PlexPlaybackSnapshot?, started: ContinuousClock.Instant) {
+        if let confirmation = plexConfirmations[player], started < confirmation.time { return }
+        if let latestPlexRead, started < latestPlexRead { return }
+        latestPlexRead = started
+        plexPlayback = (player, snapshot)
+        finishPlexFeedbackWithCurrentMetadata()
+    }
+
+    private func finishPlexFeedbackWithCurrentMetadata() {
+        guard case .sent = playStatus,
+              let plexPlayback, let snapshot = plexPlayback.snapshot,
+              plexPlayback.player == confirmedFeedbackPlayer,
+              let confirmation = plexConfirmations[plexPlayback.player], snapshot.queueID == confirmation.queueID,
+              let listed = sessions.first(where: { $0.id == plexPlayback.player }),
+              resolvePlexPlayback(listed, using: snapshot) != nil else { return }
+        clearStatus()
     }
 
     func choose(_ session: WatchPlayer?, for tv: TVDevice?) {
@@ -482,6 +549,7 @@ final class WatchLibraryStore {
         }
         guard selectedTargets[server.id, server.userID, tv?.id] != choice else { return }
         cancelPlayback()
+        plexPlayback = nil
         selectedTargets[server.id, server.userID, tv?.id] = choice
     }
 
@@ -708,9 +776,12 @@ final class WatchLibraryStore {
         while ContinuousClock.now < deadline, !Task.isCancelled {
             if let snapshot = try? await api.confirmedPlayback(queueID: queueID, on: player.id) {
                 guard !Task.isCancelled else { return }
-                plexPlaybackHandoff = PlexPlaybackHandoff(player: player, snapshot: snapshot, confirmedAt: .now,
-                                                          matchesRequestedItem: playing)
-                await didStartPlayback(name, shuffled: shuffled, waitingForMetadata: true)
+                let confirmedAt = ContinuousClock.now
+                plexConfirmations[player.id] = PlexConfirmation(queueID: queueID, time: confirmedAt, matchesItem: playing)
+                if plexPlayback?.player == player.id {
+                    updatePlexPlayback(on: player.id, snapshot: snapshot, started: confirmedAt)
+                }
+                await didStartPlayback(name, shuffled: shuffled, confirmedPlayer: player.id)
                 return
             }
             if ContinuousClock.now >= deadline { break }
@@ -720,16 +791,13 @@ final class WatchLibraryStore {
         playStatus = .failed(PlexAPI.Failure.deliveryUnknown.localizedDescription)
     }
 
-    private func didStartPlayback(_ name: String, shuffled: Bool,
-                                  waitingForMetadata: Bool = false) async {
+    private func didStartPlayback(_ name: String, shuffled: Bool, confirmedPlayer: String? = nil) async {
         launchID = nil
-        if waitingForMetadata {
-            playStatus = .sent(name, shuffled: shuffled)
-            await refreshSessions()
-        } else {
-            clearStatus()
-        }
-        let acknowledgmentWindow: Duration = waitingForMetadata ? .seconds(10) : .seconds(5)
+        onPlaybackStarted?()
+        confirmedFeedbackPlayer = confirmedPlayer
+        playStatus = .sent(name, shuffled: shuffled)
+        if confirmedPlayer != nil { await refreshSessions() }
+        let acknowledgmentWindow: Duration = confirmedPlayer == nil ? .seconds(3) : .seconds(10)
         do { try await Task.sleep(for: acknowledgmentWindow) } catch { return }
         if case .sent = playStatus { clearStatus() }
         await refreshHome()
@@ -796,40 +864,60 @@ final class WatchLibraryStore {
         }
     }
 
-    func send(_ command: WatchPlaybackControl, to presented: WatchPlayer, seekBy seconds: Int64? = nil) {
-        guard let api else { return }
-        let session: WatchPlayer
-        if provider == .plex {
-            guard presented.id != plexPlaybackHandoff?.player.id,
-                  let current = sessions.first(where: { $0.id == presented.id }),
-                  current.nowPlaying?.id == presented.nowPlaying?.id else { return }
-            session = current
-        } else {
-            session = presented
-        }
-        if provider == .plex, command == .seek, session.playState?.positionTicks == nil { return }
+    func send(_ command: WatchPlaybackControl, to presented: WatchPlayer, seekBy seconds: Int64? = nil,
+              isSelected: @escaping @MainActor () -> Bool) {
+        guard let api, isSelected() else { return }
+        let revision = credentialRevision
         let replacesPlexPlayback = provider == .plex && (command == .stop || command == .playPause)
         if replacesPlexPlayback { cancelPlayback() }
         let task = Task {
+            var session = presented
+            if let plex = api as? any WatchQueuePlaybackAPI, provider == .plex {
+                let started = ContinuousClock.now
+                let snapshot = try? await plex.videoPlayback(on: presented.id)
+                guard !Task.isCancelled, isSelected(), revision == credentialRevision,
+                      let current = sessions.first(where: { $0.id == presented.id }),
+                      let player = resolvePlexPlayback(current, using: snapshot),
+                      player.nowPlaying?.id == presented.nowPlaying?.id else { return }
+                if let confirmation = plexConfirmations[presented.id], started < confirmation.time { return }
+                session = player
+                if plexPlayback?.player == presented.id {
+                    updatePlexPlayback(on: presented.id, snapshot: snapshot, started: started)
+                }
+            }
             var ticks: Int64?
             if let seconds {
+                if provider == .plex, session.playState?.positionTicks == nil { return }
                 let position = session.playState?.positionTicks ?? 0
-                ticks = max(0, position + seconds * .ticksPerSecond)
+                let (offset, overflow) = position.addingReportingOverflow(seconds * .ticksPerSecond)
+                ticks = overflow ? (seconds > 0 ? Int64.max : 0) : max(0, offset)
             }
             try? await api.send(command, to: session, seekTicks: ticks)
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            await refreshSessions()
+            if let plex = api as? any WatchQueuePlaybackAPI, provider == .plex, isSelected() {
+                let started = ContinuousClock.now
+                async let refreshed = try? plex.videoPlayback(on: presented.id)
+                await refreshSessions()
+                let snapshot = await refreshed
+                guard !Task.isCancelled, isSelected(), revision == credentialRevision,
+                      plexPlayback?.player == presented.id else { return }
+                updatePlexPlayback(on: presented.id, snapshot: snapshot, started: started)
+            } else {
+                await refreshSessions()
+            }
         }
         if replacesPlexPlayback { attempt = task }
     }
 
     func clearStatus() {
+        confirmedFeedbackPlayer = nil
         playbackFeedbackTarget = nil
         playStatus = .idle
     }
 
     /// Picks up settings changed on the user's other devices.
     func settingsChanged(_ keys: [String]) {
+        guard !usesDemoLibrary else { return }
         if keys.contains(Keys.enabled) { isEnabled = UserDefaults.standard.bool(forKey: Keys.enabled) }
         if keys.contains(Keys.pinsKey) { allPins = Keys.loadPins() }
         if keys.contains(Keys.server) {

@@ -4,7 +4,7 @@ import Foundation
 /// An offline library for exercising the same browser and playback paths as a connected server.
 actor WatchLayoutFixture: WatchQueuePlaybackAPI {
     enum Scenario: String {
-        case plexIdle, delayedPlayback, veryDelayedPlayback, plexTargetChanges, staleSession
+        case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
     }
 
     let token: String? = "demo"
@@ -15,6 +15,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
     private var playbackVisibleAt: ContinuousClock.Instant?
     private var previousEpisode: Int?
     private var otherPlexPlayerIsPlaying = false
+    private var otherEpisode = 1
     private var libraryReads = 0
     private var sessionReads = 0
 
@@ -60,7 +61,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
         if scenario == .staleSession {
             guard provider == .plex else { return [] }
             sessionReads += 1
-            if sessionReads == 2 {
+            if sessionReads > 1 && !paused {
                 try await Task.sleep(for: .seconds(3))
                 paused = true
             }
@@ -72,11 +73,12 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
                             nowPlaying: item, playState: item.map { _ in
                                 .init(positionTicks: 42 * .ticksPerSecond, isPaused: paused)
                             })]
-        if provider == .plex && scenario == .plexTargetChanges {
+        if provider == .plex && (scenario == .plexTargetChanges || scenario == .switchPlayers) {
+            let otherIsPlaying = otherPlexPlayerIsPlaying || scenario == .switchPlayers
             players.append(WatchPlayer(id: "demo-plex-other", deviceID: "plex-other", deviceName: "Other Plex Player",
                                        client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
-                                       nowPlaying: otherPlexPlayerIsPlaying ? episode(2) : nil,
-                                       playState: otherPlexPlayerIsPlaying ? .init(positionTicks: 0, isPaused: false) : nil))
+                                       nowPlaying: otherIsPlaying ? episode(scenario == .switchPlayers ? otherEpisode : 2) : nil,
+                                       playState: otherIsPlaying ? .init(positionTicks: 0, isPaused: false) : nil))
         }
         return players
     }
@@ -90,9 +92,18 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
             }
             throw PlexAPI.Failure.status(503)
         }
+        if provider == .plex, scenario == .switchPlayers, session == "demo-plex-other" {
+            otherEpisode = items.first == "episode-2" ? 2 : 1
+            return .plexQueue(2)
+        }
         previousEpisode = current
         current = items.first == "episode-2" ? 2 : 1
-        paused = false
+        paused = provider == .plex && scenario == .pausedReplay
+        if provider == .plex, scenario == .switchPlayers {
+            playbackVisibleAt = ContinuousClock.now + .seconds(35)
+            return .plexQueue(1)
+        }
+        if paused { return .plexQueue(1) }
         if provider == .plex, scenario == .delayedPlayback || scenario == .veryDelayedPlayback {
             playbackVisibleAt = ContinuousClock.now + .seconds(scenario == .delayedPlayback ? 4 : 16)
             return .plexQueue(1)
@@ -100,9 +111,15 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI {
         return .sent
     }
 
-    func confirmedPlayback(queueID: Int, on session: String) async throws -> PlexPlaybackSnapshot? {
-        guard queueID == 1, let current else { return nil }
-        return PlexPlaybackSnapshot(itemID: episode(current).id, positionTicks: 42 * .ticksPerSecond)
+    func videoPlayback(on session: String) async throws -> PlexPlaybackSnapshot? {
+        if session == "demo-plex-other" {
+            let number = scenario == .switchPlayers ? otherEpisode : otherPlexPlayerIsPlaying ? 2 : nil
+            return PlexPlaybackSnapshot(queueID: 2, itemID: number.map { episode($0).id },
+                                        state: number == nil ? .stopped : .playing, positionTicks: 0)
+        }
+        return PlexPlaybackSnapshot(queueID: 1, itemID: current.map { episode($0).id },
+                                    state: current == nil ? .stopped : paused ? .paused : .playing,
+                                    positionTicks: (scenario == .pausedReplay && paused ? 2 : 42) * .ticksPerSecond)
     }
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws {

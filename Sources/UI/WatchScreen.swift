@@ -8,19 +8,20 @@ extension EnvironmentValues {
 extension AppModel {
     var watchLibraries: [WatchLibraryStore] { [jellyfin, plex].filter(\.isReady) }
 
-    var watchPlayingLibraries: [WatchLibraryStore] {
-        watchLibraries.filter { $0.playbackSession(for: current)?.nowPlaying != nil }
+    var watchPlaybackLibrary: WatchLibraryStore? {
+        let libraries = watchLibraries
+        let playing = libraries.filter { $0.target(for: current)?.nowPlaying != nil }
+        return libraries.first { $0.provider == watchPlaybackProvider }
+            ?? playing.first { $0.provider == preferredWatchPlaybackProvider }
+            ?? playing.first
+            ?? libraries.first { $0.provider == preferredWatchPlaybackProvider }
+            ?? libraries.first
     }
 
-    func watchPlaybackLibrary(preferred: WatchProvider, includeFeedback: Bool = true) -> WatchLibraryStore? {
-        let libraries = watchLibraries
-        if includeFeedback, let responding = libraries.first(where: { $0.playStatus.showsFeedback }) { return responding }
-        let playing = watchPlayingLibraries
-        return playing.first { $0.provider == watchPlaybackProvider }
-            ?? playing.first { $0.provider == preferred }
-            ?? playing.first
-            ?? libraries.first { $0.provider == preferred }
-            ?? libraries.first
+    func selectWatchPlayback(_ library: WatchLibraryStore, player: WatchPlayer?) {
+        for other in watchLibraries where other !== library { other.cancelPlayback() }
+        library.choose(player, for: current)
+        watchPlaybackProvider = library.provider
     }
 }
 
@@ -30,14 +31,27 @@ struct WatchScreen: View {
     @Environment(\.watchPath) private var watchPath
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @AppStorage(WatchScreen.providerKey) private var provider = WatchProvider.jellyfin
-    static let providerKey = "watch.browseProvider"
+    @AppStorage(WatchProvider.browsePreferenceKey) private var provider = WatchProvider.jellyfin
 
     var isActive = true
     var playbackInRemotePane = false
+    var inCompanionPane = false
     var openApps: (() -> Void)?
 
+    private struct PlexPoll: Equatable {
+        let playerID: String
+        let revision: Int
+        let tvID: String?
+    }
+
+    private var plexPoll: PlexPoll? {
+        guard isActive, scenePhase == .active, model.watchPlaybackLibrary?.provider == .plex,
+              let player = model.plex.target(for: model.current) else { return nil }
+        return PlexPoll(playerID: player.id, revision: model.plex.credentialRevision, tvID: model.currentID)
+    }
+
     var body: some View {
+        let poll = plexPoll
         GeometryReader { geometry in
             let width = geometry.size.width
             let split = !playbackInRemotePane && !dynamicTypeSize.isAccessibilitySize
@@ -45,13 +59,8 @@ struct WatchScreen: View {
             let layout = split ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 browser
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if !split {
-                        WatchPlaybackDock(placement: .feedback)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .environment(\.watchBrowserIsActive, isActive)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .environment(\.watchBrowserIsActive, isActive)
                 if !playbackInRemotePane {
                     if split {
                         ScrollView { WatchPlaybackDock(placement: .sidebar) }
@@ -75,6 +84,11 @@ struct WatchScreen: View {
                 }
             }
         }
+        .task(id: poll) {
+            if let poll, !Task.isCancelled {
+                await model.plex.refreshPlexPlayback(on: poll.playerID) { plexPoll == poll }
+            }
+        }
     }
 
     private var browser: some View {
@@ -86,13 +100,25 @@ struct WatchScreen: View {
                 .accessibilityHidden(!routes.isEmpty)
             ForEach(routes.indices, id: \.self) { index in
                 let isCurrent = index == routes.count - 1
-                WatchLibraryPage(route: routes[index]) { watchPath.wrappedValue.removeLast() }
+                WatchLibraryPage(route: routes[index], isCurrent: isCurrent, goBack: goBack)
                     .id(routes[index])
                     .opacity(isCurrent ? 1 : 0)
                     .allowsHitTesting(isCurrent)
                     .accessibilityHidden(!isCurrent)
             }
         }
+        .accessibilityAction(.escape, goBack)
+        #if os(iOS)
+        .overlay(alignment: .leading) {
+            if inCompanionPane && !routes.isEmpty {
+                WatchBackSwipeZone(goBack: goBack)
+            }
+        }
+        #endif
+    }
+
+    private func goBack() {
+        if !watchPath.wrappedValue.isEmpty { watchPath.wrappedValue.removeLast() }
     }
 
     private var home: some View {
@@ -166,8 +192,28 @@ struct WatchScreen: View {
     }
 }
 
+#if os(iOS)
+struct WatchBackSwipeZone: View {
+    @Environment(\.layoutDirection) private var layoutDirection
+    let goBack: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 24)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 18).onEnded { drag in
+                let horizontal = layoutDirection == .leftToRight ? drag.translation.width : -drag.translation.width
+                if horizontal > 50 && horizontal > abs(drag.translation.height) { goBack() }
+            })
+            .padding(.vertical, 48)
+            .accessibilityHidden(true)
+    }
+}
+#endif
+
 /// The browser can push a grid or show while the playback view continues to get updates.
 private struct WatchLibraryRefresh: View {
+    @Environment(AppModel.self) private var model
     let library: WatchLibraryStore
 
     private struct LoadID: Equatable {
@@ -182,7 +228,10 @@ private struct WatchLibraryRefresh: View {
                 await library.refreshHome()
             }
             .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
-                await library.pollWatchSessions()
+                await library.pollWatchSessions {
+                    guard library.provider == .plex, model.watchPlaybackLibrary === library else { return nil }
+                    return library.target(for: model.current)?.id
+                }
             }
     }
 }
