@@ -40,14 +40,16 @@ struct WatchScreen: View {
 
     private struct PlexPoll: Equatable {
         let playerID: String
-        let revision: Int
+        let credentialRevision: Int
+        let selectionRevision: Int
         let tvID: String?
     }
 
     private var plexPoll: PlexPoll? {
         guard isActive, scenePhase == .active, model.watchPlaybackLibrary?.provider == .plex,
               let player = model.plex.target(for: model.current) else { return nil }
-        return PlexPoll(playerID: player.id, revision: model.plex.credentialRevision, tvID: model.currentID)
+        return PlexPoll(playerID: player.id, credentialRevision: model.plex.credentialRevision,
+                        selectionRevision: model.plex.plexSelectionRevision, tvID: model.currentID)
     }
 
     var body: some View {

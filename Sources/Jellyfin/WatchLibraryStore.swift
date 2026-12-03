@@ -101,6 +101,7 @@ final class WatchLibraryStore {
 
     private var plexConfirmations: [String: PlexConfirmation] = [:]
     private var plexPlayback: (player: String, snapshot: PlexPlaybackSnapshot?)?
+    private(set) var plexSelectionRevision = 0
     @ObservationIgnored private var latestPlexRead: ContinuousClock.Instant?
     private var attempt: Task<Void, Never>?
     typealias Launch = @MainActor (TVAppLaunch) -> Bool
@@ -410,8 +411,7 @@ final class WatchLibraryStore {
         sessions = []
         latestSessionRefresh = nil
         plexConfirmations = [:]
-        plexPlayback = nil
-        latestPlexRead = nil
+        invalidatePlexPlayback()
         resume = []
         libraries = []
         homeError = nil
@@ -478,7 +478,7 @@ final class WatchLibraryStore {
         if let latestSessionRefresh, started < latestSessionRefresh { return true }
         latestSessionRefresh = started
         sessions = fresh
-        finishPlexFeedbackWithCurrentMetadata()
+        reconcilePlexConfirmation()
         selectedTargets.observe(fresh, server: server.id, user: server.userID)
         return true
     }
@@ -503,10 +503,12 @@ final class WatchLibraryStore {
     func refreshPlexPlayback(on player: String, isSelected: @MainActor () -> Bool) async {
         guard let api = api as? any WatchQueuePlaybackAPI else { return }
         let revision = credentialRevision
+        let selection = plexSelectionRevision
         let watchedServer = server
         let started = ContinuousClock.now
         let snapshot = try? await api.videoPlayback(on: player)
-        guard !Task.isCancelled, isSelected(), server == watchedServer, credentialRevision == revision else { return }
+        guard !Task.isCancelled, isSelected(), server == watchedServer, credentialRevision == revision,
+              plexSelectionRevision == selection else { return }
         updatePlexPlayback(on: player, snapshot: snapshot, started: started)
     }
 
@@ -524,22 +526,29 @@ final class WatchLibraryStore {
                                         matchesRequestedItem: confirmation?.matchesItem ?? { _ in false })
     }
 
-    private func updatePlexPlayback(on player: String, snapshot: PlexPlaybackSnapshot?, started: ContinuousClock.Instant) {
-        if let confirmation = plexConfirmations[player], started < confirmation.time { return }
-        if let latestPlexRead, started < latestPlexRead { return }
+    @discardableResult
+    private func updatePlexPlayback(on player: String, snapshot: PlexPlaybackSnapshot?, started: ContinuousClock.Instant) -> Bool {
+        if let confirmation = plexConfirmations[player], started < confirmation.time { return false }
+        if let latestPlexRead, started < latestPlexRead { return false }
         latestPlexRead = started
         plexPlayback = (player, snapshot)
-        finishPlexFeedbackWithCurrentMetadata()
+        reconcilePlexConfirmation()
+        return true
     }
 
-    private func finishPlexFeedbackWithCurrentMetadata() {
-        guard case .sent = playStatus,
-              let plexPlayback, let snapshot = plexPlayback.snapshot,
-              plexPlayback.player == confirmedFeedbackPlayer,
-              let confirmation = plexConfirmations[plexPlayback.player], snapshot.queueID == confirmation.queueID,
-              let listed = sessions.first(where: { $0.id == plexPlayback.player }),
+    private func reconcilePlexConfirmation() {
+        guard let (player, snapshot) = plexPlayback, let snapshot,
+              let confirmation = plexConfirmations[player], snapshot.queueID == confirmation.queueID,
+              let listed = sessions.first(where: { $0.id == player }),
               resolvePlexPlayback(listed, using: snapshot) != nil else { return }
-        clearStatus()
+        plexConfirmations.removeValue(forKey: player)
+        if case .sent = playStatus, player == confirmedFeedbackPlayer { clearStatus() }
+    }
+
+    func invalidatePlexPlayback() {
+        plexSelectionRevision += 1
+        plexPlayback = nil
+        latestPlexRead = nil
     }
 
     func choose(_ session: WatchPlayer?, for tv: TVDevice?) {
@@ -549,7 +558,7 @@ final class WatchLibraryStore {
         }
         guard selectedTargets[server.id, server.userID, tv?.id] != choice else { return }
         cancelPlayback()
-        plexPlayback = nil
+        if provider == .plex { invalidatePlexPlayback() }
         selectedTargets[server.id, server.userID, tv?.id] = choice
     }
 
@@ -796,7 +805,10 @@ final class WatchLibraryStore {
         onPlaybackStarted?()
         confirmedFeedbackPlayer = confirmedPlayer
         playStatus = .sent(name, shuffled: shuffled)
-        if confirmedPlayer != nil { await refreshSessions() }
+        if let confirmedPlayer {
+            if plexConfirmations[confirmedPlayer] == nil { clearStatus() }
+            await refreshSessions()
+        }
         let acknowledgmentWindow: Duration = confirmedPlayer == nil ? .seconds(3) : .seconds(10)
         do { try await Task.sleep(for: acknowledgmentWindow) } catch { return }
         if case .sent = playStatus { clearStatus() }
@@ -868,6 +880,7 @@ final class WatchLibraryStore {
               isSelected: @escaping @MainActor () -> Bool) {
         guard let api, isSelected() else { return }
         let revision = credentialRevision
+        let selection = plexSelectionRevision
         let replacesPlexPlayback = provider == .plex && (command == .stop || command == .playPause)
         if replacesPlexPlayback { cancelPlayback() }
         let task = Task {
@@ -875,14 +888,17 @@ final class WatchLibraryStore {
             if let plex = api as? any WatchQueuePlaybackAPI, provider == .plex {
                 let started = ContinuousClock.now
                 let snapshot = try? await plex.videoPlayback(on: presented.id)
-                guard !Task.isCancelled, isSelected(), revision == credentialRevision,
+                guard !Task.isCancelled, isSelected(), revision == credentialRevision, selection == plexSelectionRevision,
                       let current = sessions.first(where: { $0.id == presented.id }),
                       let player = resolvePlexPlayback(current, using: snapshot),
-                      player.nowPlaying?.id == presented.nowPlaying?.id else { return }
-                if let confirmation = plexConfirmations[presented.id], started < confirmation.time { return }
-                session = player
-                if plexPlayback?.player == presented.id {
-                    updatePlexPlayback(on: presented.id, snapshot: snapshot, started: started)
+                      player.nowPlaying?.id == presented.nowPlaying?.id,
+                      updatePlexPlayback(on: presented.id, snapshot: snapshot, started: started) else { return }
+                if command == .playPause {
+                    // Plex derives the command from the presented state. A fresh read can make it redundant.
+                    let wantsPaused = presented.playState?.isPaused != true
+                    guard player.playState?.isPaused != wantsPaused else { return }
+                } else {
+                    session = player
                 }
             }
             var ticks: Int64?
@@ -899,7 +915,7 @@ final class WatchLibraryStore {
                 async let refreshed = try? plex.videoPlayback(on: presented.id)
                 await refreshSessions()
                 let snapshot = await refreshed
-                guard !Task.isCancelled, isSelected(), revision == credentialRevision,
+                guard !Task.isCancelled, isSelected(), revision == credentialRevision, selection == plexSelectionRevision,
                       plexPlayback?.player == presented.id else { return }
                 updatePlexPlayback(on: presented.id, snapshot: snapshot, started: started)
             } else {

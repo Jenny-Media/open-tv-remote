@@ -36,6 +36,7 @@ typealias AndroidTVDriver = DemoDriver
     private(set) var deviceChanges: [TVDeviceChanges] = []
     func reconcileTVs(_ changes: TVDeviceChanges) { deviceChanges.append(changes) }
     func cancelPlayback() {}
+    func invalidatePlexPlayback() {}
 }
 
 enum Haptics {

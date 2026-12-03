@@ -12,6 +12,7 @@ final class AppModel: TVDriverDelegate {
                 directLaunchID = nil
                 jellyfin.cancelPlayback()
                 plex.cancelPlayback()
+                plex.invalidatePlexPlayback()
             }
         }
     }
@@ -90,7 +91,11 @@ final class AppModel: TVDriverDelegate {
     let plex = WatchLibraryStore(provider: .plex)
     let preferredWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
         .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
-    var watchPlaybackProvider: WatchProvider?
+    var watchPlaybackProvider: WatchProvider? {
+        didSet {
+            if watchPlaybackProvider != oldValue { plex.invalidatePlexPlayback() }
+        }
+    }
 
     private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
         jellyfin.reconcileTVs(changes)

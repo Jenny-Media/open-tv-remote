@@ -297,8 +297,9 @@ private struct Pager: View {
         .onAppear { page = stored }
         .onChange(of: page) { _, new in if let new { stored = new } }
         .onChange(of: stored) { _, new in if page != new { page = new } }
-        .onChange(of: isBook, initial: true) { _, book in
+        .onChange(of: isBook, initial: true) { wasBook, book in
             if book { bookPage = stored == 1 ? .watch : .remote }
+            else if wasBook { page = bookPage.returnTab }
         }
         #if os(iOS)
         .onChange(of: model.remoteControlMode) { _, _ in hidesNativeKeyboard = false }

@@ -5,6 +5,14 @@ enum BookCompanionPage {
     case watch
     case apps(returnToWatch: Bool)
 
+    var returnTab: Int {
+        switch self {
+        case .remote: 0
+        case .watch: 1
+        case .apps(let returnToWatch): returnToWatch ? 1 : 0
+        }
+    }
+
     mutating func showApps() {
         switch self {
         case .remote: self = .apps(returnToWatch: false)

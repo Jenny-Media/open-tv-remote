@@ -175,6 +175,26 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(play.isEnabled)
     }
 
+    func testPlexKeepsBasicControlsAfterAdvancingWithoutAnEpisodeID() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "plex", scenario: "itemlessTimeline")
+        button(containing: "Northbound", inside: element("watchLibraryGrid")).tap()
+        let first = button(containing: "Low Tide", inside: element("watchEpisodeList"))
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+
+        element("watchOpenPlaybackControls").tap()
+        let panel = element("watchNowPlayingPanel")
+        let next = panel.buttons["Next episode"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 8))
+        XCTAssertTrue(panel.buttons["Pause"].isEnabled)
+        let seek = panel.buttons["Forward 30 seconds"]
+        XCTAssertTrue(seek.exists)
+        XCTAssertFalse(seek.isEnabled)
+    }
+
     func testBookDoesNotRestoreTheFirstPlayersStaleControls() throws {
         try requirePlacement("book")
         openLibrary(provider: "plex", scenario: "switchPlayers")
