@@ -121,6 +121,9 @@ struct PlexPlayback {
 
     func permits(_ presented: Controls, checked: PlexPlaybackRead) -> Bool {
         guard let fresh = checked.activeSnapshot, let current = controls(on: presented.playerID) else { return false }
+        // A sparse poll may update the display while a conflicting command check is in flight.
+        if let knownQueueID, let queueID = fresh.queueID, knownQueueID != queueID { return false }
+        if let knownItemID, let itemID = fresh.itemID, knownItemID != itemID { return false }
         return current.generation == presented.generation &&
             presented.matches(fresh) && presented.matches(current.snapshot) && !fresh.conflicts(with: current.snapshot)
     }

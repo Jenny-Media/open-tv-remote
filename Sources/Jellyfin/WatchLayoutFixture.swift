@@ -5,7 +5,7 @@ import Foundation
 actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
-        case itemlessTimeline, itemlessAdvanceBeforeListing
+        case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
     }
 
     let token: String? = "demo"
@@ -60,6 +60,9 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     func episodes(user: String, series: String, season: String) async throws -> [WatchItem] { [episode(1), episode(2)] }
 
     func sessions(user: String) async throws -> [WatchPlayer] {
+        if provider == .plex, scenario == .slowPlexListingAfterPause, paused {
+            try await Task.sleep(for: .seconds(12))
+        }
         if scenario == .staleSession {
             guard provider == .plex else { return [] }
             sessionReads += 1

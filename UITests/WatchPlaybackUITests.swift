@@ -177,6 +177,20 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(play.isEnabled)
     }
 
+    func testPlexCanResumeWhileTheSessionListingIsSlow() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "plex", scenario: "slowPlexListingAfterPause")
+        let pause = app.buttons["Pause"].firstMatch
+        XCTAssertTrue(pause.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        pause.tap()
+
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertTrue(play.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+    }
+
     func testPlexKeepsBasicControlsAfterAdvancingWithoutAnEpisodeID() throws {
         try requirePlacement("compact")
         openLibrary(provider: "plex", scenario: "itemlessTimeline")

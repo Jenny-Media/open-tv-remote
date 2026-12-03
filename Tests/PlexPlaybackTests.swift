@@ -35,6 +35,26 @@ struct PlexPlaybackTests {
         #expect(playback.command(.stop, seekBy: nil, for: generic, checked: sparse) == .stop)
     }
 
+    @Test(arguments: [false, true])
+    func genericControlsRejectReplacementIdentityFromAnOlderRead(changesQueue: Bool) throws {
+        var playback = PlexPlayback()
+        playback.observe(active(), on: player, started: now)
+        let sparse = active(nil, queue: changesQueue ? nil : 123)
+        playback.observe(sparse, on: player, started: now + .seconds(1))
+        let presented = try #require(playback.controls(on: player))
+        let replacement = changesQueue ? active(queue: 456) : active("43")
+
+        // The later poll publishes first and leaves the button generic.
+        playback.observe(sparse, on: player, started: now + .seconds(3))
+        playback.observe(replacement, on: player, started: now + .seconds(2))
+        #expect(playback.command(.stop, seekBy: nil, for: presented, checked: replacement) == nil)
+        #expect(playback.command(.stop, seekBy: nil, for: presented, checked: sparse) == .stop)
+
+        playback.observe(replacement, on: player, started: now + .seconds(4))
+        let current = try #require(playback.controls(on: player))
+        #expect(playback.command(.stop, seekBy: nil, for: current, checked: replacement) == .stop)
+    }
+
     @Test(arguments: [PlexPlaybackRead.unavailable, .differentServer])
     func timeoutAndForeignPlaybackCannotRestoreOldControls(read: PlexPlaybackRead) throws {
         var playback = PlexPlayback()

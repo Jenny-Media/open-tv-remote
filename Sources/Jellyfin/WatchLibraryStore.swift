@@ -912,9 +912,10 @@ final class WatchLibraryStore {
             }
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
             guard isCurrent() else { return }
-            async let refresh: Void = refreshPlexPlayback(on: player, isSelected: isCurrent)
-            await refreshSessions()
-            await refresh
+            async let sessions = refreshSessions()
+            await refreshPlexPlayback(on: player, isSelected: isCurrent)
+            if plexTransport?.id == id { plexTransport = nil }
+            _ = await sessions
         }
         plexTransport = (id, task)
     }
