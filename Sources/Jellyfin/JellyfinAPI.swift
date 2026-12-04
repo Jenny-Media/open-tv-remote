@@ -3,6 +3,7 @@ import Foundation
 enum WatchProvider: String, CaseIterable {
     case jellyfin, plex
 
+    static let browsePreferenceKey = "watch.browseProvider"
     var name: String { self == .jellyfin ? "Jellyfin" : "Plex" }
 }
 
@@ -22,12 +23,21 @@ protocol WatchLibraryAPI: Sendable {
     func sessions(user: String) async throws -> [WatchPlayer]
     func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
               deadline: ContinuousClock.Instant?) async throws -> WatchPlayReceipt
+}
+
+protocol WatchSessionPlaybackAPI: WatchLibraryAPI {
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws
+}
+
+protocol WatchQueuePlaybackAPI: WatchLibraryAPI {
+    func videoPlayback(on session: String) async throws -> PlexPlaybackRead
+    func send(_ command: PlexTransportCommand, to player: String,
+              isCurrent: @escaping @MainActor @Sendable () -> Bool) async throws
 }
 
 /// A Jellyfin server on the local network: its HTTP API for browsing, signing in, and telling
 /// another Jellyfin client (like the app on the TV) what to play.
-struct JellyfinAPI: WatchLibraryAPI {
+struct JellyfinAPI: WatchSessionPlaybackAPI {
     let baseURL: URL
     let deviceID: String
     var token: String?
@@ -317,6 +327,7 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
         return remoteEndPoint == host || remoteEndPoint.hasSuffix(":\(host)")
     }
     var title: String { [deviceName, client].compactMap { $0 }.joined(separator: " · ") }
+    var displayName: String? { [deviceName, client].compactMap { $0 }.first { !$0.isEmpty } }
 }
 
 extension Int64 {

@@ -5,6 +5,14 @@ enum BookCompanionPage {
     case watch
     case apps(returnToWatch: Bool)
 
+    var returnTab: Int {
+        switch self {
+        case .remote: 0
+        case .watch: 1
+        case .apps(let returnToWatch): returnToWatch ? 1 : 0
+        }
+    }
+
     mutating func showApps() {
         switch self {
         case .remote: self = .apps(returnToWatch: false)
@@ -82,15 +90,15 @@ struct RemoteScreen: View {
                 model.remoteCommandsAvailable && allowsRemoteRepeat && (!requiresCurrentConnection || !model.isConnectionPaused)
         })
         .background(Theme.background.ignoresSafeArea())
-        .focusable()
+        .focusable(pageIsActive())
         .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(phases: [.down, .repeat, .up], action: handleHardwareKey)
         .onAppear {
             #if os(iOS)
-            if mode != .keyboard { focused = true }
+            focused = pageIsActive() && mode != .keyboard
             #else
-            focused = true
+            focused = pageIsActive()
             #endif
         }
         .onDisappear { model.typed = "" }
@@ -99,13 +107,21 @@ struct RemoteScreen: View {
             #if os(iOS)
             if oldMode == .keyboard {
                 tabletopDraftSendFailed = false
-                focused = true
+                focused = pageIsActive()
             } else if newMode == .keyboard {
                 focused = false
             }
             #endif
         }
         .onChange(of: focused) { _, _ in heldHardwareKeys.removeAll() }
+        .onChange(of: pageIsActive()) { _, active in
+            heldHardwareKeys.removeAll()
+            #if os(iOS)
+            focused = active && mode != .keyboard
+            #else
+            focused = active
+            #endif
+        }
         #if os(iOS)
         .onChange(of: model.state) { _, state in
             if state == .connecting && usesBufferedTabletopKeyboard { heldHardwareKeys.removeAll() }
@@ -237,20 +253,26 @@ struct RemoteScreen: View {
                 (!model.typesLive || shortDuoLandscape || compactTablet)
             let showsNativeKeyboard = mode == .keyboard && model.typesLive && !usesKeyboardSheet
             let wide = UIDevice.current.userInterfaceIdiom == .phone && usesSystemToolbar && layout.hasWideFlatSurface
+            let showsBookPlayback = book && mode != .keyboard && !dynamicTypeSize.isAccessibilitySize && layout.controls.height >= 460
 
             ZStack {
-                HStack(alignment: .top, spacing: 0) {
-                    if tablet {
-                        tabletRemote(width: layout.controls.width, showsNativeKeyboard: showsNativeKeyboard)
-                    } else if tabletop {
-                        tabletopInputPane
-                    } else {
-                        remote(showHeader: !book, book: book, wide: wide, compactHeight: layout.usesTrailingShortcuts,
-                               showsShortcuts: !usesSystemToolbar && !book && !layout.usesTrailingShortcuts,
-                               showsNativeKeyboard: showsNativeKeyboard)
-                        if !usesSystemToolbar && layout.usesTrailingShortcuts {
-                            shortcutColumn
+                VStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 0) {
+                        if tablet {
+                            tabletRemote(width: layout.controls.width, showsNativeKeyboard: showsNativeKeyboard)
+                        } else if tabletop {
+                            tabletopInputPane
+                        } else {
+                            remote(showHeader: !book, book: book, wide: wide, compactHeight: layout.usesTrailingShortcuts,
+                                   showsShortcuts: !usesSystemToolbar && !book && !layout.usesTrailingShortcuts,
+                                   showsNativeKeyboard: showsNativeKeyboard)
+                            if !usesSystemToolbar && layout.usesTrailingShortcuts {
+                                shortcutColumn
+                            }
                         }
+                    }
+                    if showsBookPlayback, case .watch = bookPage.wrappedValue {
+                        WatchPlaybackDock(placement: .book)
                     }
                 }
                     // Recreate transient input when its hit targets move. The selected TV,
@@ -266,12 +288,12 @@ struct RemoteScreen: View {
                     Group {
                         if tabletop {
                             tabletopCompanion(keyboard: tabletopTyping)
+                                .id([companion.minX, companion.minY, companion.width, companion.height])
                         } else {
-                            bookCompanion
+                            bookCompanion(showsPlaybackDock: showsBookPlayback)
                                 .clipped()
                         }
                     }
-                    .id([companion.minX, companion.minY, companion.width, companion.height])
                     .frame(width: companion.width, height: visibleHeight)
                     .position(x: companion.midX, y: companion.minY + visibleHeight / 2)
                 }
@@ -324,13 +346,14 @@ struct RemoteScreen: View {
         return RemoteWindowLayout(size: geometry.size, division: nil)
     }
 
-    private var bookCompanion: some View {
+    private func bookCompanion(showsPlaybackDock: Bool) -> some View {
         VStack(spacing: 0) {
             switch bookPage.wrappedValue {
             case .remote:
                 bookControls
             case .watch:
-                WatchScreen(openApps: { bookPage.wrappedValue.showApps() })
+                WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true,
+                            openApps: { bookPage.wrappedValue.showApps() })
             case let .apps(returnToWatch):
                 BookAppsPane { bookPage.wrappedValue = returnToWatch ? .watch : .remote }
             }
@@ -1038,7 +1061,8 @@ struct RemoteScreen: View {
 
     /// Hardware keyboard control.
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        guard model.remoteCommandsAvailable else { return .ignored }
+        guard pageIsActive(), model.remoteCommandsAvailable,
+              press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
         if mode == .keyboard, let result = typeKey(press) { return result }
         let key: RemoteKey? = switch press.key {
         case .upArrow: .up

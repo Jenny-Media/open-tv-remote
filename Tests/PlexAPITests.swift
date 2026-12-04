@@ -102,13 +102,16 @@ struct PlexAPITests {
                 if let status { return (status, "") }
                 throw URLError(.timedOut)
             case "/player/timeline/poll":
-                return (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" ratingKey="42" playQueueID="123"/></MediaContainer>"#)
+                return (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" ratingKey="42" playQueueID="123" time="12000"/></MediaContainer>"#)
             default: return (404, "")
             }
         }
         #expect(try await api.play(["42"], on: "bedroom", command: .now, startTicks: nil) == .plexQueue(123))
-        #expect(try await api.isPlaying(queueID: 123, on: "bedroom"))
-        #expect(try await !api.isPlaying(queueID: 122, on: "bedroom"))
+        let read = try await api.videoPlayback(on: "bedroom")
+        let playback = try #require(read.confirmed(queueID: 123))
+        #expect(playback.itemID == "42")
+        #expect(playback.positionTicks == 12 * .ticksPerSecond)
+        #expect(read.confirmed(queueID: 122) == nil)
         let requests = await calls.requests
         #expect(requests.filter { $0.url?.path == "/player/playback/playMedia" }.count == 1)
         #expect(requests.filter { $0.url?.path == "/player/timeline/poll" }.allSatisfy {
@@ -144,7 +147,35 @@ struct PlexAPITests {
         let api = mockAPI(headers: { _ in identifier.map { ["X-Plex-Client-Identifier": $0] } ?? [:] }) { _ in
             (200, #"<MediaContainer><Timeline type="video" state="playing" machineIdentifier="server-id" playQueueID="123"/></MediaContainer>"#)
         }
-        #expect(try await api.isPlaying(queueID: 123, on: "bedroom") == (identifier == "bedroom"))
+        let read = try await api.videoPlayback(on: "bedroom")
+        #expect(read.activeSnapshot?.queueID == (identifier == "bedroom" ? 123 : nil))
+    }
+
+    @Test func pausedQueueConfirmsPlayback() async throws {
+        let api = mockAPI(headers: { _ in ["X-Plex-Client-Identifier": "bedroom"] }) { _ in
+            (200, #"<MediaContainer><Timeline type="video" state="paused" machineIdentifier="server-id" key="/library/metadata/42" containerKey="/playQueues/123?window=100" time="2000"/></MediaContainer>"#)
+        }
+        let read = try await api.videoPlayback(on: "bedroom")
+        let snapshot = try #require(read.activeSnapshot)
+        #expect(snapshot.queueID == 123)
+        #expect(snapshot.itemID == "42")
+        #expect(snapshot.isPaused)
+        #expect(snapshot.positionTicks == 2 * .ticksPerSecond)
+    }
+
+    @Test(arguments: [
+        ("paused", "other-server", PlexPlaybackRead.differentServer),
+        ("stopped", "server-id", PlexPlaybackRead.stopped(queueID: 123)),
+        ("buffering", "server-id", PlexPlaybackRead.unavailable),
+    ])
+    func distinguishesReceiverPlaybackFromUnavailableMetadata(state: String, server: String,
+                                                              expected: PlexPlaybackRead) async throws {
+        let api = mockAPI(headers: { _ in ["X-Plex-Client-Identifier": "bedroom"] }) { _ in
+            (200, """
+                <MediaContainer><Timeline type="video" state="\(state)" machineIdentifier="\(server)" playQueueID="123"/></MediaContainer>
+                """)
+        }
+        #expect(try await api.videoPlayback(on: "bedroom") == expected)
     }
 
     @Test func connectionRequiresPlaybackPermissionEvenWhenLibraryReadsSucceed() async throws {
@@ -240,10 +271,8 @@ struct PlexAPITests {
     @Test(arguments: [404, 500])
     func stalePlexPlayerIsDistinctFromARejectedServerToken(status: Int) async throws {
         let api = mockAPI { _ in (status, #"<Response code="404" status="Player unavailable"/>"#) }
-        let player = WatchPlayer(id: "player", deviceID: nil, deviceName: nil, client: nil, remoteEndPoint: nil,
-                                 remoteControl: true, nowPlaying: nil, playState: nil)
         do {
-            try await api.send(.stop, to: player, seekTicks: nil)
+            try await api.send(.stop, to: "player") { true }
             Issue.record("Expected missing player")
         } catch {
             #expect(JellyfinPlaybackAttempt.missingPlayer(error))
@@ -262,13 +291,23 @@ struct PlexAPITests {
         #expect(items.map(\.id) == ["11", "12"])
     }
 
-    @Test func unknownSeekPositionDoesNotSendACommand() async throws {
+    @Test func transportDispatchesExactlyOneExplicitCommandToItsPlayer() async throws {
         let calls = RequestLog()
-        let api = mockAPI(calls: calls) { _ in (500, "") }
-        let player = WatchPlayer(id: "player", deviceID: nil, deviceName: nil, client: nil, remoteEndPoint: nil,
-                                 remoteControl: true, nowPlaying: nil, playState: nil)
-        try await api.send(.seek, to: player, seekTicks: nil)
-        #expect(await calls.requests.isEmpty)
+        let api = mockAPI(calls: calls) { _ in (200, #"<Response code="200"/>"#) }
+        try await api.send(.pause, to: "bedroom") { true }
+        let commands = await calls.requests.filter { $0.url?.path.hasPrefix("/player/") == true }
+        #expect(commands.count == 1)
+        #expect(commands.first?.url?.path == "/player/playback/pause")
+        #expect(commands.first?.value(forHTTPHeaderField: "X-Plex-Target-Client-Identifier") == "bedroom")
+    }
+
+    @Test func transportRechecksSelectionAfterVerifyingServer() async throws {
+        let calls = RequestLog()
+        let api = mockAPI(calls: calls) { _ in (200, #"<Response code="200"/>"#) }
+        await #expect(throws: CancellationError.self) {
+            try await api.send(.next, to: "bedroom") { false }
+        }
+        #expect(await calls.requests.compactMap { $0.url?.path } == ["/identity"])
     }
 
     @Test func readsAllPagesWithoutATotalAndStopsAtAnEmptyPage() async throws {

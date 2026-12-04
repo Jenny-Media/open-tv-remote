@@ -12,6 +12,7 @@ final class AppModel: TVDriverDelegate {
                 directLaunchID = nil
                 jellyfin.cancelPlayback()
                 plex.cancelPlayback()
+                plex.invalidatePlexPlayback()
             }
         }
     }
@@ -88,6 +89,13 @@ final class AppModel: TVDriverDelegate {
     let discovery = Discovery()
     let jellyfin = WatchLibraryStore()
     let plex = WatchLibraryStore(provider: .plex)
+    let preferredWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
+        .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
+    var watchPlaybackProvider: WatchProvider? {
+        didSet {
+            if watchPlaybackProvider != oldValue { plex.invalidatePlexPlayback() }
+        }
+    }
 
     private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
         jellyfin.reconcileTVs(changes)
@@ -694,6 +702,8 @@ final class AppModel: TVDriverDelegate {
             self?.directLaunchID = nil
             self?.jellyfin.cancelPlayback()
         }
+        jellyfin.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .jellyfin }
+        plex.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .plex }
     }
 
     /// Returns false when there's no paired TV to send it to.

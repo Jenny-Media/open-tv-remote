@@ -101,9 +101,12 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack(path: $watchPath) {
-            pager
-                .watchLibraryDestinations(jellyfin: model.jellyfin, plex: model.plex)
+        NavigationStack {
+            VStack(spacing: 0) {
+                WatchPlaybackStatus()
+                pager
+            }
+            .environment(\.watchPath, $watchPath)
         }
             .onChange(of: model.jellyfin.server) { _, server in
                 watchPath.removeAll { $0.provider == .jellyfin && $0.server != server }
@@ -132,12 +135,6 @@ struct RootView: View {
                     }
                     .padding(.horizontal)
                     .background(.bar)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 0) {
-                    WatchPlaybackBanner().environment(model.jellyfin)
-                    WatchPlaybackBanner().environment(model.plex)
                 }
             }
             #if os(iOS)
@@ -252,6 +249,7 @@ private struct DuoPager: View {
 /// The remote and the Watch page side by side; swipe (or use the switcher) to move between them.
 private struct Pager: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.watchPath) private var watchPath
     @AppStorage("page") private var stored = 0
     @State private var page: Int? = 0
     @State private var bookPage = BookCompanionPage.remote
@@ -299,11 +297,19 @@ private struct Pager: View {
         .onAppear { page = stored }
         .onChange(of: page) { _, new in if let new { stored = new } }
         .onChange(of: stored) { _, new in if page != new { page = new } }
-        .onChange(of: isBook, initial: true) { _, book in
+        .onChange(of: isBook, initial: true) { wasBook, book in
             if book { bookPage = stored == 1 ? .watch : .remote }
+            else if wasBook { page = bookPage.returnTab }
         }
         #if os(iOS)
         .onChange(of: model.remoteControlMode) { _, _ in hidesNativeKeyboard = false }
+        .overlay(alignment: .leading) {
+            if !isBook, page == 1, !watchPath.wrappedValue.isEmpty {
+                WatchBackSwipeZone {
+                    if !watchPath.wrappedValue.isEmpty { watchPath.wrappedValue.removeLast() }
+                }
+            }
+        }
         #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
         .onPreferenceChange(RemotePaneControlsKey.self) { showsPaneControls = $0 }
@@ -345,7 +351,7 @@ private struct Pager: View {
                     .containerRelativeFrame(.horizontal)
                     .id(0)
                 if !isBook && !locksRemotePage {
-                    WatchScreen()
+                    WatchScreen(isActive: page == 1)
                         .containerRelativeFrame(.horizontal)
                         .id(1)
                 }

@@ -33,6 +33,8 @@ struct JellyfinSettingsSection: View {
         if let server = jellyfin.server, jellyfin.isReady {
             LabeledContent(server.name, value: server.userName)
             Button("Sign out", role: .destructive) { jellyfin.signOut() }
+        } else if jellyfin.usesDemoLibrary {
+            EmptyView()
         } else if let url = jellyfin.signingInTo {
             signIn(jellyfin, url: url)
         } else {
@@ -112,11 +114,6 @@ struct WatchLibraryRows: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
 
-    private struct LoadID: Equatable {
-        let server: WatchLibraryStore.Server?
-        let revision: Int
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let error = library.homeError ?? library.resumeError {
@@ -147,24 +144,13 @@ struct WatchLibraryRows: View {
             if let server = library.server, !library.libraries.isEmpty {
                 row(String(localized: "Libraries")) {
                     ForEach(library.libraries) { folder in
-                        NavigationLink(value: WatchLibraryRoute(folder, on: server, provider: library.provider)) {
+                        WatchLibraryLink(route: WatchLibraryRoute(folder, on: server, provider: library.provider)) {
                             Card(item: folder, title: folder.name, subtitle: nil, progress: nil)
                         }
                         .buttonStyle(PressScaleStyle())
                         .contextMenu { PinButton(item: folder) }
                     }
                 }
-            }
-            if !library.sessions.isEmpty || library.destination(for: model.current).selectedClient != nil {
-                SessionPicker()
-            }
-        }
-        .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
-            await library.refreshHome()
-            // Keep now playing and the session list current while the remote is on screen.
-            while !Task.isCancelled {
-                await library.refreshSessions()
-                try? await Task.sleep(for: .seconds(5))
             }
         }
     }
@@ -193,7 +179,8 @@ private struct WatchArtwork<Content: View, Placeholder: View>: View {
 
     var body: some View {
         if library.provider == .plex {
-            let request = Request(server: library.server, revision: library.credentialRevision, item: item)
+            let request = Request(server: library.server, revision: library.credentialRevision, itemID: item.id,
+                                  tags: item.imageTags, width: width, wide: wide)
             Group {
                 if let plexImage { content(plexImage) }
                 else { placeholder() }
@@ -219,7 +206,10 @@ private struct WatchArtwork<Content: View, Placeholder: View>: View {
     private struct Request: Equatable {
         let server: WatchLibraryStore.Server?
         let revision: Int
-        let item: WatchItem
+        let itemID: String
+        let tags: [String: String]?
+        let width: Int
+        let wide: Bool
     }
 }
 
@@ -266,32 +256,6 @@ private struct Card: View {
     }
 }
 
-/// Pick a media player or return to the selected TV.
-private struct SessionPicker: View {
-    @Environment(WatchLibraryStore.self) private var library
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let target = library.target(for: model.current)
-        Menu {
-            if model.current != nil {
-                Button("Use selected TV") { library.choose(nil, for: model.current) }
-            }
-            ForEach(library.sessions) { session in
-                Button(session.title) { library.choose(session, for: model.current) }
-            }
-        } label: {
-            let title = target?.title ?? String(localized: "Choose…")
-            Label(library.provider == .jellyfin ? String(localized: "Jellyfin plays on: \(title)")
-                  : String(localized: "Plex plays on: \(title)"), systemImage: "play.tv")
-                .font(.footnote.weight(.semibold))
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .foregroundStyle(Theme.secondary)
-    }
-}
-
 struct WatchLibraryRoute: Hashable {
     let item: WatchItem
     let server: WatchLibraryStore.Server
@@ -304,13 +268,64 @@ struct WatchLibraryRoute: Hashable {
     }
 }
 
-extension View {
-    func watchLibraryDestinations(jellyfin: WatchLibraryStore, plex: WatchLibraryStore) -> some View {
-        navigationDestination(for: WatchLibraryRoute.self) { route in
-            let library = route.provider == .jellyfin ? jellyfin : plex
+/// Keep the push on the browser's path when the window also hosts a system toolbar.
+private struct WatchLibraryLink<Label: View>: View {
+    @Environment(\.watchPath) private var path
+    let route: WatchLibraryRoute
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button { path.wrappedValue.append(route) } label: { label() }
+    }
+}
+
+struct WatchLibraryPage: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.watchBrowserIsActive) private var browserIsActive
+    let route: WatchLibraryRoute
+    let isCurrent: Bool
+    let goBack: () -> Void
+
+    var body: some View {
+        let library = route.provider == .jellyfin ? model.jellyfin : model.plex
+        let isSeries = route.item.type == "Series"
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: goBack) {
+                    Image(systemName: "chevron.backward")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("watchLibraryBack")
+                .keyboardShortcut(isCurrent && browserIsActive ? KeyboardShortcut("[", modifiers: .command) : nil)
+
+                Text(route.item.name)
+                    .font(.headline)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+
+                if isSeries && route.server == library.server && library.isReady {
+                    let pinned = library.isPinned(route.item)
+                    Button {
+                        library.togglePin(route.item)
+                    } label: {
+                        Image(systemName: pinned ? "pin.slash" : "pin")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(pinned ? "Unpin" : "Pin to Watch")
+                }
+            }
+            .padding(.horizontal, 8)
+
             if route.server == library.server, library.isReady {
                 Group {
-                    if route.item.type == "Series" {
+                    if isSeries {
                         SeriesView(series: route.item, server: route.server)
                     } else {
                         LibraryGallery(folder: route.item, server: route.server)
@@ -320,6 +335,8 @@ extension View {
                 .id(library.credentialRevision)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.background)
     }
 }
 
@@ -327,6 +344,9 @@ extension View {
 
 private struct LibraryGallery: View {
     @Environment(WatchLibraryStore.self) private var library
+    @Environment(\.watchPath) private var path
+    @Environment(\.watchBrowserIsActive) private var browserIsActive
+    @FocusState private var searching: Bool
     private enum LoadState {
         case loading, failed
         case loaded([WatchItem])
@@ -352,6 +372,7 @@ private struct LibraryGallery: View {
                     ForEach(items) { Poster(item: $0) }
                 }
                 .padding(20)
+                .accessibilityIdentifier("watchLibraryGrid")
                 if items.isEmpty {
                     Text(request.search.isEmpty ? "This library is empty." : "Nothing matches.").foregroundStyle(Theme.secondary)
                 }
@@ -367,9 +388,42 @@ private struct LibraryGallery: View {
                 .padding(24)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Theme.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search \(folder.name)", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searching)
+                    .onSubmit { searching = false }
+                    .accessibilityIdentifier("watchLibrarySearch")
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+                    .accessibilityIdentifier("watchClearSearch")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(Theme.keyTop, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 4)
+            .background(Theme.background)
+        }
         .background(Theme.background)
-        .navigationTitle(folder.name)
-        .searchable(text: $query, prompt: "Search \(folder.name)")
+        .onChange(of: path.wrappedValue) { searching = false }
+        .onChange(of: browserIsActive) { _, active in if !active { searching = false } }
+        .onDisappear { searching = false }
         .task(id: request) { await load(request) }
     }
 
@@ -413,7 +467,7 @@ private struct Poster: View {
                 Button("Play from the beginning") { play(resume: false) }
             }
         } else if let server = library.server {
-            NavigationLink(value: WatchLibraryRoute(item, on: server, provider: library.provider)) { poster }
+            WatchLibraryLink(route: WatchLibraryRoute(item, on: server, provider: library.provider)) { poster }
                 .buttonStyle(PressScaleStyle())
                 .contextMenu { PinButton(item: item) }
         }
@@ -448,41 +502,6 @@ private struct Poster: View {
     private func play(resume: Bool) {
         Haptics.tap()
         library.play(item, resume: resume, on: model.current, launch: model.launch)
-    }
-}
-
-private struct NowPlaying: View {
-    @Environment(WatchLibraryStore.self) private var library
-    let session: WatchPlayer
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(session.title).font(.caption).foregroundStyle(.secondary)
-            if let item = session.nowPlaying {
-                Text(item.seriesName.map { "\($0) — \(item.label)" } ?? item.label).font(.headline).lineLimit(2)
-                if let position = session.playState?.positionTicks, let total = item.runTimeTicks, total > 0 {
-                    ProgressView(value: Double(position), total: Double(total)).tint(library.tint)
-                }
-                HStack(spacing: 28) {
-                    control("gobackward.30") { library.send(.seek, to: session, seekBy: -30) }
-                        .disabled(library.provider == .plex && session.playState?.positionTicks == nil)
-                    control(session.playState?.isPaused == true ? "play.fill" : "pause.fill") { library.send(.playPause, to: session) }
-                    control("goforward.30") { library.send(.seek, to: session, seekBy: 30) }
-                        .disabled(library.provider == .plex && session.playState?.positionTicks == nil)
-                    control("stop.fill") { library.send(.stop, to: session) }
-                    control("forward.end.fill") { library.send(.next, to: session) }
-                }
-                .frame(maxWidth: .infinity)
-            } else {
-                Text("Nothing playing").foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func control(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 20, weight: .semibold)) }
-            .buttonStyle(.borderless)
     }
 }
 
@@ -523,17 +542,10 @@ private struct SeriesView: View {
             }
             episodeList
         }
-        .navigationTitle(series.name)
+        .accessibilityIdentifier("watchEpisodeList")
         .scrollContentBackground(.hidden)
+        .padding(.horizontal, 20)
         .background(Theme.background)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                let pinned = library.isPinned(series)
-                Button(pinned ? "Unpin" : "Pin to Watch", systemImage: pinned ? "pin.slash" : "pin") {
-                    library.togglePin(series)
-                }
-            }
-        }
         .task(id: seasonRetry) {
             guard !Task.isCancelled, library.server == server, let api = library.api else { return }
             seasons = .loading
@@ -599,6 +611,9 @@ extension SeriesView {
             Label(title, systemImage: systemImage)
                 .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundStyle(filled ? Color.white : Theme.label)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(filled ? library.tint : Color.white.opacity(0.08)))
@@ -638,20 +653,9 @@ struct WatchPinnedGrid: View {
     }
 }
 
-struct WatchNowPlayingCard: View {
-    @Environment(WatchLibraryStore.self) private var library
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if let target = library.target(for: model.current), target.nowPlaying != nil {
-            NowPlaying(session: target)
-                .padding(14)
-                .background(KeySurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
-        }
-    }
-}
-
 extension WatchItem {
+    fileprivate var playbackTitle: String { seriesName.map { "\($0) — \(label)" } ?? label }
+
     /// What "pin" means for this item: an episode pins its show.
     var pinTarget: WatchItem? {
         guard type == "Episode" else { return self }
@@ -680,7 +684,7 @@ private struct ItemRow: View {
                 Button("Play from the beginning") { play(resume: false) }
             }
         } else if let server = library.server {
-            NavigationLink(value: WatchLibraryRoute(item, on: server, provider: library.provider)) { row }
+            WatchLibraryLink(route: WatchLibraryRoute(item, on: server, provider: library.provider)) { row }
         }
     }
 
@@ -718,47 +722,369 @@ private struct ItemRow: View {
     }
 }
 
-/// Progress and errors for the last play request.
-struct WatchPlaybackBanner: View {
-    @Environment(WatchLibraryStore.self) private var library
+extension WatchLibraryStore.PlayStatus {
+    var showsFeedback: Bool {
+        switch self {
+        case .openingApp, .starting, .sent, .failed: true
+        case .idle: false
+        }
+    }
+
+}
+
+/// The selected player stays separate from the library being browsed.
+struct WatchPlaybackDock: View {
+    enum Placement { case sidebar, book, compact }
+
+    @Environment(AppModel.self) private var model
+    @State private var showsControls = false
+    let placement: Placement
 
     var body: some View {
-        Group {
-            switch library.playStatus {
-            case .idle: EmptyView()
-            case .openingApp:
-                banner(library.provider == .jellyfin ? String(localized: "Opening Jellyfin on the TV…")
-                       : String(localized: "Opening Plex on the TV…"), progress: true)
-            case let .starting(name, shuffled):
-                banner(shuffled ? String(localized: "Shuffling \(name)…") : String(localized: "Starting \(name)…"), progress: true)
-            case let .sent(name, shuffled):
-                banner(shuffled ? String(localized: "Playing \(name) on shuffle") : String(localized: "Playing \(name)"), progress: false)
-            case .failed(let message): banner(message, progress: false, isError: true)
-            }
-        }
-        .task(id: library.playStatus) {
-            if case .sent = library.playStatus {
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                library.clearStatus()
+        if let library = model.watchPlaybackLibrary {
+            switch placement {
+            case .sidebar:
+                WatchPlayerPanel(library: library, showsArtwork: true)
+            case .book:
+                WatchPlayerPanel(library: library)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            case .compact:
+                miniPlayer(library)
+                    .sheet(isPresented: $showsControls) {
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                HStack {
+                                    Spacer()
+                                    Button("Done") { showsControls = false }
+                                }
+                                if let selected = model.watchPlaybackLibrary {
+                                    WatchPlayerPanel(library: selected)
+                                }
+                            }
+                            .padding(20)
+                        }
+                        .background(Theme.background)
+                        #if os(macOS)
+                        .frame(minWidth: 340, minHeight: 240)
+                        #endif
+                    }
             }
         }
     }
 
-    private func banner(_ text: String, progress: Bool, isError: Bool = false) -> some View {
+    private func miniPlayer(_ library: WatchLibraryStore) -> some View {
+        let session = library.playbackPresentation(for: model.current)
+        return HStack(spacing: 12) {
+            Button {
+                showsControls = true
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let session {
+                        WatchPlayingTitle(item: session.item)
+                            .lineLimit(1)
+                    } else {
+                        WatchPlaybackPlaceholder(library: library)
+                    }
+                    WatchPlayerTarget(provider: library.provider, name: library.target(for: model.current)?.displayName)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("watchOpenPlaybackControls")
+            if let session {
+                WatchTransportButton(session: session, library: library)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(KeySurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(Theme.background)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("watchMiniPlayer")
+    }
+}
+
+struct WatchPlaybackStatus: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let library = model.watchLibraries.first(where: { $0.playStatus.showsFeedback }) {
+            VStack(alignment: .leading, spacing: 4) {
+                WatchPlayerTarget(provider: library.provider, name: library.playbackFeedbackTarget)
+                    .accessibilityIdentifier("watchPlaybackFeedbackTarget")
+                WatchPlaybackFeedback(library: library)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+            .background(Theme.background)
+        }
+    }
+}
+
+private struct WatchPlaybackPlaceholder: View {
+    @Environment(AppModel.self) private var model
+    let library: WatchLibraryStore
+
+    var body: some View {
+        Text(library.isUpdatingPlayback(for: model.current) ? "Updating playback…" : "Nothing playing")
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondary)
+    }
+}
+
+private struct WatchPlayingTitle: View {
+    let item: WatchItem?
+
+    var body: some View {
+        if let item {
+            Text(item.playbackTitle)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("watchPlayingTitle")
+        } else {
+            Text("Playback")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("watchGenericPlaybackTitle")
+        }
+    }
+}
+
+private struct WatchPlayerPicker: View {
+    @Environment(AppModel.self) private var model
+    @State private var showingPlayers = false
+    let library: WatchLibraryStore
+
+    var body: some View {
+        let tv = model.current
+        let playerName = library.target(for: tv)?.displayName
+            ?? (library.destination(for: tv).targetsSelectedTV ? tv?.name : nil)
+        Button {
+            showingPlayers = true
+        } label: {
+            HStack {
+                WatchPlayerTarget(provider: library.provider, name: playerName)
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("watchPlaybackPlayerPicker")
+        .sheet(isPresented: $showingPlayers) {
+            NavigationStack {
+                List {
+                    ForEach(model.watchLibraries, id: \.provider) { candidate in
+                        Section(candidate.provider.name) {
+                            if model.current != nil {
+                                Button("Use selected TV") { select(candidate, player: nil) }
+                            }
+                            ForEach(candidate.sessions) { player in
+                                let name = player.displayName ?? player.title
+                                Button(name) { select(candidate, player: player) }
+                                    .accessibilityLabel(candidate.provider.name + " · " + name)
+                                    .accessibilityIdentifier("watchChoosePlayback-\(player.id)")
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Now Playing")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { showingPlayers = false }
+                    }
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 360, minHeight: 280)
+            #endif
+        }
+    }
+
+    private func select(_ candidate: WatchLibraryStore, player: WatchPlayer?) {
+        showingPlayers = false
+        model.selectWatchPlayback(candidate, player: player)
+    }
+}
+
+private struct WatchPlayerTarget: View {
+    let provider: WatchProvider
+    let name: String?
+
+    var body: some View {
+        Label {
+            Text(name.map { "\(provider.name) · \($0)" } ?? provider.name)
+                .lineLimit(2)
+        } icon: {
+            Image(systemName: "tv")
+        }
+        .font(.caption)
+        .foregroundStyle(Theme.secondary)
+    }
+}
+
+private struct WatchPlayerPanel: View {
+    @Environment(AppModel.self) private var model
+    let library: WatchLibraryStore
+    var showsArtwork = false
+
+    var body: some View {
+        let session = library.playbackPresentation(for: model.current)
+        VStack(alignment: .leading, spacing: showsArtwork ? 12 : 6) {
+            Text("Now Playing").font(.headline)
+            WatchPlayerPicker(library: library)
+            if let session {
+                if let item = session.item, showsArtwork {
+                    Rectangle().fill(Theme.well)
+                        .aspectRatio(16.0 / 9, contentMode: .fit)
+                        .overlay {
+                            WatchArtwork(item: item, width: 512, wide: true) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                Image(systemName: "film").foregroundStyle(Theme.secondary)
+                            }
+                            .environment(library)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .accessibilityHidden(true)
+                }
+                WatchPlayingTitle(item: session.item)
+                if let position = session.positionTicks, let total = session.item?.runTimeTicks, total > 0 {
+                    ProgressView(value: Double(min(max(0, position), total)), total: Double(total))
+                        .tint(library.tint)
+                        .accessibilityLabel("Playback")
+                }
+                transport(session)
+            } else {
+                WatchPlaybackPlaceholder(library: library)
+            }
+        }
+        .padding(showsArtwork ? 16 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KeySurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("watchNowPlayingPanel")
+    }
+
+    private func transport(_ session: WatchLibraryStore.PlaybackPresentation) -> some View {
+        let canSeek = session.plex == nil || session.positionTicks != nil
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                WatchTransportButton(session: session, library: library, action: .back).disabled(!canSeek)
+                WatchTransportButton(session: session, library: library)
+                WatchTransportButton(session: session, library: library, action: .forward).disabled(!canSeek)
+                WatchTransportButton(session: session, library: library, action: .stop)
+                WatchTransportButton(session: session, library: library, action: .next)
+            }
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    WatchTransportButton(session: session, library: library, action: .back).disabled(!canSeek)
+                    WatchTransportButton(session: session, library: library)
+                    WatchTransportButton(session: session, library: library, action: .forward).disabled(!canSeek)
+                }
+                HStack(spacing: 4) {
+                    WatchTransportButton(session: session, library: library, action: .stop)
+                    WatchTransportButton(session: session, library: library, action: .next)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct WatchTransportButton: View {
+    enum Action { case playPause, back, forward, stop, next }
+
+    @Environment(AppModel.self) private var model
+    let session: WatchLibraryStore.PlaybackPresentation
+    let library: WatchLibraryStore
+    var action: Action = .playPause
+
+    var body: some View {
+        let paused = session.isPaused
+        let tvID = model.currentID
+        let presentation: (symbol: String, label: LocalizedStringKey) = switch action {
+        case .playPause: paused ? ("play.fill", "Play") : ("pause.fill", "Pause")
+        case .back: ("gobackward.30", "Back 30 seconds")
+        case .forward: ("goforward.30", "Forward 30 seconds")
+        case .stop: ("stop.fill", "Stop")
+        case .next: ("forward.end.fill", "Next episode")
+        }
+        let enabled = library.playbackControlsEnabled
+        Button {
+            guard enabled else { return }
+            let (command, offset): (WatchPlaybackControl, Int64?) = switch action {
+            case .playPause: (.playPause, nil)
+            case .back: (.seek, -30)
+            case .forward: (.seek, 30)
+            case .stop: (.stop, nil)
+            case .next: (.next, nil)
+            }
+            library.send(command, to: session, seekBy: offset) {
+                model.currentID == tvID && model.watchPlaybackLibrary === library
+                    && library.target(for: model.current)?.id == session.player.id
+            }
+        } label: {
+            Image(systemName: presentation.symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(action == .playPause ? Color.black : Theme.label)
+                .frame(width: 44, height: 44)
+                .background(action == .playPause ? Theme.accent : Theme.keyTop, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(presentation.label)
+    }
+}
+
+/// Playback feedback belongs to the affected player.
+private struct WatchPlaybackFeedback: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let library: WatchLibraryStore
+
+    var body: some View {
+        switch library.playStatus {
+        case .idle: EmptyView()
+        case .openingApp:
+            message(library.provider == .jellyfin ? String(localized: "Opening Jellyfin on the TV…")
+                    : String(localized: "Opening Plex on the TV…"))
+        case let .starting(name, shuffled):
+            message(shuffled ? String(localized: "Shuffling \(name)…") : String(localized: "Starting \(name)…"))
+        case let .sent(name, shuffled):
+            message(shuffled ? String(localized: "Playing \(name) on shuffle") : String(localized: "Playing \(name)"),
+                    confirmed: true)
+        case .failed(let text): message(text, isError: true)
+        }
+    }
+
+    private func message(_ text: String, isError: Bool = false, confirmed: Bool = false) -> some View {
         let message = Text(text)
             .font(.footnote.weight(.semibold))
             .foregroundStyle(isError ? Theme.power : Theme.label)
             .fixedSize(horizontal: false, vertical: true)
-        return HStack(alignment: isError ? .top : .center, spacing: 10) {
-            if progress { ProgressView().controlSize(.small) }
+        return HStack(alignment: .center, spacing: 10) {
+            if confirmed {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent).accessibilityHidden(true)
+            } else if !isError {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            }
             if isError {
-                ViewThatFits(in: .vertical) {
-                    message
-                    ScrollView {
-                        message.frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        ViewThatFits(in: .vertical) {
+                            message
+                            ScrollView { message }
+                        }
+                        .frame(maxHeight: 104, alignment: .topLeading)
+                    } else {
+                        message
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: 104, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     library.clearStatus()
@@ -777,9 +1103,10 @@ struct WatchPlaybackBanner: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background((isError ? Theme.power : Theme.accent).opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("watchPlaybackFeedback")
     }
 }
