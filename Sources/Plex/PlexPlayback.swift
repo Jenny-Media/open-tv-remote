@@ -58,6 +58,7 @@ struct PlexPlayback {
     private var playerID: String?
     private var latestRead = PlexPlaybackRead.unavailable
     private var latestStart: ContinuousClock.Instant?
+    private var resetAt: ContinuousClock.Instant?
     private var knownQueueID: Int?
     private var knownItemID: String?
     private var generation = 0
@@ -66,7 +67,8 @@ struct PlexPlayback {
     mutating func forgetObservation(at now: ContinuousClock.Instant) {
         playerID = nil
         latestRead = .unavailable
-        latestStart = now
+        latestStart = nil
+        resetAt = now
         knownQueueID = nil
         knownItemID = nil
         generation += 1
@@ -82,7 +84,13 @@ struct PlexPlayback {
     }
 
     mutating func observe(_ read: PlexPlaybackRead, on player: String, started: ContinuousClock.Instant) {
-        guard startingPlayerID != player, latestStart.map({ started >= $0 }) ?? true else { return }
+        guard startingPlayerID != player, resetAt.map({ started >= $0 }) ?? true else { return }
+        if let latestStart, started < latestStart {
+            if player == playerID, latestRead.activeSnapshot != nil {
+                checkOutOfOrderIdentity(read)
+            }
+            return
+        }
         latestStart = started
         if player != playerID {
             playerID = player
@@ -110,6 +118,29 @@ struct PlexPlayback {
         latestRead = read
     }
 
+    private mutating func checkOutOfOrderIdentity(_ read: PlexPlaybackRead) {
+        // An older request can still reveal a conflict before a pending command is sent.
+        switch read {
+        case .active(let snapshot):
+            if conflictsWithKnownIdentity(snapshot) {
+                generation += 1
+            } else {
+                knownQueueID = knownQueueID ?? snapshot.queueID
+                knownItemID = knownItemID ?? snapshot.itemID
+            }
+        case .stopped, .differentServer:
+            generation += 1
+        case .unavailable:
+            break
+        }
+    }
+
+    private func conflictsWithKnownIdentity(_ snapshot: PlexPlaybackSnapshot) -> Bool {
+        if let knownQueueID, let queueID = snapshot.queueID, knownQueueID != queueID { return true }
+        if let knownItemID, let itemID = snapshot.itemID, knownItemID != itemID { return true }
+        return false
+    }
+
     func controls(on player: String) -> Controls? {
         guard startingPlayerID != player, playerID == player, let snapshot = latestRead.activeSnapshot else { return nil }
         return Controls(playerID: player, generation: generation, snapshot: snapshot)
@@ -122,8 +153,7 @@ struct PlexPlayback {
     func permits(_ presented: Controls, checked: PlexPlaybackRead) -> Bool {
         guard let fresh = checked.activeSnapshot, let current = controls(on: presented.playerID) else { return false }
         // A sparse poll may update the display while a conflicting command check is in flight.
-        if let knownQueueID, let queueID = fresh.queueID, knownQueueID != queueID { return false }
-        if let knownItemID, let itemID = fresh.itemID, knownItemID != itemID { return false }
+        guard !conflictsWithKnownIdentity(fresh) else { return false }
         return current.generation == presented.generation &&
             presented.matches(fresh) && presented.matches(current.snapshot) && !fresh.conflicts(with: current.snapshot)
     }

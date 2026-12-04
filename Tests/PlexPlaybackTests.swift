@@ -48,11 +48,69 @@ struct PlexPlaybackTests {
         playback.observe(sparse, on: player, started: now + .seconds(3))
         playback.observe(replacement, on: player, started: now + .seconds(2))
         #expect(playback.command(.stop, seekBy: nil, for: presented, checked: replacement) == nil)
-        #expect(playback.command(.stop, seekBy: nil, for: presented, checked: sparse) == .stop)
+        #expect(playback.command(.stop, seekBy: nil, for: presented, checked: sparse) == nil)
 
         playback.observe(replacement, on: player, started: now + .seconds(4))
         let current = try #require(playback.controls(on: player))
         #expect(playback.command(.stop, seekBy: nil, for: current, checked: replacement) == .stop)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func delayedConflictingPollInvalidatesPendingStop(generic: Bool, changesQueue: Bool) throws {
+        var playback = PlexPlayback()
+        playback.observe(active(), on: player, started: now)
+        let checked = generic ? active(nil, queue: nil) : active()
+        playback.observe(checked, on: player, started: now + .seconds(1))
+        let presented = try #require(playback.controls(on: player))
+        let pollStarted = now + .seconds(2)
+        playback.observe(checked, on: player, started: now + .seconds(3))
+        #expect(playback.command(.stop, seekBy: nil, for: presented, checked: checked) == .stop)
+
+        let replacement = changesQueue ? active(queue: 456) : active("43")
+        playback.observe(replacement, on: player, started: pollStarted)
+        #expect(!playback.permits(presented, checked: checked))
+        #expect(playback.controls(on: player)?.snapshot == presented.snapshot)
+
+        playback.observe(replacement, on: player, started: now + .seconds(4))
+        let updated = try #require(playback.controls(on: player))
+        #expect(playback.command(.stop, seekBy: nil, for: updated, checked: replacement) == .stop)
+    }
+
+    @Test func delayedIdentityFromTheCommandCheckCanExposeAConflictingPoll() throws {
+        var playback = PlexPlayback()
+        let sparse = active(nil, queue: nil)
+        playback.observe(sparse, on: player, started: now)
+        let presented = try #require(playback.controls(on: player))
+
+        playback.observe(sparse, on: player, started: now + .seconds(3))
+        let checked = active()
+        playback.observe(checked, on: player, started: now + .seconds(2))
+        #expect(playback.command(.stop, seekBy: nil, for: presented, checked: checked) == .stop)
+
+        playback.observe(active("43"), on: player, started: now + .seconds(1))
+        #expect(!playback.permits(presented, checked: checked))
+    }
+
+    @Test(arguments: [PlexPlaybackRead.stopped(queueID: 123), .differentServer])
+    func delayedStopOrForeignPlaybackInvalidatesPendingStop(read: PlexPlaybackRead) throws {
+        var playback = PlexPlayback()
+        let checked = active()
+        playback.observe(checked, on: player, started: now)
+        let presented = try #require(playback.controls(on: player))
+        playback.observe(checked, on: player, started: now + .seconds(2))
+        #expect(playback.command(.stop, seekBy: nil, for: presented, checked: checked) == .stop)
+        playback.observe(read, on: player, started: now + .seconds(1))
+        #expect(!playback.permits(presented, checked: checked))
+    }
+
+    @Test func readStartedBeforeResetCannotInvalidateTheCurrentTap() throws {
+        var playback = PlexPlayback()
+        playback.forgetObservation(at: now + .seconds(2))
+        let checked = active("43")
+        playback.observe(checked, on: player, started: now + .seconds(3))
+        let presented = try #require(playback.controls(on: player))
+        playback.observe(active(), on: player, started: now + .seconds(1))
+        #expect(playback.permits(presented, checked: checked))
     }
 
     @Test(arguments: [PlexPlaybackRead.unavailable, .differentServer])
