@@ -23,6 +23,10 @@ struct JellyfinDestination {
         return targetsSelectedTV
     }
 
+    func needsManualRokuPlayback(on brand: TVBrand?, session: WatchPlayer?) -> Bool {
+        brand == .roku && targetsSelectedTV && session == nil
+    }
+
     func unavailablePlayerMessage(on brand: TVBrand?, refreshed: Bool, hasOtherPlayers: Bool,
                                   provider: WatchProvider = .jellyfin) -> String {
         if provider == .plex {
@@ -48,7 +52,12 @@ struct JellyfinDestination {
     }
 
     /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
-    func prepare(for session: WatchPlayer?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
+    func prepare(for session: WatchPlayer?, on tv: TVDevice?, provider: WatchProvider = .jellyfin,
+                 openApp: (TVDevice) -> Bool?) -> Preparation {
+        if provider == .jellyfin && tv?.brand == .roku {
+            // The official Roku app does not register a remotely controllable session.
+            return session == nil ? .needsSession : .ready
+        }
         if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
             if opened { return .openingApp }
             if session == nil { return .couldNotOpen(tv.name, needsPairing: !tv.hasCredentials) }

@@ -483,6 +483,12 @@ final class WatchLibraryStore {
         destination(for: tv).session(in: sessions)
     }
 
+    func needsManualRokuPlayback(for tv: TVDevice?) -> Bool {
+        guard provider == .jellyfin, tv?.brand == .roku else { return false }
+        let destination = destination(for: tv)
+        return destination.needsManualRokuPlayback(on: tv?.brand, session: destination.session(in: sessions))
+    }
+
     struct PlaybackPresentation: Sendable {
         let player: WatchPlayer
         let plex: PlexPlayback.Controls?
@@ -665,7 +671,7 @@ final class WatchLibraryStore {
                 return accepted
             }
             let preparation: JellyfinDestination.Preparation = provider == .plex && session != nil ? .ready
-                : destination.prepare(for: session, on: tv, openApp: openApp)
+                : destination.prepare(for: session, on: tv, provider: provider, openApp: openApp)
             // The first listing can go stale before a Play is sent.
             let listedPlexPlayerIsOnTV = provider == .plex && tv.map { session?.isAt($0.host) == true } == true
             var lastLocalPlexPlayerID = listedPlexPlayerIsOnTV ? session?.id : nil

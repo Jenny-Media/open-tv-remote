@@ -60,6 +60,32 @@ struct JellyfinDestinationTests {
         #expect(attempt.failureMessage(on: .roku, sessions: [stale], refreshed: false) == roku)
     }
 
+    @Test func rokuJellyfinUsesOnlyAdvertisedPlayers() {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let alternative = client("Bedroom", host: bedroom, device: "bedroom")
+        let idleRokuPlayer = client("Roku player", host: livingRoom, device: "roku")
+        let auto = JellyfinDestination(tvHost: roku.host, selectedClient: nil)
+        let explicitLocal = JellyfinDestination(tvHost: roku.host, selectedClient: idleRokuPlayer.destinationID,
+                                                selectedOnTV: true)
+        let explicitRemote = JellyfinDestination(tvHost: roku.host, selectedClient: alternative.destinationID)
+        let rejectLaunch: (TVDevice) -> Bool? = { _ in Issue.record("Opened Jellyfin on Roku during playback"); return true }
+
+        for destination in [auto, explicitLocal] {
+            let missing = destination.session(in: [alternative])
+            #expect(destination.needsManualRokuPlayback(on: .roku, session: missing))
+            #expect(destination.prepare(for: missing, on: roku, openApp: rejectLaunch) == .needsSession)
+            let compatible = destination.session(in: [alternative, idleRokuPlayer])
+            #expect(compatible == idleRokuPlayer)
+            #expect(!destination.needsManualRokuPlayback(on: .roku, session: compatible))
+            #expect(destination.prepare(for: compatible, on: roku, openApp: rejectLaunch) == .ready)
+        }
+        let remote = explicitRemote.session(in: [alternative])
+        #expect(remote == alternative)
+        #expect(!explicitRemote.needsManualRokuPlayback(on: .roku, session: remote))
+        #expect(explicitRemote.prepare(for: remote, on: roku, openApp: rejectLaunch) == .ready)
+        #expect(auto.prepare(for: nil, on: roku, provider: .plex) { _ in true } == .openingApp)
+    }
+
     @Test func rejectedRetryKeepsUnconfirmedPlaybackGuidance() {
         let player = client("Roku", host: livingRoom)
         let start = ContinuousClock.now
