@@ -1146,6 +1146,44 @@ final class JoystickUITests: XCTestCase {
         assertTabletopDirectionPadOnRight(minimumGap: 60)
     }
 
+    func testTabletopCanOpenWatchFromLiveTypingOrABufferedDraft() throws {
+        try requireDuoPosture("tabletop")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        addTeardownBlock { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        // On the partially open Duo, this rotates the inner display to portrait.
+        device.orientation = .landscapeLeft
+        for buffered in [false, true] {
+            launch(openMode: false, additionalArguments: [
+                "-padMode", "keyboard", "-demoBufferedKeyboard", buffered ? "YES" : "NO",
+            ])
+            let keyboard = app.keyboards.firstMatch
+            let draft = app.textFields["Search or type…"]
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            if buffered {
+                draft.typeText("Nature documentaries")
+                XCTAssertEqual(keyboardLog.label, "0:None")
+            } else {
+                tapSystemKey("q", on: keyboard)
+                XCTAssertEqual(keyboardLog.label, "1:q")
+            }
+
+            openWatchFromTabletopKeyboard(usingShortcut: buffered)
+            app.buttons["Remote"].tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            if buffered {
+                XCTAssertEqual(draft.value as? String, "Nature documentaries")
+                XCTAssertEqual(keyboardLog.label, "0:None")
+                app.buttons["Send text"].tap()
+                XCTAssertEqual(keyboardLog.label, "1:Nature documentaries")
+            } else {
+                tapSystemKey("x", on: keyboard)
+                XCTAssertEqual(keyboardLog.label, "2:x")
+            }
+            app.terminate()
+        }
+    }
+
     func testTabletopNavigationKeepsFollowingLiveTextInOrderDuringReconnect() throws {
         try requireDuoPosture("tabletop")
         for title in ["Back", "Home"] {
@@ -1434,6 +1472,7 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Left"].isHittable)
         XCTAssertLessThan(app.buttons["Play or pause"].frame.maxY, app.buttons["Left"].frame.minY)
         assertShortTabletopCompanionFits(width: 375)
+        openWatchFromTabletopKeyboard()
     }
 
     func testShortTabletopKeepsTheBufferedDraftInlineUntilSend() throws {
@@ -1547,6 +1586,23 @@ final class JoystickUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertEqual(keyboardLog.label, "1:Nature documentaries")
+    }
+
+    private func openWatchFromTabletopKeyboard(usingShortcut: Bool = false) {
+        let watch = app.buttons["tabletopKeyboardWatch"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(watch.isHittable)
+        XCTAssertLessThanOrEqual(watch.frame.maxY, keyboard.frame.minY + 1)
+        XCTAssertFalse(watch.frame.intersects(app.buttons["Clear typed text"].frame))
+        XCTAssertFalse(watch.frame.intersects(app.buttons["remoteNativeKeyboardToggle"].frame))
+        if usingShortcut {
+            app.typeKey("2", modifierFlags: .command)
+        } else {
+            watch.tap()
+        }
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Watch"].isSelected)
+        XCTAssertTrue(app.buttons["Remote"].isHittable)
     }
 
     func testEnteringTabletopMovesTheOpenDraftInline() throws {

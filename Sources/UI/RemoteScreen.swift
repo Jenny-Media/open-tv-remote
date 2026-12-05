@@ -44,6 +44,7 @@ struct RemoteScreen: View {
     @State private var tabletopNavigationPress: RemoteNavigationPress?
     @FocusState private var tabletopDraftFocused: Bool
     @State private var tabletopDraftSendFailed = false
+    var showsTabletopWatchShortcut = false
     var openKeyboardShortcut: () -> Void
     @Binding var hidesNativeKeyboard: Bool
     @State private var liveKeyboardInput = LiveKeyboardInput()
@@ -684,6 +685,11 @@ struct RemoteScreen: View {
             KeyboardClearButton { sendNativeKeyboardControl(.clear) }
                 .frame(width: 64, height: 44)
                 .frame(width: max(168, size))
+                .overlay(alignment: .leading) {
+                    if showsTabletopWatchShortcut {
+                        tabletopWatchShortcut
+                    }
+                }
                 .overlay(alignment: .trailing) {
                     let hidden = model.typesLive ? hidesNativeKeyboard : !tabletopDraftFocused
                     nativeKeyboardToggle(width: 44, hidden: hidden) {
@@ -692,6 +698,21 @@ struct RemoteScreen: View {
                     }
                 }
         }
+    }
+
+    private var tabletopWatchShortcut: some View {
+        Button {
+            Haptics.selection()
+            selectedTab.wrappedValue = .watch
+        } label: {
+            Image(systemName: "play.rectangle.on.rectangle")
+                .frame(width: 44, height: 44)
+                .background(KeySurface(shape: RoundedRectangle(cornerRadius: 12)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Watch")
+        .accessibilityIdentifier("tabletopKeyboardWatch")
+        .keyboardShortcut("2", modifiers: .command)
     }
 
     private func acceptBufferedTabletopNavigation() -> Bool {

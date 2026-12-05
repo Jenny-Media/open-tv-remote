@@ -273,15 +273,20 @@ private struct RemoteTabs: View {
     private var isTabletop: Bool { windowLayoutWithoutKeyboard.wrappedValue?.arrangement == .tabletop }
     private var locksRemotePage: Bool { model.remoteControlMode.isGestureMode && remoteIsActive }
 
+    #if os(iOS)
+    private var showsTabletopWatchShortcut: Bool {
+        isTabletop && tab == .remote && model.remoteControlMode == .keyboard &&
+            model.remoteCommandsAvailable && !hidesNativeKeyboard
+    }
+    #endif
+
     private var showsPageSwitcher: Bool {
         guard !isBook, !locksRemotePage else { return false }
         #if os(iOS)
-        if isTabletop && remoteIsActive &&
-            model.remoteControlMode == .keyboard && model.remoteCommandsAvailable && !hidesNativeKeyboard {
-            return false
-        }
-        #endif
+        return !showsTabletopWatchShortcut
+        #else
         return true
+        #endif
     }
 
     var body: some View {
@@ -333,6 +338,7 @@ private struct RemoteTabs: View {
         RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive },
                      selectedTab: $tab, showsBookApps: $showsBookApps,
                      windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard.wrappedValue,
+                     showsTabletopWatchShortcut: showsTabletopWatchShortcut,
                      openKeyboardShortcut: openKeyboardShortcut,
                      hidesNativeKeyboard: $hidesNativeKeyboard)
         #else
