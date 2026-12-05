@@ -814,11 +814,11 @@ struct RemoteScreen: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
             case .eyesFree:
-                JoystickScreen(compactHeight: true, showsNavigation: false, navigationPress: tabletopNavigationPress,
-                               pageIsActive: pageIsActive)
+                JoystickScreen(compactHeight: true, adaptiveBackBar: true, showsNavigation: false,
+                               navigationPress: tabletopNavigationPress, pageIsActive: pageIsActive)
             case .cursor:
                 CursorScreen(compactHeight: true, surfaceOnly: true, tabletop: true,
-                             navigationPress: tabletopNavigationPress, pageIsActive: pageIsActive)
+                             navigationPress: tabletopNavigationPress, adaptiveBackBar: true, pageIsActive: pageIsActive)
             }
         }
         .padding(.horizontal, 20)

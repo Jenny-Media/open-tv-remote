@@ -212,7 +212,7 @@ private struct CursorControls: View {
             Image(systemName: "gearshape")
                 .font(.system(size: 18 * controlScale, weight: .semibold))
                 .frame(width: tabletop || adaptiveBackBar ? scrollStripWidth : 52 * controlScale,
-                       height: (adaptiveBackBar ? 54 : 56) * controlScale)
+                       height: (adaptiveBackBar && !tabletop ? 54 : 56) * controlScale)
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
         }
         .buttonStyle(.plain)

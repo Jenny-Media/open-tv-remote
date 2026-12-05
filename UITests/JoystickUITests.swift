@@ -1628,15 +1628,19 @@ final class JoystickUITests: XCTestCase {
 
     private func assertTabletopNavigationUnchanged(from original: CGRect, file: StaticString = #filePath, line: UInt = #line) {
         // Number Pad also exposes a Back key inside its grid.
-        let back = app.buttons.matching(identifier: "Back").firstMatch
         let home = app.buttons["Home"]
-        XCTAssertTrue(back.isHittable, "Navigation Back is reachable", file: file, line: line)
+        XCTAssertTrue(tabletopNavigationBack.isHittable, "Navigation Back is reachable", file: file, line: line)
         XCTAssertTrue(home.isHittable, "Navigation Home is reachable", file: file, line: line)
-        let current = back.frame.union(home.frame)
+        let current = tabletopNavigationBack.frame.union(home.frame)
         XCTAssertEqual(current.minX, original.minX, accuracy: 1, file: file, line: line)
         XCTAssertEqual(current.minY, original.minY, accuracy: 1, file: file, line: line)
         XCTAssertEqual(current.width, original.width, accuracy: 1, file: file, line: line)
         XCTAssertEqual(current.height, original.height, accuracy: 1, file: file, line: line)
+    }
+
+    private var tabletopNavigationBack: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@ AND identifier != %@",
+                                         "Back", "eyesFreeBack", "lgCursorBack")).firstMatch
     }
 
     private func assertShortTabletopCompanionFits(width: CGFloat? = nil) {
@@ -1660,9 +1664,56 @@ final class JoystickUITests: XCTestCase {
         assertClearBelowDPad()
     }
 
+    func testTabletopJoystickShowsBackBelowTheTrackpad() throws {
+        try requireDuoPosture("tabletop")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(logInput: false)
+        assertTabletopBackBar("eyesFreeBack", below: stick)
+        captureKeyboard("Duo Tabletop joystick with Back")
+    }
+
+    func testShortTabletopTrackpadsKeepOnlyNavigationBack() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(logInput: false, additionalArguments: ["-demoLGCursor", "YES", "-demoShortTabletop", "YES"])
+        XCTAssertTrue(tabletopNavigationBack.isHittable)
+        let navigation = tabletopNavigationBack.frame.union(app.buttons["Home"].frame)
+        XCTAssertLessThan(navigation.maxY, stick.frame.minY)
+        XCTAssertFalse(app.buttons["eyesFreeBack"].exists)
+
+        selectMode("cursor", title: "Cursor")
+        let touchpad = app.descendants(matching: .any)["lgCursorTouchpad"].firstMatch
+        XCTAssertTrue(touchpad.waitForExistence(timeout: 5))
+        XCTAssertTrue(touchpad.isHittable)
+        XCTAssertLessThan(navigation.maxY, touchpad.frame.minY)
+        XCTAssertFalse(app.buttons["lgCursorBack"].exists)
+        assertTabletopNavigationUnchanged(from: navigation)
+    }
+
+    private func assertTabletopBackBar(_ identifier: String, below trackpad: XCUIElement,
+                                       file: StaticString = #filePath, line: UInt = #line) {
+        let back = app.buttons[identifier]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(back.isHittable, file: file, line: line)
+        XCTAssertTrue(tabletopNavigationBack.isHittable, file: file, line: line)
+        XCTAssertLessThan(tabletopNavigationBack.frame.maxY, trackpad.frame.minY, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(trackpad.frame.height, 259, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(back.frame.minY - trackpad.frame.maxY, 11, file: file, line: line)
+    }
+
     func testTabletopLGCursorLeavesRoomForTheTouchpad() throws {
         try requireDuoPosture("tabletop")
-        launch(openMode: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor"])
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(openMode: false, logInput: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor"])
         let touchpad = app.descendants(matching: .any)["lgCursorTouchpad"].firstMatch
         let settings = app.buttons["lgCursorSettings"]
         let volume = app.buttons["Volume up"]
@@ -1671,7 +1722,7 @@ final class JoystickUITests: XCTestCase {
         XCTAssertGreaterThan(touchpad.frame.width, app.windows.firstMatch.frame.width * 0.72)
         XCTAssertTrue(volume.isHittable)
         XCTAssertLessThan(volume.frame.maxY, touchpad.frame.minY)
-        XCTAssertEqual(app.buttons.matching(identifier: "Back").count, 1)
+        assertTabletopBackBar("lgCursorBack", below: touchpad)
         XCTAssertTrue(settings.isHittable)
         let strip = app.descendants(matching: .any).matching(identifier: "Scroll strip").firstMatch
         XCTAssertTrue(strip.isHittable)
