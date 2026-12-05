@@ -314,6 +314,41 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(button(containing: "After the Rain", inside: grid).waitForExistence(timeout: 4))
     }
 
+    func testDuoRotationKeepsTheOpenWatchLibraryInBounds() throws {
+        try requirePlacement("book")
+        let device = XCUIDevice.shared
+        // The partially open Duo's inner display reports a different interface orientation.
+        addTeardownBlock { device.orientation = .portrait }
+        device.orientation = .portrait
+        openLibrary(provider: "jellyfin")
+        let playback = element("watchNowPlayingPanel")
+        let search = app.textFields["watchLibrarySearch"]
+        XCTAssertTrue(playback.waitForExistence(timeout: 5))
+
+        device.orientation = .landscapeLeft
+        let miniPlayer = element("watchOpenPlaybackControls")
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Watch"].isSelected)
+        capture("duo-watch-after-book-to-tabletop")
+
+        let searchFrame = search.frame
+        let window = app.windows.firstMatch.frame
+        XCTAssertLessThan(window.width, window.height)
+        // Allow for the system toolbar inset while ruling out a partial page.
+        XCTAssertEqual(searchFrame.midX, window.midX, accuracy: 48)
+        XCTAssertGreaterThanOrEqual(searchFrame.minX, window.minX)
+        XCTAssertLessThanOrEqual(searchFrame.maxX, window.maxX)
+        XCTAssertGreaterThan(searchFrame.width, window.width * 0.75)
+        XCTAssertTrue(search.isHittable)
+        XCTAssertFalse(app.buttons["OK"].isHittable)
+        XCTAssertTrue(miniPlayer.isHittable)
+
+        device.orientation = .portrait
+        XCTAssertTrue(playback.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.isHittable)
+        XCTAssertTrue(app.buttons["Watch"].isSelected)
+    }
+
     private func requirePlacement(_ placement: String) throws {
         guard ProcessInfo.processInfo.environment["OPEN_REMOTE_WATCH_EXPECTED_PLACEMENT"] == placement else {
             throw XCTSkip("This flow requires the \(placement) layout.")
