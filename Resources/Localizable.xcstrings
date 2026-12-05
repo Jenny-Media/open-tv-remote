@@ -1082,6 +1082,46 @@
         }
       }
     },
+    "Choose another player": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anderen Player wählen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elegir otro reproductor"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の再生先を選ぶ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 재생 기기 선택"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择其他播放设备"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇其他播放裝置"
+          }
+        }
+      }
+    },
     "Choose or reconnect to your TV above.": {
       "localizations": {
         "de": {
@@ -4286,6 +4326,46 @@
         }
       }
     },
+    "Jellyfin videos must be started on your Roku.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starte Videos in Jellyfin direkt auf deinem Roku."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia los vídeos de Jellyfin desde tu Roku."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jellyfin の動画は Roku で再生を開始してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jellyfin 동영상은 Roku에서 재생을 시작하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 Roku 上开始播放 Jellyfin 视频。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在 Roku 上開始播放 Jellyfin 影片。"
+          }
+        }
+      }
+    },
     "Just a TV Remote can control Google TV, Android TV, Roku, Samsung and LG TVs on your local network.": {
       "localizations": {
         "de": {
@@ -6203,6 +6283,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "開啟 %@"
+          }
+        }
+      }
+    },
+    "Open Jellyfin on Roku": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jellyfin auf Roku öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Jellyfin en Roku"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roku で Jellyfin を開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roku에서 Jellyfin 열기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Roku 上打开 Jellyfin"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Roku 上開啟 Jellyfin"
           }
         }
       }
