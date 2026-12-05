@@ -291,16 +291,20 @@ struct WatchLibraryPage: View {
         let isSeries = route.item.type == "Series"
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button(action: goBack) {
-                    Image(systemName: "chevron.backward")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                if isCurrent {
+                    Button(action: goBack) {
+                        Image(systemName: "chevron.backward")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    .accessibilityIdentifier("watchLibraryBack")
+                    .keyboardShortcut(browserIsActive ? KeyboardShortcut("[", modifiers: .command) : nil)
+                } else {
+                    Color.clear.frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-                .accessibilityIdentifier("watchLibraryBack")
-                .keyboardShortcut(isCurrent && browserIsActive ? KeyboardShortcut("[", modifiers: .command) : nil)
 
                 Text(route.item.name)
                     .font(.headline)

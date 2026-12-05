@@ -1,27 +1,5 @@
 import SwiftUI
 
-enum BookCompanionPage {
-    case remote
-    case watch
-    case apps(returnToWatch: Bool)
-
-    var returnTab: Int {
-        switch self {
-        case .remote: 0
-        case .watch: 1
-        case .apps(let returnToWatch): returnToWatch ? 1 : 0
-        }
-    }
-
-    mutating func showApps() {
-        switch self {
-        case .remote: self = .apps(returnToWatch: false)
-        case .watch: self = .apps(returnToWatch: true)
-        case .apps: break
-        }
-    }
-}
-
 #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
 @available(iOS 27.1, *)
 extension GeometryProxy {
@@ -45,7 +23,8 @@ struct RemoteScreen: View {
     @Environment(AppModel.self) private var model
     var usesSystemToolbar = false
     var pageIsActive: () -> Bool = { true }
-    var bookPage: Binding<BookCompanionPage> = .constant(.remote)
+    var selectedTab: Binding<RemoteTab> = .constant(.remote)
+    var showsBookApps: Binding<Bool> = .constant(false)
     var windowLayoutWithoutKeyboard: RemoteWindowLayout?
     private var mode: PadMode {
         switch model.remoteControlMode {
@@ -271,7 +250,7 @@ struct RemoteScreen: View {
                             }
                         }
                     }
-                    if showsBookPlayback, case .watch = bookPage.wrappedValue {
+                    if showsBookPlayback && selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue {
                         WatchPlaybackDock(placement: .book)
                     }
                 }
@@ -348,20 +327,19 @@ struct RemoteScreen: View {
 
     private func bookCompanion(showsPlaybackDock: Bool) -> some View {
         VStack(spacing: 0) {
-            switch bookPage.wrappedValue {
-            case .remote:
-                bookControls
-            case .watch:
+            if showsBookApps.wrappedValue {
+                BookAppsPane { showsBookApps.wrappedValue = false }
+            } else if selectedTab.wrappedValue == .watch {
                 WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true,
-                            openApps: { bookPage.wrappedValue.showApps() })
-            case let .apps(returnToWatch):
-                BookAppsPane { bookPage.wrappedValue = returnToWatch ? .watch : .remote }
+                            openApps: { showsBookApps.wrappedValue = true })
+            } else {
+                bookControls
             }
-            PageSwitcher(page: Binding {
-                if case .remote = bookPage.wrappedValue { return 0 }
-                return 1
-            } set: { page in
-                bookPage.wrappedValue = page == 0 ? .remote : .watch
+            PageSwitcher(tab: Binding {
+                showsBookApps.wrappedValue ? .watch : selectedTab.wrappedValue
+            } set: { tab in
+                showsBookApps.wrappedValue = false
+                selectedTab.wrappedValue = tab
             })
         }
     }
@@ -371,7 +349,7 @@ struct RemoteScreen: View {
             VStack(spacing: 16) {
                 remoteHeader(showTV: true, showsShortcuts: false)
                 if !usesSystemToolbar {
-                    let openApps = { bookPage.wrappedValue.showApps() }
+                    let openApps = { showsBookApps.wrappedValue = true }
                     ViewThatFits(in: .horizontal) {
                         TopBar(showsTVSelection: false, openApps: openApps)
                             .fixedSize(horizontal: true, vertical: false)
@@ -920,13 +898,8 @@ struct RemoteScreen: View {
         return RemoteModeLayout {
             HStack(spacing: 8) {
                 navRow
-                if book && model.current != nil {
-                    switch bookPage.wrappedValue {
-                    case .remote:
-                        EmptyView()
-                    case .watch, .apps:
-                        TVControlsButton(prefersPopover: true)
-                    }
+                if book && model.current != nil && (selectedTab.wrappedValue == .watch || showsBookApps.wrappedValue) {
+                    TVControlsButton(prefersPopover: true)
                 }
             }
         } controls: {
