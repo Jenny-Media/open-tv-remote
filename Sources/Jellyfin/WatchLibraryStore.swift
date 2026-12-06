@@ -96,7 +96,6 @@ final class WatchLibraryStore {
         let listedAt: ContinuousClock.Instant
         let previousEndpoint: String?
         var continuouslyListed = true
-        var coListedSessionIDs: Set<String> = []
     }
     private struct RokuMove {
         let at: ContinuousClock.Instant
@@ -558,16 +557,10 @@ final class WatchLibraryStore {
         let observed = canResolveLocation
             ? playerIsOnTV(choice?.clientID, host: host, tvID: tvID, sessionID: choice?.sessionID) : nil
         let selectedOnTV = observed ?? choice?.onSelectedTV
-        let selectedAddress = choice.flatMap { choice in
-            choice.sessionID.flatMap { playerAddresses[choice.clientID]?[$0] }
-        }
-        let distinctSessionIDs = (selectedAddress?.coListedSessionIDs ?? []).union(choice?.coListedSessionIDs ?? [])
         return JellyfinDestination(tvHost: host, selectedClient: choice?.clientID,
                                    selectedOnTV: selectedOnTV,
                                    requiresLocalSessionForLocalChoice: preferObservedLocation,
-                                   selectedSessionID: preferObservedLocation ? choice?.sessionID : nil,
-                                   distinctSessionIDs: distinctSessionIDs,
-                                   verifiedExternalEndpoint: preferObservedLocation ? choice?.verifiedExternalEndpoint : nil)
+                                   selectedSessionID: choice?.sessionID)
     }
 
     func target(for tv: TVDevice?) -> WatchPlayer? {
@@ -596,9 +589,14 @@ final class WatchLibraryStore {
         return destination.needsManualRokuPlayback(on: .roku, session: destination.session(in: locatedSessions(forTVID: tvID)))
     }
 
-    func hasCompatibleJellyfinPlayer(on tv: TVDevice?) -> Bool {
-        guard let tv else { return false }
-        return locatedSessions(for: tv).contains { $0.isAt(tv.host) }
+    func playbackTargetName(for tv: TVDevice?) -> String? {
+        if let name = target(for: tv)?.displayName { return name }
+        if provider == .jellyfin, hasSessionListing, let server,
+           let choice = selectedTargets[server.id, server.userID, tv?.id] {
+            if let name = choice.displayName { return String(localized: "\(name) unavailable") }
+            return String(localized: "The selected Jellyfin player is unavailable.")
+        }
+        return destination(for: tv).targetsSelectedTV ? tv?.name : nil
     }
 
     private func playerIsOnTV(_ clientID: String?, host: String?, tvID: String?, sessionID: String? = nil) -> Bool? {
@@ -644,7 +642,6 @@ final class WatchLibraryStore {
             }
             vacatedRokuAddresses[tvID] = vacated.sessionIDs.isEmpty ? nil : vacated
         }
-        let staleAtVacatedAddresses = Set(vacatedRokuAddresses.values.flatMap(\.sessionIDs))
         let choices = selectedTargets.accountChoices(server: server.id, user: server.userID)
         let tracked = listedClients.union(choices.values.map(\.clientID))
         let chosenSessions = Set(choices.values.compactMap(\.sessionID))
@@ -660,18 +657,8 @@ final class WatchLibraryStore {
                 if let endpoint = player.remoteEndPoint, !endpoint.isEmpty {
                     let prior = previous[player.id].flatMap { $0.continuouslyListed ? $0 : nil }
                     let previousEndpoint = prior?.endpoint == endpoint ? prior?.previousEndpoint : prior?.endpoint
-                    var address = PlayerAddress(endpoint: endpoint, listedAt: started, previousEndpoint: previousEndpoint)
-                    if provider == .jellyfin {
-                        address.coListedSessionIDs = previous[player.id]?.coListedSessionIDs ?? []
-                        // A stale row at a vacated address does not distinguish two receivers.
-                        if !staleAtVacatedAddresses.contains(player.id) {
-                            for sibling in players where sibling.id != player.id && !staleAtVacatedAddresses.contains(sibling.id) {
-                                guard sibling.remoteEndPoint?.isEmpty == false else { continue }
-                                address.coListedSessionIDs.insert(sibling.id)
-                            }
-                        }
-                    }
-                    observed[player.id] = address
+                    observed[player.id] = PlayerAddress(endpoint: endpoint, listedAt: started,
+                                                        previousEndpoint: previousEndpoint)
                 } else {
                     observed[player.id] = previous[player.id]
                 }
@@ -716,30 +703,6 @@ final class WatchLibraryStore {
             }
         }
         selectedTargets.observe(fresh, server: server.id, user: server.userID, excludingTVIDs: excludedTVs)
-        guard provider == .jellyfin else { return }
-        for (tvID, choice) in selectedTargets.accountChoices(server: server.id, user: server.userID)
-            where tvID.hasPrefix(TVBrand.roku.rawValue + "@") && !excludedTVs.contains(tvID) {
-            guard let oldSession = choice.sessionID else { continue }
-            let host = String(tvID.dropFirst(TVBrand.roku.rawValue.count + 1))
-            let destination = destination(host: host, tvID: tvID, preferObservedLocation: true)
-            var updated = choice
-            var coListed = (choice.coListedSessionIDs ?? [])
-                .union(playerAddresses[choice.clientID]?[oldSession]?.coListedSessionIDs ?? [])
-            // Carry the choice and its evidence forward only when the listing confirms the receiver's location.
-            if let onSelectedTV = choice.onSelectedTV, destination.selectedOnTV == onSelectedTV,
-               let resolved = destination.session(in: locatedSessions(forTVID: tvID)),
-               resolved.id == oldSession || !listedSessions.contains(oldSession),
-               let listed = byClient[choice.clientID]?.first(where: { $0.id == resolved.id }),
-               let endpoint = listed.remoteEndPoint, !endpoint.isEmpty, listed.isAt(host) == onSelectedTV {
-                updated.sessionID = resolved.id
-                if !onSelectedTV { updated.verifiedExternalEndpoint = endpoint }
-                coListed.formUnion(playerAddresses[choice.clientID]?[resolved.id]?.coListedSessionIDs ?? [])
-            }
-            updated.coListedSessionIDs = coListed.isEmpty ? nil : coListed
-            if updated != choice {
-                selectedTargets[server.id, server.userID, tvID] = updated
-            }
-        }
     }
 
     private func locatedSessions(for tv: TVDevice?) -> [WatchPlayer] {
@@ -883,23 +846,9 @@ final class WatchLibraryStore {
             } else {
                 onSelectedTV = tv.map { session.isAt($0.host) } ?? false
             }
-            let selectedSessionID = provider == .jellyfin && tv?.brand == .roku ? session.id : nil
-            let sameChoice = previous?.clientID == session.destinationID && previous?.sessionID == selectedSessionID
-            let externalEndpoint: String?
-            var coListedSessionIDs: Set<String> = []
-            if let selectedSessionID {
-                coListedSessionIDs = (playerAddresses[session.destinationID]?[selectedSessionID]?.coListedSessionIDs ?? [])
-                    .union(sameChoice ? previous?.coListedSessionIDs ?? [] : [])
-            }
-            if selectedSessionID != nil, onSelectedTV == false {
-                externalEndpoint = sessionWithKnownAddress(session).remoteEndPoint.flatMap { $0.isEmpty ? nil : $0 }
-                    ?? (sameChoice ? previous?.verifiedExternalEndpoint : nil)
-            } else {
-                externalEndpoint = nil
-            }
             return JellyfinTargetPreferences.Choice(clientID: session.destinationID, onSelectedTV: onSelectedTV,
-                                                    sessionID: selectedSessionID, verifiedExternalEndpoint: externalEndpoint,
-                                                    coListedSessionIDs: coListedSessionIDs.isEmpty ? nil : coListedSessionIDs)
+                                                    sessionID: provider == .jellyfin ? session.id : nil,
+                                                    displayName: provider == .jellyfin ? session.displayName : nil)
         }
         guard previous != choice else { return }
         cancelPlayback()

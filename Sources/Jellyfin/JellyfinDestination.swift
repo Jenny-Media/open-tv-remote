@@ -7,8 +7,6 @@ struct JellyfinDestination {
     var selectedOnTV: Bool? = false
     var requiresLocalSessionForLocalChoice = false
     var selectedSessionID: String?
-    var distinctSessionIDs: Set<String> = []
-    var verifiedExternalEndpoint: String?
 
     var targetsSelectedTV: Bool {
         tvHost != nil && (selectedClient == nil || selectedOnTV == true)
@@ -17,27 +15,20 @@ struct JellyfinDestination {
     func session(in sessions: [WatchPlayer]) -> WatchPlayer? {
         if let selectedClient {
             let chosen = sessions.filter { $0.destinationID == selectedClient }
-            if let selectedSessionID, let exact = chosen.first(where: { $0.id == selectedSessionID }) {
-                return exact
+            // Jellyfin derives the session ID from the client, device and user. A different
+            // session sharing the device ID or address cannot replace an explicit choice.
+            if let selectedSessionID { return chosen.first { $0.id == selectedSessionID } }
+            guard requiresLocalSessionForLocalChoice, let tvHost, let selectedOnTV else {
+                return chosen.count == 1 ? chosen.first : nil
             }
-            guard requiresLocalSessionForLocalChoice, let tvHost else { return chosen.first }
-            guard let selectedOnTV else { return selectedSessionID == nil && chosen.count == 1 ? chosen.first : nil }
-            if selectedOnTV {
-                let local = chosen.filter { $0.isAt(tvHost) && !distinctSessionIDs.contains($0.id) }
-                return selectedSessionID == nil || local.count == 1 ? local.first : nil
+            let located = chosen.filter {
+                $0.remoteEndPoint?.isEmpty == false && $0.isAt(tvHost) == selectedOnTV
             }
-            let external = chosen.filter {
-                guard let endpoint = $0.remoteEndPoint, !endpoint.isEmpty, !$0.isAt(tvHost),
-                      !distinctSessionIDs.contains($0.id) else { return false }
-                if selectedSessionID == nil { return true }
-                guard let verifiedExternalEndpoint else { return false }
-                return WatchPlayer.address(endpoint, matches: verifiedExternalEndpoint)
-                    || WatchPlayer.address(verifiedExternalEndpoint, matches: endpoint)
-            }
-            return external.count == 1 ? external.first : nil
+            return located.count == 1 ? located.first : nil
         }
         guard let tvHost else { return nil }
         let local = sessions.filter { $0.isAt(tvHost) }
+        if requiresLocalSessionForLocalChoice { return local.count == 1 ? local.first : nil }
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
     }
 
@@ -321,8 +312,7 @@ struct JellyfinTargetPreferences: Equatable {
         let clientID: String
         let onSelectedTV: Bool?
         var sessionID: String?
-        var verifiedExternalEndpoint: String?
-        var coListedSessionIDs: Set<String>?
+        var displayName: String?
     }
 
     private var choices: [String: [String: Choice]]
@@ -396,7 +386,7 @@ struct JellyfinTargetPreferences: Equatable {
                 let external = matching.filter { $0.remoteEndPoint?.isEmpty == false && !$0.isAt(host) }
                 if external.count == 1, let player = external.first {
                     choices[tvID]?[account] = Choice(clientID: choice.clientID, onSelectedTV: false, sessionID: player.id,
-                                                     verifiedExternalEndpoint: player.remoteEndPoint)
+                                                     displayName: player.displayName)
                 }
                 // The remaining Roku row can share this client ID without being the saved receiver.
                 continue
@@ -407,7 +397,7 @@ struct JellyfinTargetPreferences: Equatable {
                 continue
             }
             choices[tvID]?[account] = Choice(clientID: choice.clientID, onSelectedTV: true, sessionID: choice.sessionID,
-                                             coListedSessionIDs: choice.coListedSessionIDs)
+                                             displayName: choice.displayName)
         }
     }
 

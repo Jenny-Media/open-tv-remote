@@ -818,7 +818,7 @@ struct WatchPlaybackDock: View {
                     } else {
                         WatchPlaybackPlaceholder(library: library)
                     }
-                    WatchPlayerTarget(provider: library.provider, name: library.target(for: model.current)?.displayName)
+                    WatchPlayerTarget(provider: library.provider, name: library.playbackTargetName(for: model.current))
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -893,9 +893,7 @@ struct WatchRokuPlaybackGuidance: View {
     var body: some View {
         let players = library.availablePlayers(for: model.current)
         VStack(alignment: .leading, spacing: 6) {
-            Text(library.hasCompatibleJellyfinPlayer(on: model.current)
-                 ? String(localized: "The selected Jellyfin player is unavailable.")
-                 : String(localized: "Jellyfin videos must be started on your Roku."))
+            Text("Choose the video in Jellyfin on your Roku.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.label)
                 .fixedSize(horizontal: false, vertical: true)
@@ -946,8 +944,7 @@ private struct WatchPlayerPicker: View {
 
     var body: some View {
         let tv = model.current
-        let playerName = library.target(for: tv)?.displayName
-            ?? (library.destination(for: tv).targetsSelectedTV ? tv?.name : nil)
+        let playerName = library.playbackTargetName(for: tv)
         Button {
             showingPlayers = true
         } label: {
