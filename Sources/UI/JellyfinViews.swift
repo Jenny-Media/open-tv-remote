@@ -889,20 +889,19 @@ private struct WatchPlayingTitle: View {
 struct WatchRokuPlaybackGuidance: View {
     @Environment(AppModel.self) private var model
     @Environment(WatchLibraryStore.self) private var library
-    @State private var launchFailed = false
 
     var body: some View {
+        let players = library.availablePlayers(for: model.current)
         VStack(alignment: .leading, spacing: 6) {
-            Text("Jellyfin videos must be started on your Roku.")
+            Text(library.hasCompatibleJellyfinPlayer(on: model.current)
+                 ? String(localized: "The selected Jellyfin player is unavailable.")
+                 : String(localized: "Jellyfin videos must be started on your Roku."))
                 .font(.subheadline)
                 .foregroundStyle(Theme.label)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("watchRokuPlaybackNotice")
 
-            Button {
-                guard model.current?.brand == .roku, let app = WatchLibraryStore.launchApp(for: .roku) else { return }
-                launchFailed = !model.launch(app)
-            } label: {
+            Button(action: model.openJellyfinOnRoku) {
                 Label("Open Jellyfin on Roku", systemImage: "arrow.up.right.square")
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -911,14 +910,14 @@ struct WatchRokuPlaybackGuidance: View {
             .foregroundStyle(Theme.accent)
             .accessibilityIdentifier("watchOpenJellyfinOnRoku")
 
-            if launchFailed, let tv = model.current {
-                Text("Couldn't open Jellyfin on \(tv.name). Connect to the TV or open Jellyfin directly.")
+            if model.jellyfinRokuLaunchUnconfirmed, let tv = model.current {
+                Text("Couldn't confirm Jellyfin opened on \(tv.name). Check the TV or open Jellyfin there.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
             }
-            if !library.sessions.isEmpty {
+            if !players.isEmpty {
                 Menu {
-                    ForEach(library.sessions) { player in
+                    ForEach(players) { player in
                         Button(player.displayName ?? player.title) {
                             model.selectWatchPlayback(library, player: player)
                         }
@@ -937,7 +936,6 @@ struct WatchRokuPlaybackGuidance: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(KeySurface(shape: RoundedRectangle(cornerRadius: 14)))
-        .onChange(of: model.currentID) { _, _ in launchFailed = false }
     }
 }
 
@@ -970,7 +968,7 @@ private struct WatchPlayerPicker: View {
                             if model.current != nil {
                                 Button("Use selected TV") { select(candidate, player: nil) }
                             }
-                            ForEach(candidate.sessions) { player in
+                            ForEach(candidate.availablePlayers(for: model.current)) { player in
                                 let name = player.displayName ?? player.title
                                 Button(name) { select(candidate, player: player) }
                                     .accessibilityLabel(candidate.provider.name + " · " + name)
@@ -1111,7 +1109,7 @@ private struct WatchTransportButton: View {
             case .stop: (.stop, nil)
             case .next: (.next, nil)
             }
-            library.send(command, to: session, seekBy: offset) {
+            library.send(command, to: session, on: model.current, seekBy: offset) {
                 model.currentID == tvID && model.watchPlaybackLibrary === library
                     && library.target(for: model.current)?.id == session.player.id
             }

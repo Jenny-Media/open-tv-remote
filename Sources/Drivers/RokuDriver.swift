@@ -158,7 +158,8 @@ final class RokuDriver: TVDriver {
     }
 
     func launch(_ launch: TVAppLaunch) {
-        enqueue("launch/\(launch.app.launchID)", isCurrent: launch.beginDispatch)
+        enqueue("launch/\(launch.app.launchID)", isCurrent: launch.beginDispatch,
+                onResult: { launch.reportRokuResult(accepted: $0) })
     }
 
     func installedApps() async -> [TVApp]? {
@@ -170,7 +171,8 @@ final class RokuDriver: TVDriver {
 
     @discardableResult
     private func enqueue(_ path: String, key: RemoteKey? = nil, request: RemoteInputRequest? = nil,
-                         isCurrent: @escaping @MainActor () -> Bool = { true }) -> Task<Void, Never> {
+                         isCurrent: @escaping @MainActor () -> Bool = { true },
+                         onResult: (@MainActor (Bool) -> Void)? = nil) -> Task<Void, Never> {
         if device.rokuIdentity != nil, state != .connecting, state != .connected { connect() }
         let previous = queue
         let token = generation
@@ -179,6 +181,8 @@ final class RokuDriver: TVDriver {
         // Percent-encoded paths must not be re-encoded by appending(path:).
         let url = URL(string: base.absoluteString + "/" + path)!
         let operation = Task { @MainActor [weak self] in
+            var accepted = false
+            defer { onResult?(accepted) }
             await previous?.value
             guard let self, !Task.isCancelled, token == self.generation else { return }
             if self.device.rokuIdentity != nil {
@@ -198,6 +202,7 @@ final class RokuDriver: TVDriver {
             switch status {
             case 200?, 202?, 204?:
                 guard request?.isCancelled != true else { return }
+                accepted = true
                 if self.state != .connected { self.state = .connected }
                 self.retryDeviceInfoIfReachable()
             case 403?:

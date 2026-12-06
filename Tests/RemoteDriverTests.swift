@@ -33,6 +33,41 @@ private func waitUntil(_ condition: () -> Bool) async {
 struct RemoteDriverTests {
     enum RokuRelocationCase: CaseIterable { case alreadySaved, unsavedLookalike, moved }
 
+    @Test func rokuJellyfinTileSharesLaunchFeedbackAndTargetsOnlyTheSelectedTV() async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let tv = TVDevice(name: "Roku", brand: .roku, host: "192.0.2.10")
+        defer {
+            model.forget(tv)
+            LocalHTTP.reset()
+        }
+        model.select(tv)
+        await waitUntil { model.state == .connected }
+        let jellyfinCancellations = model.jellyfin.playbackCancellations
+        let plexCancellations = model.plex.playbackCancellations
+
+        model.openJellyfinOnRoku()
+        await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
+        LocalHTTP.complete("/launch/592369", status: 404)
+        await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
+
+        #expect(model.launch(TVApp(name: "Jellyfin tile", launchID: "592369")))
+        #expect(model.jellyfinRokuLaunchUnconfirmed)
+        await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
+        LocalHTTP.complete("/launch/592369", status: 200)
+        await waitUntil { !model.jellyfinRokuLaunchUnconfirmed }
+        #expect(model.jellyfin.supersededTVIDs == [tv.id, tv.id])
+        #expect(model.plex.supersededTVIDs == [tv.id, tv.id])
+        #expect(model.jellyfin.playbackCancellations == jellyfinCancellations)
+        #expect(model.plex.playbackCancellations == plexCancellations)
+
+        #expect(model.launch(TVApp(name: "Netflix", launchID: "12")))
+        #expect(model.jellyfin.playbackCancellations == jellyfinCancellations + 1)
+        #expect(model.plex.playbackCancellations == plexCancellations + 1)
+        await waitUntil { LocalHTTP.completions["/launch/12"] != nil }
+        LocalHTTP.complete("/launch/12", status: 200)
+    }
+
     @Test(arguments: RokuRelocationCase.allCases)
     func failedRokuCommandOnlyRelocatesToTheSameHardware(scenario: RokuRelocationCase) async {
         LocalHTTP.reset()
@@ -75,6 +110,93 @@ struct RemoteDriverTests {
             #expect(model.currentID == candidate.id)
             #expect(model.devices.map(\.id) == [candidate.id])
         }
+    }
+
+    @Test func failedJellyfinLaunchStaysVisibleAfterTheSameRokuMoves() async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let identity = TVDevice.RokuIdentity(serialNumber: "LIVING10", deviceID: "DEV10")
+        let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10", rokuIdentity: identity)
+        let found = DiscoveredTV(name: "Roku TV", brand: .roku, host: "192.0.2.20", rokuIdentity: identity)
+        defer {
+            model.sceneDidEnterBackground()
+            DeviceStore.currentID = nil
+            LocalHTTP.reset()
+        }
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>LIVING10</serial-number><device-id>DEV10</device-id></device-info>".utf8)
+        model.select(saved)
+        await waitUntil { model.state == .connected }
+        model.discovery.completedResults = [found]
+        model.openJellyfinOnRoku()
+        await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
+        LocalHTTP.complete("/launch/592369", status: nil)
+        await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
+        await waitUntil { model.currentID == found.id && model.state == .connected }
+        #expect(model.jellyfinRokuLaunchUnconfirmed)
+        #expect(LocalHTTP.started == ["/launch/592369"])
+
+        model.openJellyfinOnRoku()
+        #expect(model.jellyfinRokuLaunchUnconfirmed)
+        await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
+        LocalHTTP.complete("/launch/592369", status: 200)
+        await waitUntil { !model.jellyfinRokuLaunchUnconfirmed }
+    }
+
+    @Test func supersededJellyfinRetryCannotClearThePreviousLaunchWarning() async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let tv = TVDevice(name: "Roku", brand: .roku, host: "192.0.2.10")
+        defer {
+            model.forget(tv)
+            LocalHTTP.reset()
+        }
+        model.select(tv)
+        await waitUntil { model.state == .connected }
+        let path = "/launch/592369"
+        model.openJellyfinOnRoku()
+        await waitUntil { LocalHTTP.completions[path] != nil }
+        LocalHTTP.complete(path, status: 404)
+        await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
+
+        model.openJellyfinOnRoku()
+        await waitUntil { LocalHTTP.completions[path] != nil }
+        #expect(model.launch(TVApp(name: "Netflix", launchID: "12")))
+        LocalHTTP.complete(path, status: 200)
+        await waitUntil { LocalHTTP.completions["/launch/12"] != nil }
+        LocalHTTP.complete("/launch/12", status: 200)
+        #expect(model.jellyfinRokuLaunchUnconfirmed)
+    }
+
+    @Test func pendingJellyfinLaunchBecomesUnconfirmedWhenTheSameRokuMoves() async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let identity = TVDevice.RokuIdentity(serialNumber: "LIVING10", deviceID: "DEV10")
+        let saved = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10", rokuIdentity: identity)
+        var moved = saved
+        moved.host = "192.0.2.20"
+        defer {
+            DeviceStore.shared = nil
+            model.sceneDidEnterBackground()
+            DeviceStore.currentID = nil
+            LocalHTTP.reset()
+        }
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>LIVING10</serial-number><device-id>DEV10</device-id></device-info>".utf8)
+        model.select(saved)
+        await waitUntil { model.state == .connected }
+        let path = "/launch/592369"
+        model.openJellyfinOnRoku()
+        await waitUntil { LocalHTTP.completions[path] != nil }
+        #expect(!model.jellyfinRokuLaunchUnconfirmed)
+
+        DeviceStore.shared = [moved]
+        NotificationCenter.default.post(name: CloudSettings.didChange, object: nil,
+                                        userInfo: ["keys": [CloudSettings.devices]])
+        await waitUntil { model.currentID == moved.id && model.state == .connected }
+        #expect(model.jellyfinRokuLaunchUnconfirmed)
+        LocalHTTP.complete(path, status: 200)
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(model.jellyfinRokuLaunchUnconfirmed)
+        #expect(LocalHTTP.started == [path])
     }
 
     @Test(arguments: [true, false])
@@ -531,6 +653,38 @@ struct RemoteDriverTests {
         #expect(!LocalHTTP.started.contains("/launch/592369"))
         #expect(dispatches == 0)
         LocalHTTP.complete("/launch/12")
+    }
+
+    @Test(arguments: [200, 202, 204, 403, 404, nil] as [Int?])
+    func rokuReportsWhetherTheTVAcceptedTheAppLaunch(status: Int?) async {
+        LocalHTTP.reset()
+        let driver = RokuDriver(device: TVDevice(name: "Roku", brand: .roku, host: "192.0.2.10"))
+        defer { driver.disconnect(); LocalHTTP.reset() }
+        var results: [Bool] = []
+        driver.launch(TVAppLaunch(app: TVApp(name: "Jellyfin", launchID: "592369"), isCurrent: { true },
+                                  onRokuResult: { results.append($0) }))
+        await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
+        #expect(results.isEmpty)
+        LocalHTTP.complete("/launch/592369", status: status)
+        await waitUntil { !results.isEmpty }
+        #expect(results == [[200, 202, 204].contains(status ?? 0)])
+    }
+
+    @Test func rokuDoesNotReportAnAppLaunchResultAfterTheDestinationChanges() async {
+        LocalHTTP.reset()
+        let driver = RokuDriver(device: TVDevice(name: "Roku", brand: .roku, host: "192.0.2.10"))
+        defer { driver.disconnect(); LocalHTTP.reset() }
+        var isCurrent = true
+        var results: [Bool] = []
+        driver.launch(TVAppLaunch(app: TVApp(name: "Jellyfin", launchID: "592369"), isCurrent: { isCurrent },
+                                  onRokuResult: { results.append($0) }))
+        await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
+        isCurrent = false
+        driver.send(.home)
+        LocalHTTP.complete("/launch/592369", status: 404)
+        await waitUntil { LocalHTTP.completions["/keypress/Home"] != nil }
+        #expect(results.isEmpty)
+        LocalHTTP.complete("/keypress/Home")
     }
 
     @Test func rokuDisconnectInvalidatesEveryQueuedNormalCommandAndOldResponse() async {

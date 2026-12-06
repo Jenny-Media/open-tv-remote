@@ -89,7 +89,9 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     }
 
     func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
-              deadline: ContinuousClock.Instant?) async throws -> WatchPlayReceipt {
+              deadline: ContinuousClock.Instant?, beginDispatch: WatchPlayDispatch?) async throws -> WatchPlayReceipt {
+        if let beginDispatch, !(await beginDispatch()) { throw CancellationError() }
+        try Task.checkCancellation()
         if items.first == "movie" {
             if provider == .plex && scenario == .plexTargetChanges {
                 current = nil

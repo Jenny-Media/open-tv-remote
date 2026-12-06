@@ -119,6 +119,80 @@ struct PlexAPITests {
         })
     }
 
+    @Test func supersededPlexPlayDoesNotReachThePlayerAfterPreparation() async {
+        let calls = RequestLog()
+        let api = mockAPI(calls: calls) { request in
+            switch request.url?.path {
+            case "/playQueues": return (200, #"{"MediaContainer":{"playQueueID":123}}"#)
+            case "/security/token": return (200, #"{"MediaContainer":{"token":"short-lived"}}"#)
+            default: return (500, "")
+            }
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await api.play(["42"], on: "roku", command: .now, startTicks: nil, beginDispatch: { false })
+        }
+        let paths = await calls.requests.map { $0.url?.path }
+        #expect(paths == ["/identity", "/playQueues", "/identity", "/security/token", "/identity"])
+    }
+
+    @Test(arguments: [true, false])
+    @MainActor func rokuOpenDuringFinalIdentityCheckRevokesOnlyItsPlexResume(sameTV: Bool) async throws {
+        let tv = TVDevice(name: "Roku", brand: .roku, host: "192.0.2.20")
+        let receiver = WatchPlayer(id: "plex-player", deviceID: "plex-player", deviceName: "Plex",
+                                   client: "Plex", remoteEndPoint: sameTV ? tv.host : "192.0.2.30",
+                                   remoteControl: true, nowPlaying: nil, playState: nil)
+        let destination = JellyfinDestination(tvHost: tv.host, selectedClient: receiver.destinationID)
+        let pending = PendingRokuControl(playback: RokuPlayback(tv: tv))
+        pending.playback.bind(to: receiver)
+        let calls = RequestLog()
+        let api = mockAPI(calls: calls, beforeIdentityReply: {
+            await pending.supersede(on: tv, destination: destination, sessions: [receiver])
+        }) { _ in (200, #"<Response code="200"/>"#) }
+
+        if sameTV {
+            await #expect(throws: CancellationError.self) {
+                try await api.send(.resume, to: receiver.id) { pending.playback.canDispatch }
+            }
+        } else {
+            try await api.send(.resume, to: receiver.id) { pending.playback.canDispatch }
+        }
+        let paths = await calls.requests.map { $0.url?.path }
+        #expect(paths == (sameTV ? ["/identity"] : ["/identity", "/player/playback/play"]))
+    }
+
+    @Test(arguments: [true, false, nil] as [Bool?])
+    @MainActor func rokuOpenPreventsPlexResumeWhenThePlayerIsLocalOrUnresolved(openFirst: Bool?) async throws {
+        let tv = TVDevice(name: "Roku", brand: .roku, host: "192.0.2.20")
+        func receiver(at address: String?) -> WatchPlayer {
+            WatchPlayer(id: "plex-player", deviceID: "plex-player", deviceName: "Plex", client: "Plex",
+                        remoteEndPoint: address, remoteControl: true, nowPlaying: nil, playState: nil)
+        }
+        let unknown = receiver(at: nil)
+        let local = receiver(at: tv.host)
+        let destination = JellyfinDestination(tvHost: tv.host, selectedClient: unknown.destinationID)
+        let pending = PendingRokuControl(playback: RokuPlayback(tv: tv))
+        pending.playback.bind(to: unknown)
+        let calls = RequestLog()
+        let api = mockAPI(calls: calls, beforeIdentityReply: {
+            await MainActor.run {
+                if openFirst != false { pending.supersede(on: tv, destination: destination, sessions: [unknown]) }
+                #expect(pending.playback.canDispatch == (openFirst == false))
+                guard let openFirst else { return }
+                pending.playback.observe(destination: destination, sessions: [local])
+                pending.playback.observe(destination: destination, sessions: [unknown])
+                if !openFirst { pending.supersede(on: tv, destination: destination, sessions: [unknown]) }
+            }
+        }) { _ in (200, #"<Response code="200"/>"#) }
+
+        await #expect(throws: CancellationError.self) {
+            try await api.send(.resume, to: unknown.id) {
+                pending.playback.observe(destination: destination, sessions: [unknown])
+                return pending.playback.canDispatch
+            }
+        }
+        #expect(await calls.requests.map { $0.url?.path } == ["/identity"])
+    }
+
     @Test func playbackPreparationCannotSendPlayAfterTheDeadline() async throws {
         let calls = RequestLog()
         let clock = ContinuousClock()
@@ -334,15 +408,30 @@ struct PlexAPITests {
 
     private func mockAPI(identity: String = "server-id", calls: RequestLog? = nil,
                          headers: @escaping @Sendable (URLRequest) -> [String: String] = { _ in [:] },
+                         beforeIdentityReply: (@Sendable () async -> Void)? = nil,
                          _ reply: @escaping @Sendable (URLRequest) async throws -> (Int, String)) -> PlexAPI {
         PlexAPI(baseURL: URL(string: "http://192.168.1.10:32400")!, deviceID: "controller", token: "setup-token",
                 serverID: "server-id", transport: { request in
             await calls?.append(request)
+            if request.url?.path == "/identity" { await beforeIdentityReply?() }
             let (status, body) = request.url?.path == "/identity"
                 ? (200, #"{"MediaContainer":{"machineIdentifier":"\#(identity)"}}"#)
                 : try await reply(request)
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers(request))!)
         })
+    }
+
+    @MainActor
+    private final class PendingRokuControl {
+        var playback: RokuPlayback
+
+        init(playback: RokuPlayback) {
+            self.playback = playback
+        }
+
+        func supersede(on tv: TVDevice, destination: JellyfinDestination, sessions: [WatchPlayer]) {
+            playback.supersede(on: tv, destination: destination, sessions: sessions)
+        }
     }
 
     private actor RequestLog {

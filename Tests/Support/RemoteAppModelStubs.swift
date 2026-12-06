@@ -34,8 +34,11 @@ typealias AndroidTVDriver = DemoDriver
     var onPlaybackStarted: (() -> Void)?
     func settingsChanged(_ keys: [String]) {}
     private(set) var deviceChanges: [TVDeviceChanges] = []
+    private(set) var supersededTVIDs: [String] = []
+    private(set) var playbackCancellations = 0
     func reconcileTVs(_ changes: TVDeviceChanges) { deviceChanges.append(changes) }
-    func cancelPlayback() {}
+    func supersedePlayback(on tv: TVDevice) { supersededTVIDs.append(tv.id) }
+    func cancelPlayback() { playbackCancellations += 1 }
     func invalidatePlexPlayback() {}
 }
 
