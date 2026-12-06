@@ -711,8 +711,8 @@ final class AppModel: TVDriverDelegate {
             self?.directLaunchID = nil
             self?.jellyfin.cancelPlayback()
         }
-        jellyfin.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .jellyfin }
-        plex.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .plex }
+        jellyfin.onPlaybackTargetActivated = { [weak self] in self?.watchPlaybackProvider = .jellyfin }
+        plex.onPlaybackTargetActivated = { [weak self] in self?.watchPlaybackProvider = .plex }
     }
 
     private static let rokuJellyfinApp = CatalogApp.all.first { $0.id == "jellyfin" }?.tvApp(for: .roku)

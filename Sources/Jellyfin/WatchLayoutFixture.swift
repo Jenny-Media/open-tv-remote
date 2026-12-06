@@ -6,6 +6,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
+        case jellyfinAcceptedWithoutPlayback, jellyfinLostRestart
     }
 
     let token: String? = "demo"
@@ -92,6 +93,10 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
               deadline: ContinuousClock.Instant?, beginDispatch: WatchPlayDispatch?) async throws -> WatchPlayReceipt {
         if let beginDispatch, !(await beginDispatch()) { throw CancellationError() }
         try Task.checkCancellation()
+        if provider == .jellyfin {
+            if scenario == .jellyfinAcceptedWithoutPlayback { return .sent }
+            if scenario == .jellyfinLostRestart { throw JellyfinAPI.Failure.unreachable }
+        }
         if items.first == "movie" {
             if provider == .plex && scenario == .plexTargetChanges {
                 current = nil

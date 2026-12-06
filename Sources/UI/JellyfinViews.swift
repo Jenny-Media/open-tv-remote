@@ -757,7 +757,7 @@ private struct ItemRow: View {
 extension WatchLibraryStore.PlayStatus {
     var showsFeedback: Bool {
         switch self {
-        case .openingApp, .starting, .sent, .failed: true
+        case .openingApp, .starting, .sent, .requestSent, .failed: true
         case .idle: false
         }
     }
@@ -891,7 +891,7 @@ struct WatchRokuPlaybackGuidance: View {
     @Environment(WatchLibraryStore.self) private var library
 
     var body: some View {
-        let players = library.availablePlayers(for: model.current)
+        let players = model.current.map { library.rokuJellyfinPlayCandidates(for: $0.id) } ?? []
         VStack(alignment: .leading, spacing: 6) {
             Text("Choose the video in Jellyfin on your Roku.")
                 .font(.subheadline)
@@ -1139,6 +1139,7 @@ private struct WatchPlaybackFeedback: View {
         case let .sent(name, shuffled):
             message(shuffled ? String(localized: "Playing \(name) on shuffle") : String(localized: "Playing \(name)"),
                     confirmed: true)
+        case .requestSent: message(String(localized: "Play request sent"), confirmed: true)
         case .failed(let text): message(text, isError: true)
         }
     }

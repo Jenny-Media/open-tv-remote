@@ -106,6 +106,32 @@ final class WatchPlaybackUITests: XCTestCase {
         app.buttons["Use selected TV"].firstMatch.tap()
     }
 
+    func testJellyfinAcknowledgementDoesNotClaimPlaybackStarted() {
+        openLibrary(provider: "jellyfin", scenario: "jellyfinAcceptedWithoutPlayback")
+        let currentTitle = playingTitle(containing: "Low Tide")
+        XCTAssertTrue(currentTitle.waitForExistence(timeout: 8))
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 5))
+        button(containing: "Last Light", inside: episodes).tap()
+        XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(currentTitle.exists)
+        XCTAssertFalse(playingTitle(containing: "Last Light").exists)
+    }
+
+    func testJellyfinLostRestartIsUnconfirmedEvenWhenTheEpisodeIsAlreadyPlaying() {
+        openLibrary(provider: "jellyfin", scenario: "jellyfinLostRestart")
+        let currentTitle = playingTitle(containing: "Low Tide")
+        XCTAssertTrue(currentTitle.waitForExistence(timeout: 8))
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 5))
+        button(containing: "Low Tide", inside: episodes).tap()
+        let message = app.staticTexts["Couldn't confirm delivery. Check the selected player before trying again."]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertTrue(currentTitle.exists)
+    }
+
     func testBookCanSelectEitherActivePlayer() throws {
         try requirePlacement("book")
         openLibrary(provider: "plex")

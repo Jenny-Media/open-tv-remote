@@ -90,15 +90,12 @@ struct RokuPlayback {
     private var supersededOnTV = false
     private var binding: WatchSessionBinding?
     private var observedSessionID: String?
-    private(set) var dispatchedPlayer: WatchPlayer?
     private(set) var dispatchedLocalBinding: WatchSessionBinding?
-    private(set) var unlocatedDeliveryWasInterrupted = false
 
     // After Open, a pending command can continue only when it is bound elsewhere.
     var canDispatch: Bool { !revoked && (!supersededOnTV || lastKnownOnTV == false) }
     var shouldCancelUnsent: Bool { revoked && !didDispatch }
     var canOpenNativeApp: Bool { !supersededOnTV }
-    private var isBoundLocally: Bool { binding != nil && lastKnownOnTV == true }
 
     init(tv: TVDevice, provider: WatchProvider = .jellyfin, lastKnownOnTV: Bool? = nil) {
         self.tv = tv
@@ -119,11 +116,9 @@ struct RokuPlayback {
 
     mutating func markDispatched(to player: WatchPlayer, savedLocalSelection: Bool = false) {
         didDispatch = true
-        dispatchedPlayer = player
         let endpointIsMissing = player.remoteEndPoint?.isEmpty != false
         dispatchedLocalBinding = player.isAt(tv.host) || (endpointIsMissing && savedLocalSelection)
             ? WatchSessionBinding(player, inferredEndpoint: tv.host) : nil
-        unlocatedDeliveryWasInterrupted = false
     }
 
     mutating func supersede(on tv: TVDevice, destination: JellyfinDestination, sessions: [WatchPlayer]) {
@@ -133,13 +128,7 @@ struct RokuPlayback {
         observe(destination: destination, sessions: sessions)
     }
 
-    mutating func observe(destination: JellyfinDestination, sessions: [WatchPlayer],
-                          trackDeliveryContinuity: Bool = false) {
-        if trackDeliveryContinuity, didDispatch, let binding,
-           !sessions.contains(where: binding.matchesObservedAddress) {
-            if isBoundLocally { revoked = true }
-            if binding.endpoint == nil { unlocatedDeliveryWasInterrupted = true }
-        }
+    mutating func observe(destination: JellyfinDestination, sessions: [WatchPlayer]) {
         if binding == nil, let candidate = destination.session(in: sessions) {
             if let observedSessionID, observedSessionID != candidate.id || location(of: candidate) == nil {
                 lastKnownOnTV = nil
@@ -207,84 +196,22 @@ struct WatchSessionBinding: Hashable, Sendable {
     }
 }
 
-struct JellyfinPlaybackAttempt {
-    enum Action: Equatable {
-        case wait, confirmed
-        case send(WatchPlayer)
-    }
-
+/// A Plex player that rejected Play may accept it after its stale session is replaced.
+struct PlexPlaybackRetry {
     private enum Rejection { case awaitingDisappearance, canRetry, exhausted }
-
-    var destination: JellyfinDestination
-    private let keepsSessionBinding: Bool
     private var rejections: [String: Rejection] = [:]
-    private var lastDelivery: (binding: WatchSessionBinding, time: ContinuousClock.Instant)?
-    private var deliveryError: Error?
 
-    var hasDeliveryToConfirm: Bool { lastDelivery != nil }
-    var deliveredBinding: WatchSessionBinding? { lastDelivery?.binding }
-
-    init(destination: JellyfinDestination, keepsSessionBinding: Bool = false) {
-        self.destination = destination
-        self.keepsSessionBinding = keepsSessionBinding
+    mutating func candidates(in sessions: [WatchPlayer], refreshed: Bool) -> [WatchPlayer] {
+        guard refreshed else { return [] }
+        let listedIDs = Set(sessions.map(\.id))
+        for (id, state) in rejections where state == .awaitingDisappearance && !listedIDs.contains(id) {
+            rejections[id] = .canRetry
+        }
+        return sessions.filter { rejections[$0.id] == nil || rejections[$0.id] == .canRetry }
     }
 
-    func failureMessage(on brand: TVBrand?, sessions: [WatchPlayer], refreshed: Bool,
-                        provider: WatchProvider = .jellyfin) -> String {
-        if let deliveryError { return deliveryError.localizedDescription }
-        if lastDelivery != nil {
-            return provider == .plex
-                ? String(localized: "Couldn't confirm playback. Check your selected Plex player before trying again.")
-                : String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again.")
-        }
-        return destination.unavailablePlayerMessage(on: brand, refreshed: refreshed || !rejections.isEmpty,
-            hasOtherPlayers: refreshed && sessions.contains { rejections[$0.id] == nil }, provider: provider)
-    }
-
-    mutating func next(in sessions: [WatchPlayer], refreshed: Bool, at now: ContinuousClock.Instant,
-                       canDispatch: Bool = true, confirmingIn observedSessions: [WatchPlayer]? = nil,
-                       playing: (WatchItem) -> Bool) -> Action {
-        if keepsSessionBinding, let lastDelivery {
-            if refreshed, (observedSessions ?? sessions).contains(where: { session in
-                lastDelivery.binding.matchesObservedAddress(session) && session.nowPlaying.map(playing) == true
-            }) {
-                return .confirmed
-            }
-            // Without an original address, a later listing cannot establish a safe retry.
-            if lastDelivery.binding.endpoint == nil { return .wait }
-        }
-        if !rejections.isEmpty {
-            guard refreshed else { return .wait }
-            // Jellyfin can reuse the same session ID when a player reconnects.
-            let listedIDs = Set(sessions.map(\.id))
-            for (id, state) in rejections where state == .awaitingDisappearance && !listedIDs.contains(id) {
-                rejections[id] = .canRetry
-            }
-        }
-        let candidates = sessions.filter { session in
-            let rejection = rejections[session.id]
-            guard rejection == nil || rejection == .canRetry else { return false }
-            guard let lastDelivery else { return true }
-            return keepsSessionBinding ? lastDelivery.binding.matchesObservedAddress(session)
-                : lastDelivery.binding.clientID == session.destinationID
-        }
-        guard let session = destination.session(in: candidates) else { return .wait }
-        if let lastDelivery {
-            if !keepsSessionBinding, let item = session.nowPlaying, playing(item) { return .confirmed }
-            if now - lastDelivery.time <= .seconds(8) { return .wait }
-        }
-        return canDispatch ? .send(session) : .wait
-    }
-
-    mutating func record(_ error: Error?, for session: WatchPlayer, at now: ContinuousClock.Instant) {
-        if Self.missingPlayer(error) {
-            deliveryError = nil
-            rejections[session.id] = rejections[session.id] == nil ? .awaitingDisappearance : .exhausted
-        } else {
-            // A lost response can still mean the player received Play (or Shuffle).
-            deliveryError = error
-            lastDelivery = (WatchSessionBinding(session), now)
-        }
+    mutating func reject(_ playerID: String) {
+        rejections[playerID] = rejections[playerID] == nil ? .awaitingDisappearance : .exhausted
     }
 
     func awaitsDisappearance(of playerID: String) -> Bool {
@@ -293,12 +220,6 @@ struct JellyfinPlaybackAttempt {
 
     mutating func allowRetryAfterReopen(for playerID: String) {
         if awaitsDisappearance(of: playerID) { rejections[playerID] = .canRetry }
-    }
-
-    static func missingPlayer(_ error: Error?) -> Bool {
-        if case .status(404) = error as? JellyfinAPI.Failure { return true }
-        if case .playerUnavailable = error as? PlexAPI.Failure { return true }
-        return false
     }
 }
 

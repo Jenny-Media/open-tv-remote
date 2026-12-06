@@ -31,7 +31,7 @@ typealias AndroidTVDriver = DemoDriver
 @MainActor final class WatchLibraryStore {
     init(provider: WatchProvider = .jellyfin) {}
     var onPlaybackRequest: (() -> Void)?
-    var onPlaybackStarted: (() -> Void)?
+    var onPlaybackTargetActivated: (() -> Void)?
     func settingsChanged(_ keys: [String]) {}
     private(set) var deviceChanges: [TVDeviceChanges] = []
     private(set) var supersededTVIDs: [String] = []

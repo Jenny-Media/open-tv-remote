@@ -349,8 +349,7 @@ struct PlexAPITests {
             try await api.send(.stop, to: "player") { true }
             Issue.record("Expected missing player")
         } catch {
-            #expect(JellyfinPlaybackAttempt.missingPlayer(error))
-            #expect(!JellyfinPlaybackAttempt.missingPlayer(PlexAPI.Failure.status(403)))
+            #expect(error as? PlexAPI.Failure == .playerUnavailable)
         }
     }
 
