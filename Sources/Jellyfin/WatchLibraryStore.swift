@@ -884,6 +884,9 @@ final class WatchLibraryStore {
 
     func reconcileTVs(_ changes: TVDeviceChanges) {
         guard !changes.removed.isEmpty || !changes.moves.isEmpty else { return }
+        defer { selectedTargets.reconcileTVs(changes) }
+        // Plex addresses its receiver by machine ID. A fresh listing can identify it at the new address.
+        guard provider == .jellyfin else { return }
         let rokuPrefix = TVBrand.roku.rawValue + "@"
         var moves = rokuMoves
         for id in changes.removed.union(changes.moves.keys) {
@@ -904,7 +907,7 @@ final class WatchLibraryStore {
             var vacatedSessions = Set<String>()
             for (client, addresses) in playerAddresses {
                 for (id, address) in addresses where address.continuouslyListed {
-                    if provider == .jellyfin && WatchPlayer.address(address.endpoint, matches: oldHost) {
+                    if WatchPlayer.address(address.endpoint, matches: oldHost) {
                         vacatedSessions.insert(id)
                     }
                     guard id != localSessionID, WatchPlayer.address(address.endpoint, matches: newHost) else { continue }
@@ -920,10 +923,8 @@ final class WatchLibraryStore {
                     }
                 }
             }
-            if provider == .jellyfin {
-                vacatedSessions.formUnion(vacatedRokuAddresses[old]?.sessionIDs ?? [])
-                vacatedRokuAddresses[old] = VacatedRokuAddress(at: movedAt, sessionIDs: vacatedSessions)
-            }
+            vacatedSessions.formUnion(vacatedRokuAddresses[old]?.sessionIDs ?? [])
+            vacatedRokuAddresses[old] = VacatedRokuAddress(at: movedAt, sessionIDs: vacatedSessions)
             var previousHosts = rokuMoves[old]?.previousHosts ?? []
             previousHosts.insert(oldHost)
             previousHosts.remove(newHost)
@@ -932,7 +933,6 @@ final class WatchLibraryStore {
                                   followedSessions: followedSessions, previousOccupants: oldOccupants)
         }
         rokuMoves = moves
-        selectedTargets.reconcileTVs(changes)
     }
 
     func cancelPlayback() {
