@@ -7,7 +7,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         case jellyfinSessionRenews
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
-        case jellyfinAcceptedWithoutPlayback, jellyfinLostRestart
+        case jellyfinAcceptedWithoutPlayback, jellyfinLostRestart, jellyfinDelayedPlayback
     }
 
     let token: String? = "demo"
@@ -115,6 +115,10 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         previousEpisode = current
         current = items.first == "episode-2" ? 2 : 1
         paused = provider == .plex && scenario == .pausedReplay
+        if provider == .jellyfin && scenario == .jellyfinDelayedPlayback {
+            playbackVisibleAt = ContinuousClock.now + .seconds(6)
+            return .sent
+        }
         if provider == .plex, scenario == .switchPlayers {
             playbackVisibleAt = ContinuousClock.now + .seconds(35)
             return .plexQueue(1)

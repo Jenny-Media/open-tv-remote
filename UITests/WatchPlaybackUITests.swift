@@ -106,17 +106,36 @@ final class WatchPlaybackUITests: XCTestCase {
         app.buttons["Use selected TV"].firstMatch.tap()
     }
 
-    func testJellyfinAcknowledgementDoesNotClaimPlaybackStarted() {
+    func testJellyfinAcknowledgementKeepsActivePlexControls() throws {
+        try requirePlacement("compact")
         openLibrary(provider: "jellyfin", scenario: "jellyfinAcceptedWithoutPlayback")
-        let currentTitle = playingTitle(containing: "Low Tide")
-        XCTAssertTrue(currentTitle.waitForExistence(timeout: 8))
-        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
-        let episodes = element("watchEpisodeList")
-        XCTAssertTrue(episodes.waitForExistence(timeout: 5))
-        button(containing: "Last Light", inside: episodes).tap()
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
         XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 5))
-        XCTAssertTrue(currentTitle.exists)
+        XCTAssertTrue(playingTitle(containing: "Northbound").exists)
         XCTAssertFalse(playingTitle(containing: "Last Light").exists)
+        capture("plex-controls-after-jellyfin-receipt")
+    }
+
+    func testJellyfinObservedPlaybackThenTakesOverPlexControls() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinDelayedPlayback")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(playingTitle(containing: "Northbound").exists)
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 15))
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+        capture("jellyfin-controls-after-observed-playback")
+    }
+
+    private func openJellyfinEpisodeListWithPlexControls() throws {
+        element("watchOpenPlaybackControls").tap()
+        choosePlayer("demo-plex", label: "Plex · Living Room TV")
+        try XCTUnwrap(app.buttons.matching(identifier: "Done").allElementsBoundByIndex.first(where: \.isHittable)).tap()
+        XCTAssertTrue(playingTitle(containing: "Northbound").waitForExistence(timeout: 10))
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        XCTAssertTrue(element("watchEpisodeList").waitForExistence(timeout: 5))
     }
 
     func testJellyfinLostRestartIsUnconfirmedEvenWhenTheEpisodeIsAlreadyPlaying() {

@@ -398,6 +398,22 @@ struct JellyfinDestinationTests {
         override func stopLoading() {}
     }
 
+    @Test func jellyfinHandoffRequiresALaterReportFromTheReceiver() throws {
+        let at = ContinuousClock.now
+        let receiver = client("Living room", host: livingRoom, playing: false)
+        let nowPlaying = client(receiver.id, host: livingRoom, playing: true)
+        let otherPlayer = client("Bedroom", host: bedroom, playing: true)
+        let item = try #require(nowPlaying.nowPlaying)
+        let later = at + .seconds(1)
+        let observation = JellyfinPlaybackObservation(receiver: receiver, requested: item, dispatchedAt: at)
+        #expect(!observation.observedPlayback(in: [nowPlaying], listedAt: at))
+        #expect(!observation.observedPlayback(in: [otherPlayer, receiver], listedAt: later))
+        #expect(observation.observedPlayback(in: [otherPlayer, nowPlaying], listedAt: later))
+
+        let current = JellyfinPlaybackObservation(receiver: nowPlaying, requested: item, dispatchedAt: at)
+        #expect(!current.observedPlayback(in: [nowPlaying], listedAt: later))
+    }
+
     @Test func plexReopenAllowsOneRetryForAPlayerThatNeverDisappears() {
         let player = client("Plex", host: livingRoom)
         var retry = PlexPlaybackRetry()

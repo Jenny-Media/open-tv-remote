@@ -199,6 +199,35 @@ struct WatchSessionBinding: Hashable, Sendable {
     }
 }
 
+/// A receipt can leave playback unchanged. Only a new report from the receiver moves the controls.
+struct JellyfinPlaybackObservation {
+    private let receiver: WatchSessionBinding
+    private let requestedID: String
+    private let acceptsEpisodes: Bool
+    private let previousItemID: String?
+    private let wasPaused: Bool
+    private let dispatchedAt: ContinuousClock.Instant
+
+    init(receiver: WatchPlayer, requested: WatchItem, dispatchedAt: ContinuousClock.Instant) {
+        self.receiver = WatchSessionBinding(receiver)
+        requestedID = requested.id
+        acceptsEpisodes = requested.type == "Series"
+        previousItemID = receiver.nowPlaying?.id
+        wasPaused = receiver.playState?.isPaused == true
+        self.dispatchedAt = dispatchedAt
+    }
+
+    var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(20) }
+
+    func observedPlayback(in sessions: [WatchPlayer], listedAt: ContinuousClock.Instant) -> Bool {
+        guard listedAt > dispatchedAt,
+              let player = sessions.first(where: receiver.matchesObservedAddress),
+              let item = player.nowPlaying, player.playState?.isPaused != true,
+              item.id == requestedID || (acceptsEpisodes && item.seriesID == requestedID) else { return false }
+        return item.id != previousItemID || (wasPaused && player.playState?.isPaused == false)
+    }
+}
+
 /// A Plex player that rejected Play may accept it after its stale session is replaced.
 struct PlexPlaybackRetry {
     private enum Rejection { case awaitingDisappearance, canRetry, exhausted }
