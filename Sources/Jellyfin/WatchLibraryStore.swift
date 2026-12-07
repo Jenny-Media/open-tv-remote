@@ -662,7 +662,7 @@ final class WatchLibraryStore {
             return previous.selectedClient == destination.selectedClient
                 && previous.selectedSessionID == destination.selectedSessionID
         }
-        return destination.needsManualRokuPlayback(on: .roku, session: destination.session(in: rokuJellyfinPlayCandidates(for: tvID)))
+        return destination.needsManualRokuPlayback(on: .roku, session: rokuJellyfinPlayTarget(destination, tvID: tvID))
     }
 
     func playbackTargetName(for tv: TVDevice?) -> String? {
@@ -845,9 +845,18 @@ final class WatchLibraryStore {
         }
     }
 
+    private func rokuJellyfinPlayTarget(_ destination: JellyfinDestination, tvID: String) -> WatchPlayer? {
+        let candidates = rokuJellyfinPlayCandidates(for: tvID)
+        if destination.selectedClient == nil,
+           let confirmed = activeConfirmedRokuPlayer(in: candidates, tvID: tvID) {
+            return confirmed
+        }
+        return destination.session(in: candidates)
+    }
+
     private func jellyfinPlayTarget(for tv: TVDevice?) -> WatchPlayer? {
         guard let tv, tv.brand == .roku else { return target(for: tv) }
-        return destination(for: tv).session(in: rokuJellyfinPlayCandidates(for: tv.id))
+        return rokuJellyfinPlayTarget(destination(for: tv), tvID: tv.id)
     }
 
     private func isDepartedRokuSession(_ player: WatchPlayer, forTVID tvID: String?) -> Bool {
