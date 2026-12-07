@@ -144,7 +144,9 @@ final class WatchPlaybackUITests: XCTestCase {
         openLibrary(provider: "jellyfin", scenario: "jellyfinRestartedItem")
         try openJellyfinEpisodeListWithPlexControls()
         button(containing: "Low Tide", inside: element("watchEpisodeList")).tap()
-        XCTAssertTrue(playingTitle(containing: "Low Tide").waitForExistence(timeout: 12))
+        let jellyfinDock = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                                                             "watchOpenPlaybackControls", "Jellyfin", "Low Tide")).firstMatch
+        XCTAssertTrue(jellyfinDock.waitForExistence(timeout: 12))
         XCTAssertFalse(playingTitle(containing: "Northbound").exists)
     }
 
