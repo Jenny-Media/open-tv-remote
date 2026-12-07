@@ -109,7 +109,7 @@ final class AppModel: TVDriverDelegate {
         if let selected = libraries.first(where: { $0.provider == watchPlaybackProvider }) { return selected }
         if let retained = libraries.first(where: { $0.provider == retainedWatchPlaybackProvider }),
            retained.hasActivePlayback(for: current) { return retained }
-        let playing = libraries.filter { $0.target(for: current)?.nowPlaying != nil }
+        let playing = libraries.filter { $0.hasActivePlayback(for: current) }
         return playing.first { $0.provider == preferredWatchPlaybackProvider }
             ?? playing.first
             ?? libraries.first { $0.provider == preferredWatchPlaybackProvider }

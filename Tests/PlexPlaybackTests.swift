@@ -92,18 +92,26 @@ struct PlexPlaybackTests {
     }
 
     @Test(arguments: [PlexPlaybackRead.stopped(queueID: 123), .differentServer])
-    func distinguishesStoppedPlaybackFromMissingTimelineMetadata(read: PlexPlaybackRead) {
+    func keepsConfirmedActivityThroughMissingTimelineMetadata(read: PlexPlaybackRead) {
         var playback = PlexPlayback()
+        #expect(playback.confirmedActivity(on: player) == nil)
         playback.observe(active(nil, queue: nil), on: player, started: now)
         #expect(playback.controls(on: player) != nil)
-        #expect(!playback.reportsStopped(on: player))
+        #expect(playback.confirmedActivity(on: player) == true)
 
         playback.observe(.unavailable, on: player, started: now + .seconds(1))
-        #expect(!playback.reportsStopped(on: player))
+        #expect(playback.controls(on: player) == nil)
+        #expect(playback.confirmedActivity(on: player) == true)
 
         playback.observe(read, on: player, started: now + .seconds(2))
-        #expect(playback.reportsStopped(on: player))
-        #expect(!playback.reportsStopped(on: "another-player"))
+        playback.observe(.unavailable, on: player, started: now + .seconds(3))
+        #expect(playback.confirmedActivity(on: player) == false)
+        #expect(playback.confirmedActivity(on: "another-player") == nil)
+
+        playback.observe(active(), on: player, started: now + .seconds(4))
+        #expect(playback.confirmedActivity(on: player) == true)
+        playback.forgetObservation(at: now + .seconds(5))
+        #expect(playback.confirmedActivity(on: player) == nil)
     }
 
     @Test(arguments: [PlexPlaybackRead.stopped(queueID: 123), .differentServer])

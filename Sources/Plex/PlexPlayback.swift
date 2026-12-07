@@ -57,6 +57,7 @@ struct PlexPlayback {
 
     private var playerID: String?
     private var latestRead = PlexPlaybackRead.unavailable
+    private var lastConfirmedActivity: Bool?
     private var latestStart: ContinuousClock.Instant?
     private var resetAt: ContinuousClock.Instant?
     private var knownQueueID: Int?
@@ -67,6 +68,7 @@ struct PlexPlayback {
     mutating func forgetObservation(at now: ContinuousClock.Instant) {
         playerID = nil
         latestRead = .unavailable
+        lastConfirmedActivity = nil
         latestStart = nil
         resetAt = now
         knownQueueID = nil
@@ -94,12 +96,14 @@ struct PlexPlayback {
         latestStart = started
         if player != playerID {
             playerID = player
+            lastConfirmedActivity = nil
             knownQueueID = nil
             knownItemID = nil
             generation += 1
         }
         switch read {
         case .active(let snapshot):
+            lastConfirmedActivity = true
             if let newQueue = snapshot.queueID, let knownQueueID, newQueue != knownQueueID {
                 generation += 1
                 knownItemID = nil
@@ -109,6 +113,7 @@ struct PlexPlayback {
             knownQueueID = snapshot.queueID ?? knownQueueID
             knownItemID = snapshot.itemID ?? knownItemID
         case .stopped, .differentServer:
+            lastConfirmedActivity = false
             generation += 1
             knownQueueID = nil
             knownItemID = nil
@@ -146,12 +151,10 @@ struct PlexPlayback {
         return Controls(playerID: player, generation: generation, snapshot: snapshot)
     }
 
-    func reportsStopped(on player: String) -> Bool {
-        guard playerID == player else { return false }
-        switch latestRead {
-        case .stopped, .differentServer: return true
-        case .active, .unavailable: return false
-        }
+    /// A failed read withdraws controls without changing the last confirmed activity.
+    func confirmedActivity(on player: String) -> Bool? {
+        guard playerID == player, startingPlayerID != player else { return nil }
+        return lastConfirmedActivity
     }
 
     func isUpdating(on player: String) -> Bool {

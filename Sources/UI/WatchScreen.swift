@@ -225,8 +225,10 @@ private struct WatchLibraryRefresh: View {
             }
             .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
                 await library.pollWatchSessions {
-                    guard library.provider == .plex, model.watchPlaybackLibrary === library else { return nil }
-                    return library.target(for: model.current)?.id
+                    guard library.provider == .plex else { return nil }
+                    if model.watchPlaybackLibrary === library { return library.target(for: model.current)?.id }
+                    guard model.watchPlaybackProvider == nil else { return nil }
+                    return library.plexPlayerToRecheck(for: model.current)
                 }
             }
     }
