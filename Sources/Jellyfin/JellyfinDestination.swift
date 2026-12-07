@@ -232,8 +232,11 @@ struct WatchSessionBinding: Hashable, Sendable {
         matches(player) && (endpoint == nil || player.remoteEndPoint?.isEmpty == false)
     }
 
-    func matchesJellyfinReceiver(_ player: WatchPlayer, identity: JellyfinReceiverIdentity?) -> Bool {
-        matchesObservedAddress(player) && (identity == nil || player.jellyfinReceiver == identity)
+    func matchesJellyfinReceiver(_ player: WatchPlayer, identity: JellyfinReceiverIdentity?,
+                                 allowsAddressChange: Bool = false) -> Bool {
+        guard identity == nil || player.jellyfinReceiver == identity else { return false }
+        if allowsAddressChange, identity != nil { return identifies(player) }
+        return matchesObservedAddress(player)
     }
 }
 
@@ -241,6 +244,7 @@ struct WatchSessionBinding: Hashable, Sendable {
 struct JellyfinPlaybackObservation {
     private let receiver: WatchSessionBinding
     private let receiverIdentity: JellyfinReceiverIdentity?
+    private let allowsAddressChange: Bool
     private let requestedID: String
     private let acceptsEpisodes: Bool
     private let previousItemID: String?
@@ -249,9 +253,11 @@ struct JellyfinPlaybackObservation {
     private let wasPaused: Bool
     private let dispatchedAt: ContinuousClock.Instant
 
-    init(receiver: WatchPlayer, requested: WatchItem, startTicks: Int64?, dispatchedAt: ContinuousClock.Instant) {
+    init(receiver: WatchPlayer, requested: WatchItem, startTicks: Int64?, dispatchedAt: ContinuousClock.Instant,
+         allowsAddressChange: Bool = false) {
         self.receiver = WatchSessionBinding(receiver)
         receiverIdentity = receiver.jellyfinReceiver
+        self.allowsAddressChange = allowsAddressChange
         requestedID = requested.id
         acceptsEpisodes = requested.type == "Series"
         previousItemID = receiver.nowPlaying?.id
@@ -264,7 +270,7 @@ struct JellyfinPlaybackObservation {
     var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(45) }
 
     func matchesReceiver(_ player: WatchPlayer) -> Bool {
-        receiver.matchesJellyfinReceiver(player, identity: receiverIdentity)
+        receiver.matchesJellyfinReceiver(player, identity: receiverIdentity, allowsAddressChange: allowsAddressChange)
     }
 
     func matchesRequestedPlayback(_ player: WatchPlayer) -> Bool {

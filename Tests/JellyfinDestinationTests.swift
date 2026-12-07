@@ -445,6 +445,33 @@ struct JellyfinDestinationTests {
         #expect(!observation.observedPlayback(on: nowPlaying, listedAt: at + .seconds(45)))
     }
 
+    @Test(arguments: [false, true])
+    func jellyfinAddressChangesRequireTheVerifiedSavedSession(allowsAddressChange: Bool) throws {
+        let account = UUID().uuidString
+        let address = "2001:db8::20"
+        let saved = client("session", host: livingRoom, device: "TV", userID: account)
+        let moved = client(saved.id, host: address, device: "TV", playing: true, userID: account)
+        let differentSession = client("other", host: address, device: "TV", playing: true, userID: account)
+        let differentDevice = client(saved.id, host: address, device: "other", playing: true, userID: account)
+        let differentAccount = client(saved.id, host: address, device: "TV", playing: true, userID: UUID().uuidString)
+        let binding = WatchSessionBinding(saved)
+        let identity = try #require(saved.jellyfinReceiver)
+        let item = try #require(moved.nowPlaying)
+        let dispatchedAt = ContinuousClock.now
+        let observation = JellyfinPlaybackObservation(receiver: saved, requested: item, startTicks: nil,
+                                                      dispatchedAt: dispatchedAt, allowsAddressChange: allowsAddressChange)
+        let listedAt = dispatchedAt + .seconds(1)
+
+        #expect(binding.matchesJellyfinReceiver(moved, identity: identity, allowsAddressChange: allowsAddressChange)
+                == allowsAddressChange)
+        #expect(observation.observedPlayback(on: moved, listedAt: listedAt) == allowsAddressChange)
+        #expect(!binding.matchesJellyfinReceiver(moved, identity: nil, allowsAddressChange: allowsAddressChange))
+        for other in [differentSession, differentDevice, differentAccount] {
+            #expect(!binding.matchesJellyfinReceiver(other, identity: identity, allowsAddressChange: allowsAddressChange))
+            #expect(!observation.observedPlayback(on: other, listedAt: listedAt))
+        }
+    }
+
     @Test func jellyfinHandoffRecognizesASameItemRestartWhileIgnoringUnchangedPlayback() throws {
         let at = ContinuousClock.now
         let movie = try #require(client("Living room", host: livingRoom, playing: true).nowPlaying)
