@@ -559,8 +559,9 @@ final class WatchLibraryStore {
         let selectedOnTV = observed ?? choice?.onSelectedTV
         return JellyfinDestination(tvHost: host, selectedClient: choice?.clientID,
                                    selectedOnTV: selectedOnTV,
-                                   requiresLocalSessionForLocalChoice: preferObservedLocation,
-                                   selectedSessionID: choice?.sessionID)
+                                   requiresUnambiguousLocalSession: preferObservedLocation,
+                                   selectedSessionID: choice?.sessionID, selectedReceiver: choice?.receiver,
+                                   requiresVerifiedSelection: provider == .jellyfin)
     }
 
     func target(for tv: TVDevice?) -> WatchPlayer? {
@@ -593,6 +594,7 @@ final class WatchLibraryStore {
         if let name = target(for: tv)?.displayName { return name }
         if provider == .jellyfin, hasSessionListing, let server,
            let choice = selectedTargets[server.id, server.userID, tv?.id] {
+            if destination(for: tv).needsPlayerSelection { return String(localized: "Choose another player") }
             if let name = choice.displayName { return String(localized: "\(name) unavailable") }
             return String(localized: "The selected Jellyfin player is unavailable.")
         }
@@ -839,8 +841,7 @@ final class WatchLibraryStore {
             let onSelectedTV: Bool?
             if let tv, tv.brand == .roku {
                 let exactSession = provider == .jellyfin ? session.id : nil
-                let sameChoice = previous?.clientID == session.destinationID
-                    && (previous?.sessionID == nil || previous?.sessionID == exactSession)
+                let sameChoice = previous?.clientID == session.destinationID && previous?.sessionID == exactSession
                 onSelectedTV = playerIsOnTV(session.destinationID, host: tv.host, tvID: tv.id, sessionID: exactSession)
                     ?? (sameChoice ? previous?.onSelectedTV : nil)
             } else {
@@ -848,7 +849,8 @@ final class WatchLibraryStore {
             }
             return JellyfinTargetPreferences.Choice(clientID: session.destinationID, onSelectedTV: onSelectedTV,
                                                     sessionID: provider == .jellyfin ? session.id : nil,
-                                                    displayName: provider == .jellyfin ? session.displayName : nil)
+                                                    displayName: provider == .jellyfin ? session.displayName : nil,
+                                                    receiver: provider == .jellyfin ? session.jellyfinReceiver : nil)
         }
         guard previous != choice else { return }
         cancelPlayback()
