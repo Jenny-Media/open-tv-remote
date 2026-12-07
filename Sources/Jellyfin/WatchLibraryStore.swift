@@ -1246,8 +1246,8 @@ final class WatchLibraryStore {
                     guard dispatchAtListing == launchDispatchedAt else { continue }
                     if refreshed {
                         if let launchDispatchedAt, let tv {
-                            receiver = jellyfinReceiverAfterLaunch(
-                                on: tv, previousPlayers: playersBeforeLaunch,
+                            receiver = self.destination(for: tv).receiverAfterLaunch(
+                                in: locatedSessions(for: tv), previousPlayers: playersBeforeLaunch,
                                 allowIdleFallback: clock.now >= launchDispatchedAt + .seconds(8)
                             )
                             if receiver != nil { break }
@@ -1343,28 +1343,6 @@ final class WatchLibraryStore {
         if playStatus == .requestSent { clearStatus() }
         await observationPoll?.value
         await home
-    }
-
-    private func jellyfinReceiverAfterLaunch(on tv: TVDevice, previousPlayers: [WatchPlayer],
-                                            allowIdleFallback: Bool) -> WatchPlayer? {
-        let local = locatedSessions(for: tv).filter { $0.isAt(tv.host) && $0.supportsRemoteControl }
-        let changed = local.filter { player in
-            guard let previous = previousPlayers.first(where: { $0.id == player.id }) else { return true }
-            if player.nowPlaying?.id != previous.nowPlaying?.id, player.nowPlaying != nil { return true }
-            guard let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
-            return activity > previousActivity
-        }
-        let destination = destination(for: tv)
-        if let ready = destination.session(in: changed) { return ready }
-        guard allowIdleFallback else { return nil }
-        // A warm launch can leave the verified receiver's session and activity unchanged.
-        let idle = local.filter { player in
-            player.nowPlaying == nil && previousPlayers.contains { previous in
-                previous.nowPlaying == nil
-                    && WatchSessionBinding(previous).matchesJellyfinReceiver(player, identity: previous.jellyfinReceiver)
-            }
-        }
-        return destination.session(in: idle)
     }
 
     private func startPlexPlayback(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,

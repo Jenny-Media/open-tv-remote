@@ -35,6 +35,40 @@ struct JellyfinDestination {
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
     }
 
+    func receiverAfterLaunch(in sessions: [WatchPlayer], previousPlayers: [WatchPlayer],
+                             allowIdleFallback: Bool) -> WatchPlayer? {
+        guard let tvHost else { return nil }
+        let controllable = sessions.filter(\.supportsRemoteControl)
+        let candidates: [WatchPlayer]
+        if selectedClient != nil, selectedReceiver != nil {
+            // Resolve the saved identity before evaluating readiness or the reported address.
+            guard let selected = session(in: controllable) else { return nil }
+            candidates = [selected]
+        } else {
+            candidates = controllable.filter { $0.isAt(tvHost) }
+        }
+
+        let changed = candidates.filter { player in
+            guard let previous = previousPlayers.first(where: { $0.id == player.id }) else { return true }
+            if player.nowPlaying?.id != previous.nowPlaying?.id, player.nowPlaying != nil { return true }
+            if let selectedReceiver, previous.jellyfinReceiver == selectedReceiver,
+               previous.remoteEndPoint?.isEmpty == false, player.remoteEndPoint?.isEmpty == false,
+               !WatchSessionBinding(previous).matchesObservedAddress(player) { return true }
+            guard let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
+            return activity > previousActivity
+        }
+        if let ready = session(in: changed) { return ready }
+        guard allowIdleFallback else { return nil }
+        // A warm launch can leave the receiver's session and activity unchanged.
+        let idle = candidates.filter { player in
+            player.nowPlaying == nil && previousPlayers.contains { previous in
+                previous.nowPlaying == nil
+                    && WatchSessionBinding(previous).matchesJellyfinReceiver(player, identity: previous.jellyfinReceiver)
+            }
+        }
+        return session(in: idle)
+    }
+
     func shouldOpenApp(for session: WatchPlayer?) -> Bool {
         guard !needsPlayerSelection, let tvHost, session?.nowPlaying == nil else { return false }
         if let session { return session.isAt(tvHost) }

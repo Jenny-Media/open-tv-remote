@@ -40,6 +40,32 @@ struct JellyfinDestinationTests {
         #expect(!noTV.shouldOpenApp(for: nil))
     }
 
+    @Test(arguments: [false, true])
+    func savedReceiverCanReturnOnIPv6AfterLaunch(wasListedBeforeLaunch: Bool) throws {
+        let account = UUID().uuidString
+        let saved = client("session", host: livingRoom, device: "TV", userID: account)
+        let reopened = client(saved.id, host: "2001:db8::20", device: "TV", userID: account)
+        let otherAccount = client(saved.id, host: livingRoom, device: "TV", userID: UUID().uuidString)
+        let previousPlayers = wasListedBeforeLaunch ? [saved] : []
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: saved.destinationID,
+                                              selectedOnTV: true, selectedSessionID: saved.id,
+                                              selectedReceiver: try #require(saved.jellyfinReceiver),
+                                              requiresVerifiedSelection: true)
+
+        #expect(destination.receiverAfterLaunch(in: [reopened], previousPlayers: previousPlayers,
+                                                allowIdleFallback: false) == reopened)
+        #expect(destination.receiverAfterLaunch(in: [otherAccount], previousPlayers: previousPlayers,
+                                                allowIdleFallback: true) == nil)
+
+        let automatic = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+        let sessionOnly = JellyfinDestination(tvHost: livingRoom, selectedClient: saved.destinationID,
+                                              selectedSessionID: saved.id, requiresVerifiedSelection: true)
+        for choice in [automatic, sessionOnly] {
+            #expect(choice.receiverAfterLaunch(in: [reopened], previousPlayers: previousPlayers,
+                                               allowIdleFallback: true) == nil)
+        }
+    }
+
     @Test func legacyChoiceDoesNotAdoptAnotherAccountOnTheSameReceiver() throws {
         let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
