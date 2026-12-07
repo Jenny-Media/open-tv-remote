@@ -532,8 +532,12 @@ final class WatchLibraryStore {
             rejectedRokuJellyfinSessions = rejectedRokuJellyfinSessions.filter { binding, rejection in
                 if started <= rejection.at { return true }
                 guard let receiver = observed.first(where: binding.matches) else { return false }
-                guard binding.matchesObservedAddress(receiver), let item = receiver.nowPlaying else { return true }
-                // A fresh playback change makes this receiver eligible for a new user request.
+                // A new item at the verified receiver is evidence of activity after the rejection.
+                guard binding.matchesObservedAddress(receiver) else { return true }
+                // An idle receiver can reconnect between polls with the same session ID.
+                // A later fresh listing makes it eligible for a new tap after a brief cooldown.
+                if started - rejection.at >= .seconds(10) { return false }
+                guard let item = receiver.nowPlaying else { return true }
                 return item.id == rejection.itemID
                     && receiver.playState?.positionTicks == rejection.positionTicks
                     && receiver.playState?.isPaused == rejection.isPaused

@@ -64,12 +64,14 @@ struct JellyfinDestinationTests {
         }
     }
 
-    @Test func upgradedSessionIsResolvedByTheSameClientDeviceAndUserAfterReload() throws {
+    @Test(arguments: [false, true])
+    func upgradedSessionIsResolvedByTheSameClientDeviceAndUserAfterReload(compactID: Bool) throws {
         let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let userID = UUID().uuidString
-        let original = client("before-upgrade", host: bedroom, device: "shared", userID: userID)
+        let advertisedID = compactID ? userID.replacingOccurrences(of: "-", with: "") : userID
+        let original = client("before-upgrade", host: bedroom, device: "shared", userID: advertisedID)
         let renewed = client("after-upgrade", host: bedroom, device: "shared", userID: userID.lowercased())
         let sibling = client("wrong-account", host: bedroom, device: "shared", userID: UUID().uuidString)
         let tv = TVDevice(name: "Living room", brand: .lg, host: livingRoom)
@@ -93,7 +95,7 @@ struct JellyfinDestinationTests {
     }
 
     @Test func jellyfinSessionDecodesTheReceiverAccount() throws {
-        let data = Data(#"{"Id":"session","Client":"Jellyfin","DeviceId":"TV","UserId":"01234567-89ab-cdef-0123-456789abcdef"}"#.utf8)
+        let data = Data(#"{"Id":"session","Client":"Jellyfin","DeviceId":"TV","UserId":"0123456789abcdef0123456789abcdef"}"#.utf8)
         let player = try JSONDecoder().decode(WatchPlayer.self, from: data)
         #expect(player.jellyfinReceiver?.userID == "01234567-89AB-CDEF-0123-456789ABCDEF")
     }
