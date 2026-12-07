@@ -1276,9 +1276,7 @@ final class WatchLibraryStore {
 
         let binding = WatchSessionBinding(receiver)
         let identity = receiver.jellyfinReceiver
-        // Use the verified picker choice from the final lookup and keep Roku's location checks.
-        let allowsAddressChange = tv?.brand != .roku && identity != nil
-            && identity == self.destination(for: tv).selectedReceiver
+        let addressPolicy = self.destination(for: tv).playbackAddressPolicy(for: receiver, on: tv?.brand)
         var observationPoll: Task<Void, Never>?
         defer {
             observationPoll?.cancel()
@@ -1293,7 +1291,7 @@ final class WatchLibraryStore {
             }
             guard let current = self.boundJellyfinPlayer(in: candidates, destination: self.destination(for: tv), on: tv,
                                                          matching: {
-                binding.matchesJellyfinReceiver($0, identity: identity, allowsAddressChange: allowsAddressChange)
+                binding.matchesJellyfinReceiver($0, identity: identity, addressPolicy: addressPolicy)
             }) else { return false }
             self.rokuPlayback?.bind(to: current)
             guard self.rokuPlayback?.canDispatch != false else { return false }
@@ -1301,7 +1299,7 @@ final class WatchLibraryStore {
             self.rokuPlayback?.markDispatched(to: current, savedLocalSelection: savedLocal)
             let observation = JellyfinPlaybackObservation(
                 receiver: current, requested: item, startTicks: startTicks, dispatchedAt: .now,
-                allowsAddressChange: allowsAddressChange
+                addressPolicy: addressPolicy
             )
             self.pendingJellyfinPlayback = PendingJellyfinPlayback(observation: observation, tv: tv)
             observationPoll = Task { await self.pollJellyfinPlaybackObservation(isCurrent: isCurrent) }

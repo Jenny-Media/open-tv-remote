@@ -1,5 +1,11 @@
 import Foundation
 
+enum JellyfinReceiverAddressPolicy: Equatable, Sendable {
+    case sameAddress
+    case verifiedIdentity
+    case verifiedExternal(rokuHost: String)
+}
+
 /// A picker choice belongs to a Jellyfin client. Automatic selection belongs to the selected TV.
 struct JellyfinDestination {
     let tvHost: String?
@@ -33,6 +39,14 @@ struct JellyfinDestination {
         let local = sessions.filter { $0.isAt(tvHost) }
         if requiresUnambiguousLocalSession { return local.count == 1 ? local.first : nil }
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
+    }
+
+    func playbackAddressPolicy(for player: WatchPlayer, on brand: TVBrand?) -> JellyfinReceiverAddressPolicy {
+        guard let selectedReceiver, player.jellyfinReceiver == selectedReceiver else { return .sameAddress }
+        guard brand == .roku else { return .verifiedIdentity }
+        guard let tvHost, selectedOnTV == false, player.remoteEndPoint?.isEmpty == false,
+              !player.isAt(tvHost) else { return .sameAddress }
+        return .verifiedExternal(rokuHost: tvHost)
     }
 
     func receiverAfterLaunch(in sessions: [WatchPlayer], previousPlayers: [WatchPlayer],
@@ -233,10 +247,15 @@ struct WatchSessionBinding: Hashable, Sendable {
     }
 
     func matchesJellyfinReceiver(_ player: WatchPlayer, identity: JellyfinReceiverIdentity?,
-                                 allowsAddressChange: Bool = false) -> Bool {
-        guard identity == nil || player.jellyfinReceiver == identity else { return false }
-        if allowsAddressChange, identity != nil { return identifies(player) }
-        return matchesObservedAddress(player)
+                                 addressPolicy: JellyfinReceiverAddressPolicy = .sameAddress) -> Bool {
+        guard let identity else { return matchesObservedAddress(player) }
+        guard player.jellyfinReceiver == identity else { return false }
+        switch addressPolicy {
+        case .sameAddress: return matchesObservedAddress(player)
+        case .verifiedIdentity: return identifies(player)
+        case .verifiedExternal(let rokuHost):
+            return identifies(player) && player.remoteEndPoint?.isEmpty == false && !player.isAt(rokuHost)
+        }
     }
 }
 
@@ -244,7 +263,7 @@ struct WatchSessionBinding: Hashable, Sendable {
 struct JellyfinPlaybackObservation {
     private let receiver: WatchSessionBinding
     private let receiverIdentity: JellyfinReceiverIdentity?
-    private let allowsAddressChange: Bool
+    private let addressPolicy: JellyfinReceiverAddressPolicy
     private let requestedID: String
     private let acceptsEpisodes: Bool
     private let previousItemID: String?
@@ -254,10 +273,10 @@ struct JellyfinPlaybackObservation {
     private let dispatchedAt: ContinuousClock.Instant
 
     init(receiver: WatchPlayer, requested: WatchItem, startTicks: Int64?, dispatchedAt: ContinuousClock.Instant,
-         allowsAddressChange: Bool = false) {
+         addressPolicy: JellyfinReceiverAddressPolicy = .sameAddress) {
         self.receiver = WatchSessionBinding(receiver)
         receiverIdentity = receiver.jellyfinReceiver
-        self.allowsAddressChange = allowsAddressChange
+        self.addressPolicy = addressPolicy
         requestedID = requested.id
         acceptsEpisodes = requested.type == "Series"
         previousItemID = receiver.nowPlaying?.id
@@ -270,7 +289,7 @@ struct JellyfinPlaybackObservation {
     var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(45) }
 
     func matchesReceiver(_ player: WatchPlayer) -> Bool {
-        receiver.matchesJellyfinReceiver(player, identity: receiverIdentity, allowsAddressChange: allowsAddressChange)
+        receiver.matchesJellyfinReceiver(player, identity: receiverIdentity, addressPolicy: addressPolicy)
     }
 
     func matchesRequestedPlayback(_ player: WatchPlayer) -> Bool {

@@ -458,18 +458,46 @@ struct JellyfinDestinationTests {
         let identity = try #require(saved.jellyfinReceiver)
         let item = try #require(moved.nowPlaying)
         let dispatchedAt = ContinuousClock.now
+        let addressPolicy: JellyfinReceiverAddressPolicy = allowsAddressChange ? .verifiedIdentity : .sameAddress
         let observation = JellyfinPlaybackObservation(receiver: saved, requested: item, startTicks: nil,
-                                                      dispatchedAt: dispatchedAt, allowsAddressChange: allowsAddressChange)
+                                                      dispatchedAt: dispatchedAt, addressPolicy: addressPolicy)
         let listedAt = dispatchedAt + .seconds(1)
 
-        #expect(binding.matchesJellyfinReceiver(moved, identity: identity, allowsAddressChange: allowsAddressChange)
+        #expect(binding.matchesJellyfinReceiver(moved, identity: identity, addressPolicy: addressPolicy)
                 == allowsAddressChange)
         #expect(observation.observedPlayback(on: moved, listedAt: listedAt) == allowsAddressChange)
-        #expect(!binding.matchesJellyfinReceiver(moved, identity: nil, allowsAddressChange: allowsAddressChange))
+        #expect(!binding.matchesJellyfinReceiver(moved, identity: nil, addressPolicy: addressPolicy))
         for other in [differentSession, differentDevice, differentAccount] {
-            #expect(!binding.matchesJellyfinReceiver(other, identity: identity, allowsAddressChange: allowsAddressChange))
+            #expect(!binding.matchesJellyfinReceiver(other, identity: identity, addressPolicy: addressPolicy))
             #expect(!observation.observedPlayback(on: other, listedAt: listedAt))
         }
+    }
+
+    @Test func savedExternalPlayerMayChangeAddressWhileRokuIsSelected() throws {
+        let account = UUID().uuidString
+        let saved = client("session", host: bedroom, device: "Other TV", userID: account)
+        let moved = client(saved.id, host: "2001:db8::20", device: "Other TV", playing: true, userID: account)
+        let atRoku = client(saved.id, host: livingRoom, device: "Other TV", playing: true, userID: account)
+        let unlocated = client(saved.id, host: "", device: "Other TV", playing: true, userID: account)
+        let identity = try #require(saved.jellyfinReceiver)
+        var destination = JellyfinDestination(tvHost: livingRoom, selectedClient: saved.destinationID,
+                                              selectedOnTV: false, selectedSessionID: saved.id, selectedReceiver: identity)
+        let policy = destination.playbackAddressPolicy(for: saved, on: .roku)
+        let binding = WatchSessionBinding(saved)
+        let at = ContinuousClock.now
+        let observation = JellyfinPlaybackObservation(receiver: saved, requested: try #require(moved.nowPlaying),
+                                                      startTicks: nil, dispatchedAt: at, addressPolicy: policy)
+
+        #expect(policy == .verifiedExternal(rokuHost: livingRoom))
+        #expect(binding.matchesJellyfinReceiver(moved, identity: identity, addressPolicy: policy))
+        #expect(observation.observedPlayback(on: moved, listedAt: at + .seconds(1)))
+        for ambiguous in [atRoku, unlocated] {
+            #expect(destination.playbackAddressPolicy(for: ambiguous, on: .roku) == .sameAddress)
+            #expect(!binding.matchesJellyfinReceiver(ambiguous, identity: identity, addressPolicy: policy))
+            #expect(!observation.observedPlayback(on: ambiguous, listedAt: at + .seconds(1)))
+        }
+        destination.selectedOnTV = nil
+        #expect(destination.playbackAddressPolicy(for: saved, on: .roku) == .sameAddress)
     }
 
     @Test func jellyfinHandoffRecognizesASameItemRestartWhileIgnoringUnchangedPlayback() throws {
