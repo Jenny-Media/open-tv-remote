@@ -102,6 +102,7 @@ final class WatchLibraryStore {
         let manualDestination: JellyfinDestination?
         let localClient: String?
         let localSessionID: String?
+        let returningSessionID: String?
         let previousHosts: Set<String>
         let followedSessions: [String: String]
         var awaitingListing = true
@@ -645,6 +646,12 @@ final class WatchLibraryStore {
                 for player in fresh where player.remoteEndPoint?.isEmpty == false && !player.isAt(host) {
                     vacated.sessionIDs.remove(player.id)
                 }
+                // The same Roku reclaimed this address. Require a post-move listing with
+                // the known receiver's own address before removing its old exclusion.
+                if let move = rokuMoves[tvID], started >= move.at, let returning = move.returningSessionID,
+                   fresh.contains(where: { $0.id == returning && $0.isAt(host) }) {
+                    vacated.sessionIDs.remove(returning)
+                }
             }
             vacatedRokuAddresses[tvID] = vacated.sessionIDs.isEmpty ? nil : vacated
         }
@@ -880,8 +887,13 @@ final class WatchLibraryStore {
             let savedChoice = server.flatMap { selectedTargets[$0.id, $0.userID, old] }
             let manual = needsManualRokuPlayback(host: oldHost, tvID: old) ? previous : nil
             let localClient = previous.targetsSelectedTV ? previous.selectedClient : nil
+            let priorMove = rokuMoves[old]
+            let returnsToPreviousAddress = priorMove?.isPreviousAddress(newHost) == true
             let localSessionID = previous.targetsSelectedTV
-                ? previous.session(in: locatedSessions(forTVID: old))?.id ?? previous.selectedSessionID : nil
+                ? previous.session(in: locatedSessions(forTVID: old))?.id ?? previous.selectedSessionID
+                    ?? (returnsToPreviousAddress ? priorMove?.localSessionID : nil)
+                : nil
+            let returningSessionID = returnsToPreviousAddress ? localSessionID : nil
             var oldOccupants = Set<String>()
             var followedSessions: [String: String] = [:]
             var vacatedSessions = Set<String>()
@@ -905,12 +917,13 @@ final class WatchLibraryStore {
             }
             vacatedSessions.formUnion(vacatedRokuAddresses[old]?.sessionIDs ?? [])
             vacatedRokuAddresses[old] = VacatedRokuAddress(at: movedAt, sessionIDs: vacatedSessions)
-            var previousHosts = rokuMoves[old]?.previousHosts ?? []
+            var previousHosts = priorMove?.previousHosts ?? []
             previousHosts.insert(oldHost)
             previousHosts.remove(newHost)
             moves[new] = RokuMove(at: movedAt, manualDestination: manual, localClient: localClient,
-                                  localSessionID: localSessionID, previousHosts: previousHosts,
-                                  followedSessions: followedSessions, previousOccupants: oldOccupants)
+                                  localSessionID: localSessionID, returningSessionID: returningSessionID,
+                                  previousHosts: previousHosts, followedSessions: followedSessions,
+                                  previousOccupants: oldOccupants)
         }
         rokuMoves = moves
     }
