@@ -1216,16 +1216,15 @@ final class WatchLibraryStore {
         if refreshed {
             let clock = ContinuousClock()
             let launchDeadline = clock.now + .seconds(45)
-            let receiverFallbackAt = clock.now + .seconds(8)
+            // A receiver may become active while the native launch waits for the TV connection.
+            let playersBeforeOpening = locatedSessions(for: tv)
             var launchDispatchedAt: ContinuousClock.Instant?
-            var playersBeforeLaunch: [WatchPlayer] = []
             var useReceiverWithoutLaunch = false
             switch destination.prepare(for: receiver, on: tv, openApp: { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
                 return launch(TVAppLaunch(app: app, isCurrent: {
                     isCurrent() && !useReceiverWithoutLaunch && clock.now < launchDeadline
-                }, onDispatch: { [weak self] in
-                    playersBeforeLaunch = self?.locatedSessions(for: tv) ?? []
+                }, onDispatch: {
                     launchDispatchedAt = clock.now
                 }))
             }) {
@@ -1249,18 +1248,14 @@ final class WatchLibraryStore {
                     guard clock.now < launchDeadline else { break }
                     // If launch happened during the lookup, settle and fetch a post-launch listing.
                     guard dispatchAtListing == launchDispatchedAt else { continue }
-                    if refreshed {
-                        if let launchDispatchedAt, let tv {
-                            receiver = self.destination(for: tv).receiverAfterLaunch(
-                                in: locatedSessions(for: tv), previousPlayers: playersBeforeLaunch,
-                                allowIdleFallback: clock.now >= launchDispatchedAt + .seconds(8)
-                            )
-                            if receiver != nil { break }
-                        } else if let current = jellyfinPlayTarget(for: tv),
-                                  current.nowPlaying != nil || clock.now >= receiverFallbackAt {
-                            // Revoke the queued native launch before sending to the reachable receiver.
-                            useReceiverWithoutLaunch = true
-                            receiver = current
+                    if refreshed, let tv {
+                        let allowIdleFallback = launchDispatchedAt.map { clock.now >= $0 + .seconds(8) } ?? false
+                        receiver = self.destination(for: tv).receiverWhileOpening(
+                            in: locatedSessions(for: tv), previousPlayers: playersBeforeOpening,
+                            allowIdleFallback: allowIdleFallback
+                        )
+                        if receiver != nil {
+                            useReceiverWithoutLaunch = launchDispatchedAt == nil
                             break
                         }
                     }

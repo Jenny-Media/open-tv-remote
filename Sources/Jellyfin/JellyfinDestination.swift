@@ -49,8 +49,8 @@ struct JellyfinDestination {
         return .verifiedExternal(rokuHost: tvHost)
     }
 
-    func receiverAfterLaunch(in sessions: [WatchPlayer], previousPlayers: [WatchPlayer],
-                             allowIdleFallback: Bool) -> WatchPlayer? {
+    func receiverWhileOpening(in sessions: [WatchPlayer], previousPlayers: [WatchPlayer],
+                              allowIdleFallback: Bool) -> WatchPlayer? {
         guard let tvHost else { return nil }
         let controllable = sessions.filter(\.supportsRemoteControl)
         let candidates: [WatchPlayer]

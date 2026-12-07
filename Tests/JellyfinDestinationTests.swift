@@ -52,18 +52,34 @@ struct JellyfinDestinationTests {
                                               selectedReceiver: try #require(saved.jellyfinReceiver),
                                               requiresVerifiedSelection: true)
 
-        #expect(destination.receiverAfterLaunch(in: [reopened], previousPlayers: previousPlayers,
-                                                allowIdleFallback: false) == reopened)
-        #expect(destination.receiverAfterLaunch(in: [otherAccount], previousPlayers: previousPlayers,
-                                                allowIdleFallback: true) == nil)
+        #expect(destination.receiverWhileOpening(in: [reopened], previousPlayers: previousPlayers,
+                                                 allowIdleFallback: false) == reopened)
+        #expect(destination.receiverWhileOpening(in: [otherAccount], previousPlayers: previousPlayers,
+                                                 allowIdleFallback: true) == nil)
 
         let automatic = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
         let sessionOnly = JellyfinDestination(tvHost: livingRoom, selectedClient: saved.destinationID,
                                               selectedSessionID: saved.id, requiresVerifiedSelection: true)
         for choice in [automatic, sessionOnly] {
-            #expect(choice.receiverAfterLaunch(in: [reopened], previousPlayers: previousPlayers,
-                                               allowIdleFallback: true) == nil)
+            #expect(choice.receiverWhileOpening(in: [reopened], previousPlayers: previousPlayers,
+                                                allowIdleFallback: true) == nil)
         }
+    }
+
+    @Test func receiverBecomesReadyWhileAppIsOpening() {
+        let account = UUID().uuidString
+        let idle = client("Living room", host: livingRoom, device: "tv", userID: account)
+        let active = client(idle.id, host: livingRoom, device: "tv", playing: true, userID: account,
+                            playState: .init(positionTicks: .ticksPerSecond, isPaused: true))
+        let otherRoom = client("Bedroom", host: bedroom, playing: true)
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+
+        #expect(destination.receiverWhileOpening(in: [idle, otherRoom], previousPlayers: [idle],
+                                                 allowIdleFallback: false) == nil)
+        #expect(destination.receiverWhileOpening(in: [active, otherRoom], previousPlayers: [idle],
+                                                 allowIdleFallback: false) == active)
+        #expect(destination.receiverWhileOpening(in: [idle], previousPlayers: [idle],
+                                                 allowIdleFallback: true) == idle)
     }
 
     @Test func legacyChoiceDoesNotAdoptAnotherAccountOnTheSameReceiver() throws {
