@@ -197,6 +197,10 @@ struct WatchSessionBinding: Hashable, Sendable {
     func matchesObservedAddress(_ player: WatchPlayer) -> Bool {
         matches(player) && (endpoint == nil || player.remoteEndPoint?.isEmpty == false)
     }
+
+    func matchesJellyfinReceiver(_ player: WatchPlayer, identity: JellyfinReceiverIdentity?) -> Bool {
+        matchesObservedAddress(player) && (identity == nil || player.jellyfinReceiver == identity)
+    }
 }
 
 /// A receipt can leave playback unchanged. Only a new report from the receiver moves the controls.
@@ -226,20 +230,28 @@ struct JellyfinPlaybackObservation {
     var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(20) }
 
     func matchesReceiver(_ player: WatchPlayer) -> Bool {
-        receiver.matchesObservedAddress(player)
-            && (receiverIdentity == nil || player.jellyfinReceiver == receiverIdentity)
+        receiver.matchesJellyfinReceiver(player, identity: receiverIdentity)
     }
 
     func observedPlayback(on player: WatchPlayer, listedAt: ContinuousClock.Instant) -> Bool {
-        guard listedAt > dispatchedAt, matchesReceiver(player),
+        guard listedAt > dispatchedAt, listedAt < expiresAt, matchesReceiver(player),
               let item = player.nowPlaying, player.playState?.isPaused != true,
               item.id == requestedID || (acceptsEpisodes && item.seriesID == requestedID) else { return false }
         if item.id != previousItemID || (wasPaused && player.playState?.isPaused == false) { return true }
         guard let previousPosition, let position = player.playState?.positionTicks,
-              position >= 0, previousPosition > position else { return false }
-        // Treat a substantial jump back to the requested start as a restart.
-        return previousPosition - position >= 10 * .ticksPerSecond
-            && abs(position - requestedStart) <= 8 * .ticksPerSecond
+              previousPosition >= 0, position >= 0 else { return false }
+        let elapsed = (listedAt - dispatchedAt).components
+        let elapsedSeconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        // Allow for the receiver's reporting cadence and normal playback after it starts.
+        let reportingTolerance = 2 * Int64.ticksPerSecond
+        let possibleProgress = Int64(elapsedSeconds * Double(Int64.ticksPerSecond)) + reportingTolerance
+        let fromRequestedStart = position - requestedStart
+        guard fromRequestedStart >= -reportingTolerance, fromRequestedStart <= possibleProgress else { return false }
+        if requestedStart < previousPosition {
+            return previousPosition - position >= reportingTolerance
+        }
+        // A forward resume must jump further than the old playback could have advanced.
+        return position - previousPosition > possibleProgress
     }
 }
 

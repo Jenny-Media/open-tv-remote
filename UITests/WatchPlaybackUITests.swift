@@ -152,6 +152,25 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertFalse(playingTitle(containing: "Northbound").exists)
     }
 
+    func testShortJellyfinRestartTakesOverPlexControls() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinShortRestart")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Low Tide", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 12))
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+    }
+
+    func testJellyfinControlsFollowTheReceiverWhenAnotherSessionAppearsFirst() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinSiblingAppears")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 12))
+        XCTAssertFalse(playingTitle(containing: "Onward").exists)
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+    }
+
     func testDelayedJellyfinPlaybackTakesOverAfterLeavingWatch() throws {
         try requirePlacement("compact")
         openLibrary(provider: "jellyfin", scenario: "jellyfinDelayedPlayback")

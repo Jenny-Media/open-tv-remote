@@ -351,6 +351,13 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
     let nowPlaying: WatchItem?
     let playState: PlayState?
     var userID: String? = nil
+    var lastActivityDate: String? = nil
+
+    var lastActivity: Date? {
+        guard let lastActivityDate else { return nil }
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        return (try? fractional.parse(lastActivityDate)) ?? (try? Date.ISO8601FormatStyle().parse(lastActivityDate))
+    }
 
     struct PlayState: Decodable, Hashable, Sendable {
         let positionTicks: Int64?
@@ -361,7 +368,7 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id = "Id", deviceID = "DeviceId", deviceName = "DeviceName", client = "Client"
         case remoteControl = "SupportsRemoteControl", nowPlaying = "NowPlayingItem", playState = "PlayState"
-        case remoteEndPoint = "RemoteEndPoint", userID = "UserId"
+        case remoteEndPoint = "RemoteEndPoint", userID = "UserId", lastActivityDate = "LastActivityDate"
     }
 
     var supportsRemoteControl: Bool { remoteControl ?? false }

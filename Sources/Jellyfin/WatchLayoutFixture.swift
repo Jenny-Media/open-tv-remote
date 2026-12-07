@@ -9,6 +9,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
         case jellyfinAcceptedWithoutPlayback, jellyfinLostRestart, jellyfinDelayedPlayback
         case jellyfinLostReceipt, jellyfinDifferentAccount, jellyfinRestartedItem
+        case jellyfinShortRestart, jellyfinSiblingAppears
     }
 
     let token: String? = "demo"
@@ -79,14 +80,22 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         let isVisible = playbackVisibleAt.map { ContinuousClock.now >= $0 } ?? true
         let item = (isVisible ? current : previousEpisode).map(episode)
         let id = jellyfinSessionRenewed ? "demo-jellyfin-renewed" : "demo-\(provider.rawValue)"
-        let restarted = provider == .jellyfin && scenario == .jellyfinRestartedItem && previousEpisode == current
+        let restartCase = scenario == .jellyfinRestartedItem || scenario == .jellyfinShortRestart
+        let restarted = provider == .jellyfin && restartCase && previousEpisode == current
+        let position = restarted ? 0 : scenario == .jellyfinShortRestart ? 8 : 42
         let changedAccount = provider == .jellyfin && scenario == .jellyfinDifferentAccount && previousEpisode != nil
         let userID = changedAccount ? "77777777111111111111111111111111" : "66666666111111111111111111111111"
         var players = [WatchPlayer(id: id, deviceID: provider.rawValue, deviceName: "Living Room TV",
                             client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
                             nowPlaying: item, playState: item.map { _ in
-                                .init(positionTicks: (restarted ? 0 : 42) * .ticksPerSecond, isPaused: paused)
+                                .init(positionTicks: Int64(position) * .ticksPerSecond, isPaused: paused)
                             }, userID: provider == .jellyfin ? userID : nil)]
+        if provider == .jellyfin, scenario == .jellyfinSiblingAppears, previousEpisode != nil {
+            players.insert(WatchPlayer(id: "demo-jellyfin-other", deviceID: "jellyfin-other", deviceName: "Other Jellyfin Player",
+                                       client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
+                                       nowPlaying: episode(3), playState: .init(positionTicks: 30 * .ticksPerSecond, isPaused: false),
+                                       userID: userID), at: 0)
+        }
         if provider == .plex && (scenario == .plexTargetChanges || scenario == .switchPlayers) {
             let otherIsPlaying = otherPlexPlayerIsPlaying || scenario == .switchPlayers
             players.append(WatchPlayer(id: "demo-plex-other", deviceID: "plex-other", deviceName: "Other Plex Player",

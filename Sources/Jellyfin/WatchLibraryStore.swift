@@ -148,7 +148,7 @@ final class WatchLibraryStore {
     @ObservationIgnored private var pendingJellyfinPlayback: (
         observation: JellyfinPlaybackObservation, tv: TVDevice?, deliveryUnconfirmed: Bool
     )?
-    private var confirmedRokuPlayer: (tvID: String, receiver: JellyfinPlaybackObservation)?
+    private var confirmedJellyfinReceiver: (tvID: String, receiver: JellyfinPlaybackObservation)?
     typealias Launch = @MainActor (TVAppLaunch) -> Bool
     @ObservationIgnored private var launchID: UUID?
     private var selectedTargets: JellyfinTargetPreferences {
@@ -461,7 +461,7 @@ final class WatchLibraryStore {
         rokuMoves = [:]
         vacatedRokuAddresses = [:]
         rejectedRokuJellyfinSessions = [:]
-        confirmedRokuPlayer = nil
+        confirmedJellyfinReceiver = nil
         invalidatePlexPlayback()
         resume = []
         libraries = []
@@ -531,9 +531,9 @@ final class WatchLibraryStore {
         sessions = fresh
         hasSessionListing = true
         recordPlayerAddresses(fresh, server: server, at: started)
-        if let confirmed = confirmedRokuPlayer,
-           activeConfirmedRokuPlayer(in: locatedSessions(forTVID: confirmed.tvID), tvID: confirmed.tvID) == nil {
-            confirmedRokuPlayer = nil
+        if let confirmed = confirmedJellyfinReceiver,
+           confirmedJellyfinPlayer(in: locatedSessions(forTVID: confirmed.tvID), tvID: confirmed.tvID) == nil {
+            confirmedJellyfinReceiver = nil
         }
         checkJellyfinPlaybackObservation(listedAt: started)
         if !rejectedRokuJellyfinSessions.isEmpty {
@@ -573,12 +573,12 @@ final class WatchLibraryStore {
             pendingJellyfinPlayback = nil
             return
         }
-        if let tv = pending.tv, tv.brand == .roku, destination(for: tv).selectedClient == nil {
-            // Play already resolved one receiver. A stale sibling must not hide its active controls.
+        if let tv = pending.tv, destination(for: tv).selectedClient == nil {
+            // Follow the receiver that accepted Play even if another row now sorts first.
             guard locatedSessions(for: tv).contains(where: {
                 $0.isAt(tv.host) && pending.observation.observedPlayback(on: $0, listedAt: listedAt)
             }) else { return }
-            confirmedRokuPlayer = (tv.id, pending.observation)
+            confirmedJellyfinReceiver = (tv.id, pending.observation)
         } else {
             guard let current = target(for: pending.tv),
                   pending.observation.observedPlayback(on: current, listedAt: listedAt) else { return }
@@ -611,9 +611,9 @@ final class WatchLibraryStore {
         if !Task.isCancelled { pendingJellyfinPlayback = nil }
     }
 
-    private func activeConfirmedRokuPlayer(in players: [WatchPlayer], tvID: String?) -> WatchPlayer? {
-        guard let confirmed = confirmedRokuPlayer, confirmed.tvID == tvID else { return nil }
-        return players.first { $0.nowPlaying != nil && confirmed.receiver.matchesReceiver($0) }
+    private func confirmedJellyfinPlayer(in players: [WatchPlayer], tvID: String?) -> WatchPlayer? {
+        guard let confirmed = confirmedJellyfinReceiver, confirmed.tvID == tvID else { return nil }
+        return players.first(where: confirmed.receiver.matchesReceiver)
     }
 
     func destination(for tv: TVDevice?) -> JellyfinDestination {
@@ -636,15 +636,13 @@ final class WatchLibraryStore {
     func target(for tv: TVDevice?) -> WatchPlayer? {
         let destination = destination(for: tv)
         let carriedClient = tv.flatMap { rokuMoves[$0.id]?.localClient }
-        if tv?.brand == .roku && provider == .jellyfin {
-            let players = locatedSessions(for: tv)
-            if destination.selectedClient == nil,
-               let confirmed = activeConfirmedRokuPlayer(in: players, tvID: tv?.id) {
-                return confirmed
-            }
-            return destination.session(in: players)
+        if provider == .jellyfin, destination.selectedClient == nil, let tv,
+           let confirmed = confirmedJellyfinPlayer(in: locatedSessions(for: tv), tvID: tv.id),
+           confirmed.nowPlaying != nil {
+            return confirmed
         }
-        if destination.selectedClient == nil || destination.selectedClient == carriedClient {
+        if tv?.brand == .roku && provider == .jellyfin
+            || destination.selectedClient == nil || destination.selectedClient == carriedClient {
             return destination.session(in: locatedSessions(for: tv))
         }
         return destination.session(in: selectableSessions(forTVID: tv?.id))
@@ -855,7 +853,7 @@ final class WatchLibraryStore {
     private func rokuJellyfinPlayTarget(_ destination: JellyfinDestination, tvID: String) -> WatchPlayer? {
         let candidates = rokuJellyfinPlayCandidates(for: tvID)
         if destination.selectedClient == nil,
-           let confirmed = activeConfirmedRokuPlayer(in: candidates, tvID: tvID) {
+           let confirmed = confirmedJellyfinPlayer(in: candidates, tvID: tvID), confirmed.nowPlaying != nil {
             return confirmed
         }
         return destination.session(in: candidates)
@@ -951,7 +949,7 @@ final class WatchLibraryStore {
                                                     receiver: provider == .jellyfin ? session.jellyfinReceiver : nil)
         }
         guard previous != choice else { return }
-        if confirmedRokuPlayer?.tvID == tv?.id { confirmedRokuPlayer = nil }
+        if confirmedJellyfinReceiver?.tvID == tv?.id { confirmedJellyfinReceiver = nil }
         cancelPlayback()
         if provider == .plex { invalidatePlexPlayback() }
         selectedTargets[server.id, server.userID, tv?.id] = choice
@@ -960,9 +958,9 @@ final class WatchLibraryStore {
     func reconcileTVs(_ changes: TVDeviceChanges) {
         guard !changes.removed.isEmpty || !changes.moves.isEmpty else { return }
         defer { selectedTargets.reconcileTVs(changes) }
-        if let confirmed = confirmedRokuPlayer,
+        if let confirmed = confirmedJellyfinReceiver,
            changes.removed.contains(confirmed.tvID) || changes.moves[confirmed.tvID] != nil {
-            confirmedRokuPlayer = nil
+            confirmedJellyfinReceiver = nil
         }
         // Plex addresses its receiver by machine ID. A fresh listing can identify it at the new address.
         guard provider == .jellyfin else { return }
@@ -1165,12 +1163,14 @@ final class WatchLibraryStore {
             let launchDeadline = clock.now + .seconds(45)
             let receiverFallbackAt = clock.now + .seconds(8)
             var launchDispatchedAt: ContinuousClock.Instant?
+            var playersBeforeLaunch: [WatchPlayer] = []
             var useReceiverWithoutLaunch = false
             switch destination.prepare(for: receiver, on: tv, openApp: { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
                 return launch(TVAppLaunch(app: app, isCurrent: {
                     isCurrent() && !useReceiverWithoutLaunch && clock.now < launchDeadline
-                }, onDispatch: {
+                }, onDispatch: { [weak self] in
+                    playersBeforeLaunch = self?.locatedSessions(for: tv) ?? []
                     launchDispatchedAt = clock.now
                 }))
             }) {
@@ -1194,12 +1194,12 @@ final class WatchLibraryStore {
                     guard clock.now < launchDeadline else { break }
                     // If launch happened during the lookup, settle and fetch a post-launch listing.
                     guard dispatchAtListing == launchDispatchedAt else { continue }
-                    if let current = refreshed ? jellyfinPlayTarget(for: tv) : nil {
-                        if launchDispatchedAt != nil {
-                            receiver = current
-                            break
-                        }
-                        if current.nowPlaying != nil || clock.now >= receiverFallbackAt {
+                    if refreshed {
+                        if launchDispatchedAt != nil, let tv {
+                            receiver = jellyfinReceiverAfterLaunch(on: tv, previousPlayers: playersBeforeLaunch)
+                            if receiver != nil { break }
+                        } else if let current = jellyfinPlayTarget(for: tv),
+                                  current.nowPlaying != nil || clock.now >= receiverFallbackAt {
                             // Revoke the queued native launch before sending to the reachable receiver.
                             useReceiverWithoutLaunch = true
                             receiver = current
@@ -1222,10 +1222,20 @@ final class WatchLibraryStore {
         }
 
         let binding = WatchSessionBinding(receiver)
+        let identity = receiver.jellyfinReceiver
         var observation: JellyfinPlaybackObservation?
         let beginDispatch: WatchPlayDispatch = { [weak self] in
-            guard let self, isCurrent(), let current = self.jellyfinPlayTarget(for: tv),
-                  binding.matchesObservedAddress(current) else { return false }
+            guard let self, isCurrent() else { return false }
+            let current: WatchPlayer?
+            if let tv, destination.selectedClient == nil {
+                let candidates = tv.brand == .roku ? self.rokuJellyfinPlayCandidates(for: tv.id) : self.locatedSessions(for: tv)
+                current = candidates.first {
+                    $0.isAt(tv.host) && binding.matchesJellyfinReceiver($0, identity: identity)
+                }
+            } else {
+                current = self.jellyfinPlayTarget(for: tv)
+            }
+            guard let current, binding.matchesJellyfinReceiver(current, identity: identity) else { return false }
             self.rokuPlayback?.bind(to: current)
             guard self.rokuPlayback?.canDispatch != false else { return false }
             let savedLocal = destination.selectedOnTV == true && destination.selectedSessionID == current.id
@@ -1267,6 +1277,17 @@ final class WatchLibraryStore {
         async let home: Void = refreshHome()
         await confirmJellyfinPlayback(observation, on: tv)
         await home
+    }
+
+    private func jellyfinReceiverAfterLaunch(on tv: TVDevice, previousPlayers: [WatchPlayer]) -> WatchPlayer? {
+        let current = locatedSessions(for: tv).filter { player in
+            guard player.isAt(tv.host) else { return false }
+            guard let previous = previousPlayers.first(where: { $0.id == player.id }) else { return true }
+            if player.nowPlaying?.id != previous.nowPlaying?.id, player.nowPlaying != nil { return true }
+            guard let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
+            return activity > previousActivity
+        }
+        return destination(for: tv).session(in: current)
     }
 
     private func startPlexPlayback(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,

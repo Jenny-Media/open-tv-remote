@@ -433,6 +433,34 @@ struct JellyfinDestinationTests {
         #expect(!observation.observedPlayback(on: player(position: 47), listedAt: later))
         #expect(!observation.observedPlayback(on: player(position: 25), listedAt: later))
         #expect(observation.observedPlayback(on: player(position: 1), listedAt: later))
+
+        let earlyRestart = JellyfinPlaybackObservation(receiver: player(position: 8), requested: movie,
+                                                       startTicks: nil, dispatchedAt: at)
+        #expect(earlyRestart.observedPlayback(on: player(position: 1), listedAt: later))
+        #expect(!earlyRestart.observedPlayback(on: player(position: 7), listedAt: later))
+
+        let forwardResume = JellyfinPlaybackObservation(receiver: player(position: 60), requested: movie,
+                                                         startTicks: 1_200 * .ticksPerSecond, dispatchedAt: at)
+        #expect(forwardResume.observedPlayback(on: player(position: 1_203), listedAt: at + .seconds(3)))
+        #expect(!forwardResume.observedPlayback(on: player(position: 64), listedAt: at + .seconds(3)))
+        #expect(!forwardResume.observedPlayback(on: player(position: 1_240), listedAt: at + .seconds(3)))
+
+        let nearbyResume = JellyfinPlaybackObservation(receiver: player(position: 60), requested: movie,
+                                                        startTicks: 64 * .ticksPerSecond, dispatchedAt: at)
+        #expect(!nearbyResume.observedPlayback(on: player(position: 64), listedAt: at + .seconds(4)))
+    }
+
+    @Test func jellyfinSessionDecodesActivityWithAndWithoutFractionalSeconds() throws {
+        let earlier = try JSONDecoder().decode(WatchPlayer.self, from:
+            Data(#"{"Id":"session","LastActivityDate":"2026-12-06T23:45:00Z"}"#.utf8))
+        let later = try JSONDecoder().decode(WatchPlayer.self, from:
+            Data(#"{"Id":"session","LastActivityDate":"2026-12-06T23:45:00.9876543Z"}"#.utf8))
+        let missing = try JSONDecoder().decode(WatchPlayer.self, from: Data(#"{"Id":"session"}"#.utf8))
+        let invalid = try JSONDecoder().decode(WatchPlayer.self, from:
+            Data(#"{"Id":"session","LastActivityDate":"not a date"}"#.utf8))
+        #expect(try #require(later.lastActivity) > #require(earlier.lastActivity))
+        #expect(missing.lastActivity == nil)
+        #expect(invalid.lastActivity == nil)
     }
 
     @Test func plexReopenAllowsOneRetryForAPlayerThatNeverDisappears() {
