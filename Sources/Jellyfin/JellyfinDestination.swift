@@ -5,35 +5,38 @@ struct JellyfinDestination {
     let tvHost: String?
     let selectedClient: String?
     var selectedOnTV: Bool? = false
-    var requiresLocalSessionForLocalChoice = false
+    var requiresUnambiguousLocalSession = false
     var selectedSessionID: String?
+    var selectedReceiver: JellyfinReceiverIdentity?
+    var requiresVerifiedSelection = false
 
     var targetsSelectedTV: Bool {
         tvHost != nil && (selectedClient == nil || selectedOnTV == true)
     }
 
+    var needsPlayerSelection: Bool {
+        requiresVerifiedSelection && selectedClient != nil && selectedSessionID == nil && selectedReceiver == nil
+    }
+
     func session(in sessions: [WatchPlayer]) -> WatchPlayer? {
         if let selectedClient {
             let chosen = sessions.filter { $0.destinationID == selectedClient }
-            // Jellyfin derives the session ID from the client, device and user. A different
-            // session sharing the device ID or address cannot replace an explicit choice.
+            if let selectedReceiver {
+                let verified = chosen.filter { $0.jellyfinReceiver == selectedReceiver }
+                if let exact = verified.first(where: { $0.id == selectedSessionID }) { return exact }
+                return verified.count == 1 ? verified.first : nil
+            }
             if let selectedSessionID { return chosen.first { $0.id == selectedSessionID } }
-            guard requiresLocalSessionForLocalChoice, let tvHost, let selectedOnTV else {
-                return chosen.count == 1 ? chosen.first : nil
-            }
-            let located = chosen.filter {
-                $0.remoteEndPoint?.isEmpty == false && $0.isAt(tvHost) == selectedOnTV
-            }
-            return located.count == 1 ? located.first : nil
+            return !needsPlayerSelection && chosen.count == 1 ? chosen.first : nil
         }
         guard let tvHost else { return nil }
         let local = sessions.filter { $0.isAt(tvHost) }
-        if requiresLocalSessionForLocalChoice { return local.count == 1 ? local.first : nil }
+        if requiresUnambiguousLocalSession { return local.count == 1 ? local.first : nil }
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
     }
 
     func shouldOpenApp(for session: WatchPlayer?) -> Bool {
-        guard let tvHost, session?.nowPlaying == nil else { return false }
+        guard !needsPlayerSelection, let tvHost, session?.nowPlaying == nil else { return false }
         if let session { return session.isAt(tvHost) }
         return targetsSelectedTV
     }
@@ -223,7 +226,25 @@ struct PlexPlaybackRetry {
     }
 }
 
+/// The Jellyfin session ID can change after a server upgrade. These fields identify the receiver across versions.
+struct JellyfinReceiverIdentity: Codable, Equatable {
+    let client: String
+    let deviceID: String
+    let userID: String
+
+    init?(_ player: WatchPlayer) {
+        guard let client = player.client, !client.isEmpty,
+              let deviceID = player.deviceID, !deviceID.isEmpty,
+              let userID = player.userID.flatMap(UUID.init(uuidString:)),
+              userID.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
+        self.client = client
+        self.deviceID = deviceID
+        self.userID = userID.uuidString
+    }
+}
+
 extension WatchPlayer {
+    var jellyfinReceiver: JellyfinReceiverIdentity? { JellyfinReceiverIdentity(self) }
     var destinationID: String { deviceID.map { "device:" + $0 } ?? "session:" + id }
 }
 
@@ -231,9 +252,10 @@ extension WatchPlayer {
 struct JellyfinTargetPreferences: Equatable {
     struct Choice: Codable, Equatable {
         let clientID: String
-        let onSelectedTV: Bool?
+        var onSelectedTV: Bool?
         var sessionID: String?
         var displayName: String?
+        var receiver: JellyfinReceiverIdentity?
     }
 
     private var choices: [String: [String: Choice]]
@@ -294,31 +316,23 @@ struct JellyfinTargetPreferences: Equatable {
                           excludingTVIDs: Set<String> = []) {
         let account = server + "/" + user
         for (tvID, accounts) in choices where !excludingTVIDs.contains(tvID) {
-            // A confirmed Jellyfin session on this Roku can also correct a choice made before its address changed.
-            let learnsRokuLocation = storageKey == Self.key && tvID.hasPrefix(TVBrand.roku.rawValue + "@")
-            guard let choice = accounts[account],
-                  choice.onSelectedTV == nil || (learnsRokuLocation && choice.onSelectedTV == false),
-                  let at = tvID.firstIndex(of: "@") else { continue }
-            let host = String(tvID[tvID.index(after: at)...])
-            let matching = sessions.filter {
-                $0.destinationID == choice.clientID && (choice.sessionID == nil || $0.id == choice.sessionID)
+            guard var choice = accounts[account] else { continue }
+            let isJellyfin = storageKey == Self.key
+            let host = tvID.firstIndex(of: "@").map { String(tvID[tvID.index(after: $0)...]) }
+            let destination = JellyfinDestination(tvHost: host, selectedClient: choice.clientID,
+                                                 selectedSessionID: choice.sessionID, selectedReceiver: choice.receiver,
+                                                 requiresVerifiedSelection: isJellyfin)
+            guard let session = destination.session(in: sessions) else { continue }
+            if isJellyfin {
+                choice.sessionID = session.id
+                choice.receiver = choice.receiver ?? session.jellyfinReceiver
             }
-            if learnsRokuLocation, choice.onSelectedTV == false, choice.sessionID == nil {
-                let external = matching.filter { $0.remoteEndPoint?.isEmpty == false && !$0.isAt(host) }
-                if external.count == 1, let player = external.first {
-                    choices[tvID]?[account] = Choice(clientID: choice.clientID, onSelectedTV: false, sessionID: player.id,
-                                                     displayName: player.displayName)
-                }
-                // The remaining Roku row can share this client ID without being the saved receiver.
-                continue
+            let learnsRokuLocation = isJellyfin && tvID.hasPrefix(TVBrand.roku.rawValue + "@")
+            if choice.onSelectedTV == nil || learnsRokuLocation,
+               let host, session.isAt(host) {
+                choice.onSelectedTV = true
             }
-            guard matching.first?.isAt(host) == true else { continue }
-            if learnsRokuLocation, choice.sessionID == nil,
-               matching.contains(where: { $0.remoteEndPoint?.isEmpty == false && !$0.isAt(host) }) {
-                continue
-            }
-            choices[tvID]?[account] = Choice(clientID: choice.clientID, onSelectedTV: true, sessionID: choice.sessionID,
-                                             displayName: choice.displayName)
+            choices[tvID]?[account] = choice
         }
     }
 

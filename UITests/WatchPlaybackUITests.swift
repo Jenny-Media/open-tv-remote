@@ -414,6 +414,33 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Watch"].isSelected)
     }
 
+    func testJellyfinSavedReceiverSurvivesSessionRenewal() throws {
+        try requirePlacement("compact")
+        launch(provider: "jellyfin", scenario: "jellyfinSessionRenews")
+        XCTAssertTrue(playingTitle(containing: "Low Tide").waitForExistence(timeout: 10))
+        element("watchOpenPlaybackControls").tap()
+        element("watchPlaybackPlayerPicker").tap()
+        let original = app.buttons.matching(identifier: "watchChoosePlayback-demo-jellyfin").firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 6))
+        original.tap()
+        XCTAssertTrue(original.waitForNonExistence(timeout: 6))
+        try XCTUnwrap(app.buttons.matching(identifier: "Done").allElementsBoundByIndex.first(where: \.isHittable)).tap()
+
+        let library = button(containing: "Demo Library")
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        if !library.isHittable { app.swipeUp() }
+        library.tap()
+        let grid = element("watchLibraryGrid")
+        XCTAssertTrue(grid.waitForExistence(timeout: 6))
+        button(containing: "Signal Fires", inside: grid).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 6))
+        button(containing: "Last Light", inside: episodes).tap()
+
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 10))
+        capture("saved-jellyfin-receiver-after-session-renewal")
+    }
+
     private func requirePlacement(_ placement: String) throws {
         guard ProcessInfo.processInfo.environment["OPEN_REMOTE_WATCH_EXPECTED_PLACEMENT"] == placement else {
             throw XCTSkip("This flow requires the \(placement) layout.")

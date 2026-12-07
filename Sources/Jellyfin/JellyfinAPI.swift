@@ -350,6 +350,7 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
     let remoteControl: Bool?
     let nowPlaying: WatchItem?
     let playState: PlayState?
+    var userID: String? = nil
 
     struct PlayState: Decodable, Hashable, Sendable {
         let positionTicks: Int64?
@@ -360,7 +361,7 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id = "Id", deviceID = "DeviceId", deviceName = "DeviceName", client = "Client"
         case remoteControl = "SupportsRemoteControl", nowPlaying = "NowPlayingItem", playState = "PlayState"
-        case remoteEndPoint = "RemoteEndPoint"
+        case remoteEndPoint = "RemoteEndPoint", userID = "UserId"
     }
 
     var supportsRemoteControl: Bool { remoteControl ?? false }
