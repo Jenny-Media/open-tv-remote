@@ -82,6 +82,25 @@ struct JellyfinDestinationTests {
                                                  allowIdleFallback: true) == idle)
     }
 
+    @Test func unsentLaunchCanFallBackToTheOriginalLocalReceiver() throws {
+        let account = UUID().uuidString
+        let original = client("Living room", host: livingRoom, device: "tv", userID: account)
+        let moved = client(original.id, host: bedroom, device: "tv", userID: account)
+        let replacement = client("New session", host: livingRoom, device: "tv", userID: account)
+        let otherAccount = client(original.id, host: livingRoom, device: "tv", userID: UUID().uuidString)
+        let automatic = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+        let explicit = JellyfinDestination(tvHost: livingRoom, selectedClient: original.destinationID,
+                                           selectedOnTV: true, selectedSessionID: original.id,
+                                           selectedReceiver: try #require(original.jellyfinReceiver))
+
+        for destination in [automatic, explicit] {
+            #expect(destination.receiverAfterUnsentLaunch(in: [original], original: original) == original)
+            for other in [moved, replacement, otherAccount] {
+                #expect(destination.receiverAfterUnsentLaunch(in: [other], original: original) == nil)
+            }
+        }
+    }
+
     @Test func legacyChoiceDoesNotAdoptAnotherAccountOnTheSameReceiver() throws {
         let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

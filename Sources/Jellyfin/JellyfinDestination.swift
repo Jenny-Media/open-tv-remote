@@ -83,6 +83,15 @@ struct JellyfinDestination {
         return session(in: idle)
     }
 
+    func receiverAfterUnsentLaunch(in sessions: [WatchPlayer], original: WatchPlayer) -> WatchPlayer? {
+        guard let tvHost, original.isAt(tvHost),
+              let current = session(in: sessions.filter(\.supportsRemoteControl)), current.isAt(tvHost),
+              WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
+            return nil
+        }
+        return current
+    }
+
     func shouldOpenApp(for session: WatchPlayer?) -> Bool {
         guard !needsPlayerSelection, let tvHost, session?.nowPlaying == nil else { return false }
         if let session { return session.isAt(tvHost) }

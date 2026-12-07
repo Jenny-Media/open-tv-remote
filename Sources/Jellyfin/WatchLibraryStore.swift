@@ -1232,6 +1232,7 @@ final class WatchLibraryStore {
                 break
             case .openingApp:
                 playStatus = .openingApp
+                let receiverBeforeOpening = receiver
                 receiver = nil
                 while clock.now < launchDeadline {
                     guard !Task.isCancelled, isCurrent() else { return }
@@ -1259,7 +1260,17 @@ final class WatchLibraryStore {
                             break
                         }
                     }
-                    do { try await clock.sleep(for: .seconds(1.5)) } catch { return }
+                    do { try await clock.sleep(until: min(clock.now + .seconds(1.5), launchDeadline)) } catch { return }
+                }
+                // The driver can no longer send the queued launch after its deadline.
+                if receiver == nil, launchDispatchedAt == nil, let tv, let receiverBeforeOpening {
+                    refreshed = await refreshSessions()
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    if refreshed {
+                        receiver = self.destination(for: tv).receiverAfterUnsentLaunch(
+                            in: locatedSessions(for: tv), original: receiverBeforeOpening
+                        )
+                    }
                 }
             case .couldNotOpen(let name, let needsPairing):
                 playStatus = .failed(needsPairing
