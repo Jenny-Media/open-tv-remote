@@ -314,11 +314,23 @@ struct JellyfinReceiverIdentity: Codable, Equatable {
     init?(_ player: WatchPlayer) {
         guard let client = player.client, !client.isEmpty,
               let deviceID = player.deviceID, !deviceID.isEmpty,
-              let userID = player.userID.flatMap(UUID.init(uuidString:)),
+              let userID = player.userID.flatMap(Self.accountID),
               userID.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
         self.client = client
         self.deviceID = deviceID
         self.userID = userID.uuidString
+    }
+
+    private static func accountID(_ value: String) -> UUID? {
+        // Jellyfin sends GUIDs as 32 hexadecimal characters without hyphens.
+        guard value.utf8.count == 32 else { return UUID(uuidString: value) }
+        var digits = value[...]
+        let parts = [8, 4, 4, 4, 12].map { width in
+            let part = digits.prefix(width)
+            digits = digits.dropFirst(width)
+            return part
+        }
+        return UUID(uuidString: parts.joined(separator: "-"))
     }
 }
 
