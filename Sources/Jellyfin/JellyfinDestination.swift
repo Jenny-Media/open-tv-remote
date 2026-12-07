@@ -225,13 +225,17 @@ struct JellyfinPlaybackObservation {
 
     var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(20) }
 
+    func matchesReceiver(_ player: WatchPlayer) -> Bool {
+        receiver.matchesObservedAddress(player)
+            && (receiverIdentity == nil || player.jellyfinReceiver == receiverIdentity)
+    }
+
     func observedPlayback(on player: WatchPlayer, listedAt: ContinuousClock.Instant) -> Bool {
-        guard listedAt > dispatchedAt, receiver.matchesObservedAddress(player),
-              receiverIdentity == nil || player.jellyfinReceiver == receiverIdentity,
+        guard listedAt > dispatchedAt, matchesReceiver(player),
               let item = player.nowPlaying, player.playState?.isPaused != true,
               item.id == requestedID || (acceptsEpisodes && item.seriesID == requestedID) else { return false }
         if item.id != previousItemID || (wasPaused && player.playState?.isPaused == false) { return true }
-        guard !acceptsEpisodes, let previousPosition, let position = player.playState?.positionTicks,
+        guard let previousPosition, let position = player.playState?.positionTicks,
               position >= 0, previousPosition > position else { return false }
         // Treat a substantial jump back to the requested start as a restart.
         return previousPosition - position >= 10 * .ticksPerSecond

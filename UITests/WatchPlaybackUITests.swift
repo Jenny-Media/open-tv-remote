@@ -136,6 +136,8 @@ final class WatchPlaybackUITests: XCTestCase {
         button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
         XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 12))
         XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+        let warning = app.staticTexts["Couldn't confirm delivery. Check the selected player before trying again."]
+        XCTAssertFalse(warning.exists)
         capture("jellyfin-controls-after-lost-receipt")
     }
 
@@ -147,6 +149,29 @@ final class WatchPlaybackUITests: XCTestCase {
         let jellyfinDock = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@ AND label CONTAINS %@",
                                                              "watchOpenPlaybackControls", "Jellyfin", "Low Tide")).firstMatch
         XCTAssertTrue(jellyfinDock.waitForExistence(timeout: 12))
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+    }
+
+    func testDelayedJellyfinPlaybackTakesOverAfterLeavingWatch() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinDelayedPlayback")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 5))
+        app.buttons["Remote"].tap()
+        // Return after the request's confirmation window so the Watch poll cannot rescue the handoff.
+        Thread.sleep(forTimeInterval: 21)
+        app.buttons["Watch"].tap()
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 8))
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+    }
+
+    func testJellyfinShuffleCanConfirmTheCurrentEpisodeRestart() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinRestartedItem")
+        try openJellyfinEpisodeListWithPlexControls()
+        element("watchEpisodeList").buttons["Shuffle"].tap()
+        XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 12))
         XCTAssertFalse(playingTitle(containing: "Northbound").exists)
     }
 
