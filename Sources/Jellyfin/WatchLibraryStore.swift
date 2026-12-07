@@ -155,7 +155,7 @@ final class WatchLibraryStore {
         var observedPlayback = false
     }
     @ObservationIgnored private var pendingJellyfinPlayback: PendingJellyfinPlayback?
-    private var confirmedJellyfinReceiver: (tvID: String, receiver: JellyfinPlaybackObservation)?
+    private var confirmedJellyfinReceiver: (tv: TVDevice, receiver: JellyfinPlaybackObservation)?
     typealias Launch = @MainActor (TVAppLaunch) -> Bool
     @ObservationIgnored private var launchID: UUID?
     private var selectedTargets: JellyfinTargetPreferences {
@@ -540,9 +540,15 @@ final class WatchLibraryStore {
         sessions = fresh
         hasSessionListing = true
         recordPlayerAddresses(fresh, server: server, at: started)
-        if let confirmed = confirmedJellyfinReceiver,
-           confirmedJellyfinPlayer(in: locatedSessions(forTVID: confirmed.tvID), tvID: confirmed.tvID) == nil {
-            confirmedJellyfinReceiver = nil
+        if let confirmed = confirmedJellyfinReceiver {
+            let players = locatedSessions(for: confirmed.tv)
+            let player = players.first(where: confirmed.receiver.matchesReceiver)
+            let destination = destination(for: confirmed.tv)
+            // Once the automatic controls follow another active player, release the old binding.
+            if player == nil || (player?.nowPlaying == nil && destination.selectedClient == nil
+                                 && destination.session(in: players)?.nowPlaying != nil) {
+                confirmedJellyfinReceiver = nil
+            }
         }
         checkJellyfinPlaybackObservation(listedAt: started)
         if !rejectedRokuJellyfinSessions.isEmpty {
@@ -601,7 +607,7 @@ final class WatchLibraryStore {
         guard boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv),
                                  on: tv, matching: pending.observation.matchesRequestedPlayback) != nil else { return }
         if let tv {
-            confirmedJellyfinReceiver = (tv.id, pending.observation)
+            confirmedJellyfinReceiver = (tv, pending.observation)
         }
         pendingJellyfinPlayback = nil
         if pending.delivery == .uncertain { clearStatus() }
@@ -622,7 +628,7 @@ final class WatchLibraryStore {
     }
 
     private func confirmedJellyfinPlayer(in players: [WatchPlayer], tvID: String?) -> WatchPlayer? {
-        guard let confirmed = confirmedJellyfinReceiver, confirmed.tvID == tvID else { return nil }
+        guard let confirmed = confirmedJellyfinReceiver, confirmed.tv.id == tvID else { return nil }
         return players.first(where: confirmed.receiver.matchesReceiver)
     }
 
@@ -997,8 +1003,10 @@ final class WatchLibraryStore {
                                                     displayName: provider == .jellyfin ? session.displayName : nil,
                                                     receiver: provider == .jellyfin ? session.jellyfinReceiver : nil)
         }
+        if confirmedJellyfinReceiver?.tv.id == tv?.id, choice == nil || previous != choice {
+            confirmedJellyfinReceiver = nil
+        }
         guard previous != choice else { return }
-        if confirmedJellyfinReceiver?.tvID == tv?.id { confirmedJellyfinReceiver = nil }
         cancelPlayback()
         if provider == .plex { invalidatePlexPlayback() }
         selectedTargets[server.id, server.userID, tv?.id] = choice
@@ -1007,8 +1015,8 @@ final class WatchLibraryStore {
     func reconcileTVs(_ changes: TVDeviceChanges) {
         guard !changes.removed.isEmpty || !changes.moves.isEmpty else { return }
         defer { selectedTargets.reconcileTVs(changes) }
-        if let confirmed = confirmedJellyfinReceiver,
-           changes.removed.contains(confirmed.tvID) || changes.moves[confirmed.tvID] != nil {
+        if let tvID = confirmedJellyfinReceiver?.tv.id,
+           changes.removed.contains(tvID) || changes.moves[tvID] != nil {
             confirmedJellyfinReceiver = nil
         }
         // Plex addresses its receiver by machine ID. A fresh listing can identify it at the new address.
@@ -1219,11 +1227,16 @@ final class WatchLibraryStore {
             // A receiver may become active while the native launch waits for the TV connection.
             let playersBeforeOpening = locatedSessions(for: tv)
             var launchDispatchedAt: ContinuousClock.Instant?
+            var receiverDeadline: ContinuousClock.Instant {
+                // A launch sent near the cutoff still needs time to settle and list the idle receiver.
+                guard let launchDispatchedAt else { return launchDeadline }
+                return max(launchDeadline, launchDispatchedAt + .seconds(12))
+            }
             var useReceiverWithoutLaunch = false
             switch destination.prepare(for: receiver, on: tv, openApp: { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
                 return launch(TVAppLaunch(app: app, isCurrent: {
-                    isCurrent() && !useReceiverWithoutLaunch && clock.now < launchDeadline
+                    isCurrent() && !useReceiverWithoutLaunch && launchDispatchedAt == nil && clock.now < launchDeadline
                 }, onDispatch: {
                     launchDispatchedAt = clock.now
                 }))
@@ -1234,21 +1247,22 @@ final class WatchLibraryStore {
                 playStatus = .openingApp
                 let receiverBeforeOpening = receiver
                 receiver = nil
-                while clock.now < launchDeadline {
+                while clock.now < receiverDeadline {
                     guard !Task.isCancelled, isCurrent() else { return }
                     if let launchDispatchedAt {
                         let readyAt = launchDispatchedAt + .seconds(4)
                         if clock.now < readyAt {
-                            do { try await clock.sleep(until: min(readyAt, launchDeadline)) } catch { return }
+                            do { try await clock.sleep(until: min(readyAt, receiverDeadline)) } catch { return }
                             continue
                         }
                     }
                     let dispatchAtListing = launchDispatchedAt
                     refreshed = await refreshSessions()
                     guard !Task.isCancelled, isCurrent() else { return }
-                    guard clock.now < launchDeadline else { break }
                     // If launch happened during the lookup, settle and fetch a post-launch listing.
                     guard dispatchAtListing == launchDispatchedAt else { continue }
+                    // A lookup begun within the post-launch window may finish after it closes.
+                    guard dispatchAtListing != nil || clock.now < launchDeadline else { break }
                     if refreshed, let tv {
                         let allowIdleFallback = launchDispatchedAt.map { clock.now >= $0 + .seconds(8) } ?? false
                         receiver = self.destination(for: tv).receiverWhileOpening(
@@ -1260,7 +1274,7 @@ final class WatchLibraryStore {
                             break
                         }
                     }
-                    do { try await clock.sleep(until: min(clock.now + .seconds(1.5), launchDeadline)) } catch { return }
+                    do { try await clock.sleep(until: min(clock.now + .seconds(1.5), receiverDeadline)) } catch { return }
                 }
                 // The driver can no longer send the queued launch after its deadline.
                 if receiver == nil, launchDispatchedAt == nil, let tv, let receiverBeforeOpening {
