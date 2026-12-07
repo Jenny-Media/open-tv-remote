@@ -146,6 +146,14 @@ struct PlexPlayback {
         return Controls(playerID: player, generation: generation, snapshot: snapshot)
     }
 
+    func reportsStopped(on player: String) -> Bool {
+        guard playerID == player else { return false }
+        switch latestRead {
+        case .stopped, .differentServer: return true
+        case .active, .unavailable: return false
+        }
+    }
+
     func isUpdating(on player: String) -> Bool {
         startingPlayerID == player || playerID != player || latestRead == .unavailable
     }

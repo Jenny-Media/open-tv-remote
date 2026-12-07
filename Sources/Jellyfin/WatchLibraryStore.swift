@@ -69,6 +69,7 @@ final class WatchLibraryStore {
             if !isEnabled {
                 cancelSignIn()
                 cancelPlayback()
+                onPlaybackStateChanged?()
             }
         }
     }
@@ -173,6 +174,7 @@ final class WatchLibraryStore {
     private(set) var credentialRevision = 0
     @ObservationIgnored var onPlaybackRequest: (() -> Void)?
     @ObservationIgnored var onPlaybackTargetActivated: (() -> Void)?
+    @ObservationIgnored var onPlaybackStateChanged: (() -> Void)?
 
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var pending: URL?
@@ -473,6 +475,7 @@ final class WatchLibraryStore {
         libraries = []
         homeError = nil
         resumeError = nil
+        onPlaybackStateChanged?()
     }
 
     func refreshHome() async {
@@ -570,6 +573,7 @@ final class WatchLibraryStore {
                 cancelUnsentRokuPlaybackIfSuperseded()
             }
         }
+        onPlaybackStateChanged?()
         return true
     }
 
@@ -924,6 +928,15 @@ final class WatchLibraryStore {
         return PlaybackPresentation(player: player, plex: controls)
     }
 
+    func hasActivePlayback(for tv: TVDevice?) -> Bool {
+        guard let player = target(for: tv) else { return false }
+        if provider == .plex {
+            if plexPlayback.reportsStopped(on: player.id) { return false }
+            if plexPlayback.controls(on: player.id) != nil { return true }
+        }
+        return player.nowPlaying != nil
+    }
+
     var playbackControlsEnabled: Bool { watchSessionsCurrent && plexTransport == nil }
 
     func isUpdatingPlayback(for tv: TVDevice?) -> Bool {
@@ -939,7 +952,12 @@ final class WatchLibraryStore {
         let read = (try? await api.videoPlayback(on: player)) ?? .unavailable
         guard !Task.isCancelled, isSelected(), credentialRevision == revision,
               plexSelectionRevision == selection else { return }
+        observePlexPlayback(read, on: player, started: started)
+    }
+
+    private func observePlexPlayback(_ read: PlexPlaybackRead, on player: String, started: ContinuousClock.Instant) {
         plexPlayback.observe(read, on: player, started: started)
+        onPlaybackStateChanged?()
     }
 
     func invalidatePlexPlayback() {
@@ -1173,6 +1191,12 @@ final class WatchLibraryStore {
                                  isCurrent: @escaping @MainActor @Sendable () -> Bool) async {
         var refreshed = await refreshSessions()
         guard !Task.isCancelled, isCurrent() else { return }
+        if !refreshed {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard !Task.isCancelled, isCurrent() else { return }
+            refreshed = await refreshSessions()
+            guard !Task.isCancelled, isCurrent() else { return }
+        }
         let destination = destination(for: tv)
         let tvName = destination.targetsSelectedTV ? tv?.name : nil
         var receiver = refreshed ? jellyfinPlayTarget(for: tv) : nil
@@ -1490,7 +1514,7 @@ final class WatchLibraryStore {
             }
             if read == .stopped(queueID: queueID) {
                 plexPlayback.endPlay()
-                plexPlayback.observe(read, on: player, started: .now)
+                observePlexPlayback(read, on: player, started: .now)
                 break
             }
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
@@ -1505,7 +1529,7 @@ final class WatchLibraryStore {
         rokuPlayback = nil
         plexPlayback.endPlay()
         onPlaybackTargetActivated?()
-        plexPlayback.observe(.active(plex.snapshot), on: plex.player, started: .now)
+        observePlexPlayback(.active(plex.snapshot), on: plex.player, started: .now)
         playStatus = .sent(name, shuffled: shuffled)
         await refreshSessions()
         do { try await Task.sleep(for: .seconds(3)) } catch { return }
@@ -1623,7 +1647,7 @@ final class WatchLibraryStore {
             let started = ContinuousClock.now
             let checked = (try? await api.videoPlayback(on: player)) ?? .unavailable
             guard !Task.isCancelled, isCurrent() else { return }
-            plexPlayback.observe(checked, on: player, started: started)
+            observePlexPlayback(checked, on: player, started: started)
             guard let action = plexPlayback.command(command, seekBy: seconds, for: presented, checked: checked) else { return }
             try? await api.send(action, to: player) {
                 guard isCurrent(), self.plexPlayback.permits(presented, checked: checked) else { return false }

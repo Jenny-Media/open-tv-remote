@@ -92,6 +92,21 @@ struct PlexPlaybackTests {
     }
 
     @Test(arguments: [PlexPlaybackRead.stopped(queueID: 123), .differentServer])
+    func distinguishesStoppedPlaybackFromMissingTimelineMetadata(read: PlexPlaybackRead) {
+        var playback = PlexPlayback()
+        playback.observe(active(nil, queue: nil), on: player, started: now)
+        #expect(playback.controls(on: player) != nil)
+        #expect(!playback.reportsStopped(on: player))
+
+        playback.observe(.unavailable, on: player, started: now + .seconds(1))
+        #expect(!playback.reportsStopped(on: player))
+
+        playback.observe(read, on: player, started: now + .seconds(2))
+        #expect(playback.reportsStopped(on: player))
+        #expect(!playback.reportsStopped(on: "another-player"))
+    }
+
+    @Test(arguments: [PlexPlaybackRead.stopped(queueID: 123), .differentServer])
     func delayedStopOrForeignPlaybackInvalidatesPendingStop(read: PlexPlaybackRead) throws {
         var playback = PlexPlayback()
         let checked = active()

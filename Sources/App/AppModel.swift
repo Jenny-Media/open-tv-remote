@@ -106,8 +106,9 @@ final class AppModel: TVDriverDelegate {
 
     var watchPlaybackLibrary: WatchLibraryStore? {
         let libraries = watchLibraries
-        let selectedProvider = watchPlaybackProvider ?? retainedWatchPlaybackProvider
-        if let selected = libraries.first(where: { $0.provider == selectedProvider }) { return selected }
+        if let selected = libraries.first(where: { $0.provider == watchPlaybackProvider }) { return selected }
+        if let retained = libraries.first(where: { $0.provider == retainedWatchPlaybackProvider }),
+           retained.hasActivePlayback(for: current) { return retained }
         let playing = libraries.filter { $0.target(for: current)?.nowPlaying != nil }
         return playing.first { $0.provider == preferredWatchPlaybackProvider }
             ?? playing.first
@@ -722,7 +723,7 @@ final class AppModel: TVDriverDelegate {
         jellyfin.onPlaybackRequest = { [weak self] in
             guard let self else { return }
             if watchPlaybackProvider == nil, let library = watchPlaybackLibrary,
-               library.target(for: current)?.nowPlaying != nil {
+               library.hasActivePlayback(for: current) {
                 retainedWatchPlaybackProvider = library.provider
             }
             directLaunchID = nil
@@ -734,6 +735,21 @@ final class AppModel: TVDriverDelegate {
         }
         jellyfin.onPlaybackTargetActivated = { [weak self] in self?.watchPlaybackProvider = .jellyfin }
         plex.onPlaybackTargetActivated = { [weak self] in self?.watchPlaybackProvider = .plex }
+        jellyfin.onPlaybackStateChanged = { [weak self] in
+            guard let self else { return }
+            releaseInactiveWatchPlayback(jellyfin)
+        }
+        plex.onPlaybackStateChanged = { [weak self] in
+            guard let self else { return }
+            releaseInactiveWatchPlayback(plex)
+        }
+    }
+
+    private func releaseInactiveWatchPlayback(_ library: WatchLibraryStore) {
+        guard retainedWatchPlaybackProvider == library.provider else { return }
+        if !library.isReady || !library.hasActivePlayback(for: current) {
+            retainedWatchPlaybackProvider = nil
+        }
     }
 
     private static let rokuJellyfinApp = CatalogApp.all.first { $0.id == "jellyfin" }?.tvApp(for: .roku)

@@ -184,7 +184,7 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertFalse(playingTitle(containing: "Signal Fires").exists)
     }
 
-    func testRejectedJellyfinPlayKeepsAutomaticallySelectedPlexControls() throws {
+    func testRejectedJellyfinPlayKeepsPlexControlsUntilPlaybackStops() throws {
         try requirePlacement("compact")
         openLibrary(provider: "jellyfin", scenario: "jellyfinRejectedWithUnrelatedPlayback", additionalArguments: [
             "-jellyfin.explicitTargets.v3", "{}", "-plex.explicitTargets.v1", "{}"
@@ -199,6 +199,14 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(failure.firstMatch.waitForExistence(timeout: 20))
         XCTAssertTrue(playingTitle(containing: "Northbound").exists)
         XCTAssertFalse(playingTitle(containing: "Onward").exists)
+
+        element("watchOpenPlaybackControls").tap()
+        let stop = app.buttons["Stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        stop.tap()
+        XCTAssertTrue(playingTitle(containing: "Onward").waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
     }
 
     func testRejectedRokuJellyfinPlayerIsHiddenFromPlaybackPicker() throws {

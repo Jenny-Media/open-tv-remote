@@ -224,6 +224,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         guard await isCurrent() else { return }
         if command == .pause { paused = true }
         if command == .resume { paused = false }
+        if command == .stop { current = nil }
         if command == .next, scenario == .itemlessTimeline {
             current = 2
             paused = true
