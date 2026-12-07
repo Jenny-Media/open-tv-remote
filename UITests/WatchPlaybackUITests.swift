@@ -161,6 +161,16 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertFalse(playingTitle(containing: "Northbound").exists)
     }
 
+    func testJellyfinRestartObservedBeforeReceiptTakesOverPlexControls() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinRestartBeforeReceipt")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Low Tide", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 15))
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+        capture("jellyfin-controls-after-delayed-receipt")
+    }
+
     func testJellyfinControlsFollowTheReceiverWhenAnotherSessionAppearsFirst() throws {
         try requirePlacement("compact")
         openLibrary(provider: "jellyfin", scenario: "jellyfinSiblingAppears")

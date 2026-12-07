@@ -9,7 +9,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
         case jellyfinAcceptedWithoutPlayback, jellyfinLostRestart, jellyfinDelayedPlayback
         case jellyfinLostReceipt, jellyfinDifferentAccount, jellyfinRestartedItem
-        case jellyfinShortRestart, jellyfinSiblingAppears
+        case jellyfinShortRestart, jellyfinRestartBeforeReceipt, jellyfinSiblingAppears
     }
 
     let token: String? = "demo"
@@ -22,6 +22,9 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     private var otherPlexPlayerIsPlaying = false
     private var otherEpisode = 1
     private var jellyfinSessionRenewed = false
+    private var jellyfinRestartedAt: ContinuousClock.Instant?
+    private var jellyfinReportedRestart = false
+    private var jellyfinReportedAdvance = false
     private var libraryReads = 0
     private var sessionReads = 0
 
@@ -82,13 +85,29 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         let id = jellyfinSessionRenewed ? "demo-jellyfin-renewed" : "demo-\(provider.rawValue)"
         let restartCase = scenario == .jellyfinRestartedItem || scenario == .jellyfinShortRestart
         let restarted = provider == .jellyfin && restartCase && previousEpisode == current
-        let position = restarted ? 0 : scenario == .jellyfinShortRestart ? 8 : 42
+        let positionTicks: Int64
+        if provider == .jellyfin && scenario == .jellyfinRestartBeforeReceipt {
+            if jellyfinRestartedAt != nil, !jellyfinReportedRestart {
+                jellyfinReportedRestart = true
+                positionTicks = 0
+            } else if let jellyfinRestartedAt,
+                      ContinuousClock.now - jellyfinRestartedAt >= .seconds(4) {
+                jellyfinReportedAdvance = true
+                positionTicks = 4 * .ticksPerSecond
+            } else {
+                positionTicks = jellyfinReportedRestart ? .ticksPerSecond : 4 * .ticksPerSecond
+            }
+        } else if scenario == .jellyfinShortRestart {
+            positionTicks = restarted ? 32 * .ticksPerSecond / 10 : 4 * .ticksPerSecond
+        } else {
+            positionTicks = restarted ? 0 : 42 * .ticksPerSecond
+        }
         let changedAccount = provider == .jellyfin && scenario == .jellyfinDifferentAccount && previousEpisode != nil
         let userID = changedAccount ? "77777777111111111111111111111111" : "66666666111111111111111111111111"
         var players = [WatchPlayer(id: id, deviceID: provider.rawValue, deviceName: "Living Room TV",
                             client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
                             nowPlaying: item, playState: item.map { _ in
-                                .init(positionTicks: Int64(position) * .ticksPerSecond, isPaused: paused)
+                                .init(positionTicks: positionTicks, isPaused: paused)
                             }, userID: provider == .jellyfin ? userID : nil)]
         if provider == .jellyfin, scenario == .jellyfinSiblingAppears, previousEpisode != nil {
             players.insert(WatchPlayer(id: "demo-jellyfin-other", deviceID: "jellyfin-other", deviceName: "Other Jellyfin Player",
@@ -127,6 +146,16 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         }
         previousEpisode = current
         current = items.first == "episode-2" ? 2 : 1
+        if provider == .jellyfin && scenario == .jellyfinRestartBeforeReceipt {
+            jellyfinRestartedAt = .now
+            jellyfinReportedRestart = false
+            jellyfinReportedAdvance = false
+            let deadline = ContinuousClock.now + .seconds(14)
+            while !jellyfinReportedAdvance && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return .sent
+        }
         if provider == .jellyfin && scenario == .jellyfinLostReceipt {
             throw JellyfinAPI.Failure.unreachable
         }

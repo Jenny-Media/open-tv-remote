@@ -145,9 +145,15 @@ final class WatchLibraryStore {
     private var plexTransport: PlexTransport?
     private var attempt: Task<Void, Never>?
     @ObservationIgnored private var rokuPlayback: RokuPlayback?
-    @ObservationIgnored private var pendingJellyfinPlayback: (
-        observation: JellyfinPlaybackObservation, tv: TVDevice?, deliveryUnconfirmed: Bool
-    )?
+    private struct PendingJellyfinPlayback {
+        enum Delivery { case waiting, accepted, uncertain }
+
+        let observation: JellyfinPlaybackObservation
+        let tv: TVDevice?
+        var delivery: Delivery = .waiting
+        var observedPlayback = false
+    }
+    @ObservationIgnored private var pendingJellyfinPlayback: PendingJellyfinPlayback?
     private var confirmedJellyfinReceiver: (tvID: String, receiver: JellyfinPlaybackObservation)?
     typealias Launch = @MainActor (TVAppLaunch) -> Bool
     @ObservationIgnored private var launchID: UUID?
@@ -569,44 +575,41 @@ final class WatchLibraryStore {
 
     private func checkJellyfinPlaybackObservation(listedAt: ContinuousClock.Instant) {
         guard let pending = pendingJellyfinPlayback else { return }
-        if ContinuousClock.now >= pending.observation.expiresAt {
-            pendingJellyfinPlayback = nil
-            return
+        let tv = pending.tv
+        if !pending.observedPlayback,
+           boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv), on: tv, matching: {
+               pending.observation.observedPlayback(on: $0, listedAt: listedAt)
+           }) != nil {
+            pendingJellyfinPlayback?.observedPlayback = true
         }
-        let destination = destination(for: pending.tv)
-        let players = locatedSessions(for: pending.tv)
-        guard boundJellyfinPlayer(in: players, destination: destination, on: pending.tv, matching: {
-            pending.observation.observedPlayback(on: $0, listedAt: listedAt)
+        activateObservedJellyfinPlayback()
+    }
+
+    private func activateObservedJellyfinPlayback() {
+        guard let pending = pendingJellyfinPlayback, pending.delivery != .waiting, pending.observedPlayback else { return }
+        let tv = pending.tv
+        guard boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv), on: tv, matching: {
+            $0.nowPlaying != nil && pending.observation.matchesReceiver($0)
         }) != nil else { return }
-        if let tv = pending.tv {
+        if let tv {
             confirmedJellyfinReceiver = (tv.id, pending.observation)
         }
         pendingJellyfinPlayback = nil
-        if pending.deliveryUnconfirmed { clearStatus() }
+        if pending.delivery == .uncertain { clearStatus() }
         onPlaybackTargetActivated?()
     }
 
-    private func confirmJellyfinPlayback(_ observation: JellyfinPlaybackObservation?, on tv: TVDevice?,
-                                         deliveryUnconfirmed: Bool = false) async {
-        if let observation {
-            pendingJellyfinPlayback = (observation, tv, deliveryUnconfirmed)
-            if let latestSessionRefresh { checkJellyfinPlaybackObservation(listedAt: latestSessionRefresh) }
-        }
-        if !deliveryUnconfirmed {
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            guard !Task.isCancelled else { return }
-            if playStatus == .requestSent { clearStatus() }
-        }
+    private func pollJellyfinPlaybackObservation(isCurrent: @MainActor () -> Bool) async {
         let clock = ContinuousClock()
-        // Confirmation belongs to the request and continues after the user leaves Watch.
-        while !Task.isCancelled, let pending = pendingJellyfinPlayback,
+        // Observe during delivery as well, even when the Watch tab is closed.
+        while !Task.isCancelled, isCurrent(), let pending = pendingJellyfinPlayback,
               clock.now < pending.observation.expiresAt {
-            await refreshSessions()
-            guard !Task.isCancelled, pendingJellyfinPlayback != nil else { return }
             let nextPoll = clock.now + .seconds(1.5)
             do { try await clock.sleep(until: min(nextPoll, pending.observation.expiresAt)) } catch { return }
+            guard !Task.isCancelled, isCurrent(), pendingJellyfinPlayback != nil,
+                  clock.now < pending.observation.expiresAt else { return }
+            await refreshSessions()
         }
-        if !Task.isCancelled { pendingJellyfinPlayback = nil }
     }
 
     private func confirmedJellyfinPlayer(in players: [WatchPlayer], tvID: String?) -> WatchPlayer? {
@@ -1207,8 +1210,11 @@ final class WatchLibraryStore {
                     // If launch happened during the lookup, settle and fetch a post-launch listing.
                     guard dispatchAtListing == launchDispatchedAt else { continue }
                     if refreshed {
-                        if launchDispatchedAt != nil, let tv {
-                            receiver = jellyfinReceiverAfterLaunch(on: tv, previousPlayers: playersBeforeLaunch)
+                        if let launchDispatchedAt, let tv {
+                            receiver = jellyfinReceiverAfterLaunch(
+                                on: tv, previousPlayers: playersBeforeLaunch,
+                                allowIdleFallback: clock.now >= launchDispatchedAt + .seconds(8)
+                            )
                             if receiver != nil { break }
                         } else if let current = jellyfinPlayTarget(for: tv),
                                   current.nowPlaying != nil || clock.now >= receiverFallbackAt {
@@ -1235,7 +1241,11 @@ final class WatchLibraryStore {
 
         let binding = WatchSessionBinding(receiver)
         let identity = receiver.jellyfinReceiver
-        var observation: JellyfinPlaybackObservation?
+        var observationPoll: Task<Void, Never>?
+        defer {
+            observationPoll?.cancel()
+            if isCurrent() { pendingJellyfinPlayback = nil }
+        }
         let beginDispatch: WatchPlayDispatch = { [weak self] in
             guard let self, isCurrent() else { return false }
             let candidates = if let tv, tv.brand == .roku {
@@ -1250,7 +1260,11 @@ final class WatchLibraryStore {
             guard self.rokuPlayback?.canDispatch != false else { return false }
             let savedLocal = destination.selectedOnTV == true && destination.selectedSessionID == current.id
             self.rokuPlayback?.markDispatched(to: current, savedLocalSelection: savedLocal)
-            observation = JellyfinPlaybackObservation(receiver: current, requested: item, startTicks: startTicks, dispatchedAt: .now)
+            let observation = JellyfinPlaybackObservation(
+                receiver: current, requested: item, startTicks: startTicks, dispatchedAt: .now
+            )
+            self.pendingJellyfinPlayback = PendingJellyfinPlayback(observation: observation, tv: tv)
+            observationPoll = Task { await self.pollJellyfinPlaybackObservation(isCurrent: isCurrent) }
             return true
         }
         playbackFeedbackTarget = receiver.displayName ?? tvName
@@ -1277,27 +1291,45 @@ final class WatchLibraryStore {
                 playStatus = .failed(error.localizedDescription)
             default:
                 playStatus = .failed(String(localized: "Couldn't confirm delivery. Check the selected player before trying again."))
-                await confirmJellyfinPlayback(observation, on: tv, deliveryUnconfirmed: true)
+                pendingJellyfinPlayback?.delivery = .uncertain
+                activateObservedJellyfinPlayback()
+                await observationPoll?.value
             }
             return
         }
         guard !Task.isCancelled, isCurrent() else { return }
         rokuPlayback = nil
         playStatus = .requestSent
+        pendingJellyfinPlayback?.delivery = .accepted
+        activateObservedJellyfinPlayback()
         async let home: Void = refreshHome()
-        await confirmJellyfinPlayback(observation, on: tv)
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        guard !Task.isCancelled, isCurrent() else { return }
+        if playStatus == .requestSent { clearStatus() }
+        await observationPoll?.value
         await home
     }
 
-    private func jellyfinReceiverAfterLaunch(on tv: TVDevice, previousPlayers: [WatchPlayer]) -> WatchPlayer? {
-        let current = locatedSessions(for: tv).filter { player in
-            guard player.isAt(tv.host) else { return false }
+    private func jellyfinReceiverAfterLaunch(on tv: TVDevice, previousPlayers: [WatchPlayer],
+                                            allowIdleFallback: Bool) -> WatchPlayer? {
+        let local = locatedSessions(for: tv).filter { $0.isAt(tv.host) && $0.supportsRemoteControl }
+        let changed = local.filter { player in
             guard let previous = previousPlayers.first(where: { $0.id == player.id }) else { return true }
             if player.nowPlaying?.id != previous.nowPlaying?.id, player.nowPlaying != nil { return true }
             guard let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
             return activity > previousActivity
         }
-        return destination(for: tv).session(in: current)
+        let destination = destination(for: tv)
+        if let ready = destination.session(in: changed) { return ready }
+        guard allowIdleFallback else { return nil }
+        // A warm launch can leave the verified receiver's session and activity unchanged.
+        let idle = local.filter { player in
+            player.nowPlaying == nil && previousPlayers.contains { previous in
+                previous.nowPlaying == nil
+                    && WatchSessionBinding(previous).matchesJellyfinReceiver(player, identity: previous.jellyfinReceiver)
+            }
+        }
+        return destination.session(in: idle)
     }
 
     private func startPlexPlayback(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,

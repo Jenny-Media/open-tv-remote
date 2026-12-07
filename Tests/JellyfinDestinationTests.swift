@@ -420,10 +420,11 @@ struct JellyfinDestinationTests {
     @Test func jellyfinHandoffRecognizesASameItemRestartWhileIgnoringUnchangedPlayback() throws {
         let at = ContinuousClock.now
         let movie = try #require(client("Living room", host: livingRoom, playing: true).nowPlaying)
-        func player(position: Int64) -> WatchPlayer {
+        func player(position: Int64, milliseconds: Int64 = 0) -> WatchPlayer {
             WatchPlayer(id: "tv", deviceID: "tv", deviceName: "Living room", client: "Jellyfin",
                         remoteEndPoint: livingRoom, remoteControl: true, nowPlaying: movie,
-                        playState: .init(positionTicks: position * .ticksPerSecond, isPaused: false))
+                        playState: .init(positionTicks: position * .ticksPerSecond
+                                         + milliseconds * (.ticksPerSecond / 1_000), isPaused: false))
         }
 
         let observation = JellyfinPlaybackObservation(receiver: player(position: 42), requested: movie,
@@ -438,6 +439,13 @@ struct JellyfinDestinationTests {
                                                        startTicks: nil, dispatchedAt: at)
         #expect(earlyRestart.observedPlayback(on: player(position: 1), listedAt: later))
         #expect(!earlyRestart.observedPlayback(on: player(position: 7), listedAt: later))
+
+        let quicklyAdvancingRestart = JellyfinPlaybackObservation(receiver: player(position: 4), requested: movie,
+                                                                  startTicks: nil, dispatchedAt: at)
+        let firstReport = at + .seconds(3)
+        #expect(quicklyAdvancingRestart.observedPlayback(on: player(position: 3, milliseconds: 200), listedAt: firstReport))
+        #expect(!quicklyAdvancingRestart.observedPlayback(on: player(position: 4), listedAt: firstReport))
+        #expect(!quicklyAdvancingRestart.observedPlayback(on: player(position: 5), listedAt: firstReport))
 
         let forwardResume = JellyfinPlaybackObservation(receiver: player(position: 60), requested: movie,
                                                          startTicks: 1_200 * .ticksPerSecond, dispatchedAt: at)

@@ -248,7 +248,8 @@ struct JellyfinPlaybackObservation {
         let fromRequestedStart = position - requestedStart
         guard fromRequestedStart >= -reportingTolerance, fromRequestedStart <= possibleProgress else { return false }
         if requestedStart < previousPosition {
-            return previousPosition - position >= reportingTolerance
+            // The first report can come after a short restart has almost caught up to the old position.
+            return position < previousPosition
         }
         // A forward resume must jump further than the old playback could have advanced.
         return position - previousPosition > possibleProgress
