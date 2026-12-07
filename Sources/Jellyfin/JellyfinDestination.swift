@@ -288,6 +288,10 @@ struct JellyfinPlaybackObservation {
 
     var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(45) }
 
+    func lostUnlocatedReceiver(in players: [WatchPlayer], listedAt: ContinuousClock.Instant) -> Bool {
+        receiver.endpoint == nil && listedAt > dispatchedAt && !players.contains(where: matchesReceiver)
+    }
+
     func matchesReceiver(_ player: WatchPlayer) -> Bool {
         receiver.matchesJellyfinReceiver(player, identity: receiverIdentity, addressPolicy: addressPolicy)
     }
@@ -299,8 +303,10 @@ struct JellyfinPlaybackObservation {
 
     func observedPlayback(on player: WatchPlayer, listedAt: ContinuousClock.Instant) -> Bool {
         guard listedAt > dispatchedAt, listedAt < expiresAt, matchesRequestedPlayback(player),
-              let item = player.nowPlaying, player.playState?.isPaused != true else { return false }
-        if item.id != previousItemID || (wasPaused && player.playState?.isPaused == false) { return true }
+              let item = player.nowPlaying else { return false }
+        if item.id != previousItemID { return true }
+        guard player.playState?.isPaused != true else { return false }
+        if wasPaused && player.playState?.isPaused == false { return true }
         guard let previousPosition, let position = player.playState?.positionTicks,
               previousPosition >= 0, position >= 0 else { return false }
         let elapsed = (listedAt - dispatchedAt).components

@@ -579,6 +579,11 @@ final class WatchLibraryStore {
 
     private func checkJellyfinPlaybackObservation(listedAt: ContinuousClock.Instant) {
         guard let pending = pendingJellyfinPlayback else { return }
+        if pending.observation.lostUnlocatedReceiver(in: sessions, listedAt: listedAt) {
+            // A later row can reuse the session ID without proving where this Play was sent.
+            pendingJellyfinPlayback = nil
+            return
+        }
         let tv = pending.tv
         guard let player = boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv),
                                               on: tv, matching: pending.observation.matchesRequestedPlayback) else {

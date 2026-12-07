@@ -21,12 +21,12 @@ struct JellyfinDestinationTests {
     }
 
     private func client(_ id: String, host: String, device: String? = nil, playing: Bool = false,
-                        userID: String? = nil) -> WatchPlayer {
+                        userID: String? = nil, playState: WatchPlayer.PlayState? = nil) -> WatchPlayer {
         let movie = WatchItem(id: "movie", name: "Movie", type: "Movie", collectionType: nil,
                                  seriesName: nil, seriesID: nil, seasonNumber: nil, episodeNumber: nil, year: nil,
                                  overview: nil, runTimeTicks: nil, imageTags: nil, userData: nil)
         return WatchPlayer(id: id, deviceID: device, deviceName: id, client: "Jellyfin", remoteEndPoint: host,
-                           remoteControl: true, nowPlaying: playing ? movie : nil, playState: nil, userID: userID)
+                           remoteControl: true, nowPlaying: playing ? movie : nil, playState: playState, userID: userID)
     }
 
     @Test func automaticSelectionNeverAdoptsAnotherRoomsOnlyClient() {
@@ -443,6 +443,39 @@ struct JellyfinDestinationTests {
         #expect(observation.observedPlayback(on: nowPlaying, listedAt: later))
         #expect(observation.observedPlayback(on: nowPlaying, listedAt: at + .seconds(23)))
         #expect(!observation.observedPlayback(on: nowPlaying, listedAt: at + .seconds(45)))
+    }
+
+    @Test(arguments: [false, true])
+    func jellyfinConfirmsAPausedTitleOnlyWhenTheRequestedItemChanged(startedOnRequestedItem: Bool) throws {
+        let account = UUID().uuidString
+        let receiver = client("Living room", host: livingRoom, device: "tv", playing: startedOnRequestedItem,
+                              userID: account, playState: startedOnRequestedItem
+                                  ? .init(positionTicks: 42 * .ticksPerSecond, isPaused: false) : nil)
+        let paused = client(receiver.id, host: livingRoom, device: "tv", playing: true, userID: account,
+                            playState: .init(positionTicks: .ticksPerSecond, isPaused: true))
+        let at = ContinuousClock.now
+        let observation = JellyfinPlaybackObservation(receiver: receiver, requested: try #require(paused.nowPlaying),
+                                                      startTicks: nil, dispatchedAt: at)
+
+        #expect(observation.observedPlayback(on: paused, listedAt: at + .seconds(1)) == !startedOnRequestedItem)
+    }
+
+    @Test(arguments: [false, true])
+    func jellyfinOnlyRequiresContinuousListingWithoutAKnownAddress(hasAddress: Bool) throws {
+        let account = UUID().uuidString
+        let receiver = client("Living room", host: hasAddress ? livingRoom : "", device: "tv", userID: account)
+        let playing = client(receiver.id, host: livingRoom, device: "tv", playing: true, userID: account)
+        let other = client(receiver.id, host: livingRoom, device: "tv", playing: true, userID: UUID().uuidString)
+        let at = ContinuousClock.now
+        let observation = JellyfinPlaybackObservation(receiver: receiver, requested: try #require(playing.nowPlaying),
+                                                      startTicks: nil, dispatchedAt: at)
+        let later = at + .seconds(1)
+
+        #expect(!observation.lostUnlocatedReceiver(in: [], listedAt: at))
+        #expect(!observation.lostUnlocatedReceiver(in: [receiver], listedAt: later))
+        #expect(!observation.lostUnlocatedReceiver(in: [playing], listedAt: later))
+        #expect(observation.lostUnlocatedReceiver(in: [], listedAt: later) == !hasAddress)
+        #expect(observation.lostUnlocatedReceiver(in: [other], listedAt: later) == !hasAddress)
     }
 
     @Test(arguments: [false, true])
