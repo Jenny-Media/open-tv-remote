@@ -129,6 +129,45 @@ final class WatchPlaybackUITests: XCTestCase {
         capture("jellyfin-controls-after-observed-playback")
     }
 
+    func testJellyfinCanTakeOverPlexControlsAfterLosingTheReceipt() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinLostReceipt")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 12))
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+        capture("jellyfin-controls-after-lost-receipt")
+    }
+
+    func testJellyfinRestartCanTakeOverPlexControls() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinRestartedItem")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Low Tide", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(playingTitle(containing: "Low Tide").waitForExistence(timeout: 12))
+        XCTAssertFalse(playingTitle(containing: "Northbound").exists)
+    }
+
+    func testDifferentJellyfinAccountKeepsActivePlexControls() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinDifferentAccount")
+        element("watchOpenPlaybackControls").tap()
+        element("watchPlaybackPlayerPicker").tap()
+        let jellyfin = app.buttons.matching(identifier: "watchChoosePlayback-demo-jellyfin").firstMatch
+        XCTAssertTrue(jellyfin.waitForExistence(timeout: 6))
+        jellyfin.tap()
+        XCTAssertTrue(jellyfin.waitForNonExistence(timeout: 6))
+        try XCTUnwrap(app.buttons.matching(identifier: "Done").allElementsBoundByIndex.first(where: \.isHittable)).tap()
+
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 5))
+        let unavailable = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Living Room TV unavailable")).firstMatch
+        XCTAssertFalse(unavailable.waitForExistence(timeout: 7))
+        XCTAssertTrue(playingTitle(containing: "Northbound").exists)
+        capture("plex-controls-after-other-jellyfin-account")
+    }
+
     private func openJellyfinEpisodeListWithPlexControls() throws {
         element("watchOpenPlaybackControls").tap()
         choosePlayer("demo-plex", label: "Plex · Living Room TV")

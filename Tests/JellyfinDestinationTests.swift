@@ -398,20 +398,39 @@ struct JellyfinDestinationTests {
         override func stopLoading() {}
     }
 
-    @Test func jellyfinHandoffRequiresALaterReportFromTheReceiver() throws {
+    @Test func jellyfinHandoffRequiresALaterReportFromTheSameReceiverAndAccount() throws {
         let at = ContinuousClock.now
-        let receiver = client("Living room", host: livingRoom, playing: false)
-        let nowPlaying = client(receiver.id, host: livingRoom, playing: true)
+        let userID = UUID().uuidString
+        let receiver = client("Living room", host: livingRoom, device: "tv", playing: false, userID: userID)
+        let nowPlaying = client(receiver.id, host: livingRoom, device: "tv", playing: true, userID: userID)
         let otherPlayer = client("Bedroom", host: bedroom, playing: true)
+        var otherAccount = nowPlaying
+        otherAccount.userID = UUID().uuidString
         let item = try #require(nowPlaying.nowPlaying)
         let later = at + .seconds(1)
-        let observation = JellyfinPlaybackObservation(receiver: receiver, requested: item, dispatchedAt: at)
-        #expect(!observation.observedPlayback(in: [nowPlaying], listedAt: at))
-        #expect(!observation.observedPlayback(in: [otherPlayer, receiver], listedAt: later))
-        #expect(observation.observedPlayback(in: [otherPlayer, nowPlaying], listedAt: later))
+        let observation = JellyfinPlaybackObservation(receiver: receiver, requested: item, startTicks: nil, dispatchedAt: at)
+        #expect(!observation.observedPlayback(on: nowPlaying, listedAt: at))
+        #expect(!observation.observedPlayback(on: otherPlayer, listedAt: later))
+        #expect(!observation.observedPlayback(on: otherAccount, listedAt: later))
+        #expect(observation.observedPlayback(on: nowPlaying, listedAt: later))
+    }
 
-        let current = JellyfinPlaybackObservation(receiver: nowPlaying, requested: item, dispatchedAt: at)
-        #expect(!current.observedPlayback(in: [nowPlaying], listedAt: later))
+    @Test func jellyfinHandoffRecognizesASameItemRestartWhileIgnoringUnchangedPlayback() throws {
+        let at = ContinuousClock.now
+        let movie = try #require(client("Living room", host: livingRoom, playing: true).nowPlaying)
+        func player(position: Int64) -> WatchPlayer {
+            WatchPlayer(id: "tv", deviceID: "tv", deviceName: "Living room", client: "Jellyfin",
+                        remoteEndPoint: livingRoom, remoteControl: true, nowPlaying: movie,
+                        playState: .init(positionTicks: position * .ticksPerSecond, isPaused: false))
+        }
+
+        let observation = JellyfinPlaybackObservation(receiver: player(position: 42), requested: movie,
+                                                      startTicks: nil, dispatchedAt: at)
+        let later = at + .seconds(1)
+        #expect(!observation.observedPlayback(on: player(position: 42), listedAt: later))
+        #expect(!observation.observedPlayback(on: player(position: 47), listedAt: later))
+        #expect(!observation.observedPlayback(on: player(position: 25), listedAt: later))
+        #expect(observation.observedPlayback(on: player(position: 1), listedAt: later))
     }
 
     @Test func plexReopenAllowsOneRetryForAPlayerThatNeverDisappears() {

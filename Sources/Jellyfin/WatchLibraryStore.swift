@@ -144,7 +144,7 @@ final class WatchLibraryStore {
     private var plexTransport: PlexTransport?
     private var attempt: Task<Void, Never>?
     @ObservationIgnored private var rokuPlayback: RokuPlayback?
-    @ObservationIgnored private var pendingJellyfinPlayback: JellyfinPlaybackObservation?
+    @ObservationIgnored private var pendingJellyfinPlayback: (observation: JellyfinPlaybackObservation, tv: TVDevice?)?
     typealias Launch = @MainActor (TVAppLaunch) -> Bool
     @ObservationIgnored private var launchID: UUID?
     private var selectedTargets: JellyfinTargetPreferences {
@@ -556,12 +556,18 @@ final class WatchLibraryStore {
 
     private func checkJellyfinPlaybackObservation(listedAt: ContinuousClock.Instant) {
         guard let pending = pendingJellyfinPlayback else { return }
-        if ContinuousClock.now >= pending.expiresAt {
+        if ContinuousClock.now >= pending.observation.expiresAt {
             pendingJellyfinPlayback = nil
-        } else if pending.observedPlayback(in: sessions, listedAt: listedAt) {
+        } else if let current = target(for: pending.tv), pending.observation.observedPlayback(on: current, listedAt: listedAt) {
             pendingJellyfinPlayback = nil
             onPlaybackTargetActivated?()
         }
+    }
+
+    private func observeJellyfinPlayback(_ observation: JellyfinPlaybackObservation?, on tv: TVDevice?) {
+        guard let observation else { return }
+        pendingJellyfinPlayback = (observation, tv)
+        if let latestSessionRefresh { checkJellyfinPlaybackObservation(listedAt: latestSessionRefresh) }
     }
 
     func destination(for tv: TVDevice?) -> JellyfinDestination {
@@ -1076,20 +1082,33 @@ final class WatchLibraryStore {
         var receiver = refreshed ? jellyfinPlayTarget(for: tv) : nil
         playbackFeedbackTarget = receiver?.displayName ?? tvName
         if refreshed {
+            let clock = ContinuousClock()
+            let launchDeadline = clock.now + .seconds(45)
+            var launchDispatchedAt: ContinuousClock.Instant?
             switch destination.prepare(for: receiver, on: tv, openApp: { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
-                return launch(TVAppLaunch(app: app, isCurrent: isCurrent))
+                return launch(TVAppLaunch(app: app, isCurrent: { isCurrent() && clock.now < launchDeadline },
+                                          onDispatch: { launchDispatchedAt = clock.now }))
             }) {
             case .ready, .needsSession:
                 break
             case .openingApp:
                 playStatus = .openingApp
-                let clock = ContinuousClock()
-                let deadline = clock.now + .seconds(45)
-                do { try await clock.sleep(for: .seconds(4)) } catch { return }
-                while clock.now < deadline {
+                receiver = nil
+                while clock.now < launchDeadline {
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    guard let launchDispatchedAt else {
+                        do { try await clock.sleep(for: .milliseconds(250)) } catch { return }
+                        continue
+                    }
+                    let readyAt = launchDispatchedAt + .seconds(4)
+                    if clock.now < readyAt {
+                        do { try await clock.sleep(until: min(readyAt, launchDeadline)) } catch { return }
+                        continue
+                    }
                     refreshed = await refreshSessions()
                     guard !Task.isCancelled, isCurrent() else { return }
+                    guard clock.now < launchDeadline else { break }
                     receiver = refreshed ? jellyfinPlayTarget(for: tv) : nil
                     if receiver != nil { break }
                     do { try await clock.sleep(for: .seconds(1.5)) } catch { return }
@@ -1116,7 +1135,7 @@ final class WatchLibraryStore {
             guard self.rokuPlayback?.canDispatch != false else { return false }
             let savedLocal = destination.selectedOnTV == true && destination.selectedSessionID == current.id
             self.rokuPlayback?.markDispatched(to: current, savedLocalSelection: savedLocal)
-            observation = JellyfinPlaybackObservation(receiver: current, requested: item, dispatchedAt: .now)
+            observation = JellyfinPlaybackObservation(receiver: current, requested: item, startTicks: startTicks, dispatchedAt: .now)
             return true
         }
         playbackFeedbackTarget = receiver.displayName ?? tvName
@@ -1143,14 +1162,17 @@ final class WatchLibraryStore {
                 playStatus = .failed(error.localizedDescription)
             default:
                 playStatus = .failed(String(localized: "Couldn't confirm delivery. Check the selected player before trying again."))
+                if let observation {
+                    observeJellyfinPlayback(observation, on: tv)
+                    await refreshSessions()
+                }
             }
             return
         }
         guard !Task.isCancelled, isCurrent() else { return }
         rokuPlayback = nil
-        pendingJellyfinPlayback = observation
         playStatus = .requestSent
-        if let latestSessionRefresh { checkJellyfinPlaybackObservation(listedAt: latestSessionRefresh) }
+        observeJellyfinPlayback(observation, on: tv)
         do { try await Task.sleep(for: .seconds(3)) } catch { return }
         guard isCurrent() else { return }
         if playStatus == .requestSent { clearStatus() }

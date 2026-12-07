@@ -202,29 +202,40 @@ struct WatchSessionBinding: Hashable, Sendable {
 /// A receipt can leave playback unchanged. Only a new report from the receiver moves the controls.
 struct JellyfinPlaybackObservation {
     private let receiver: WatchSessionBinding
+    private let receiverIdentity: JellyfinReceiverIdentity?
     private let requestedID: String
     private let acceptsEpisodes: Bool
     private let previousItemID: String?
+    private let previousPosition: Int64?
+    private let requestedStart: Int64
     private let wasPaused: Bool
     private let dispatchedAt: ContinuousClock.Instant
 
-    init(receiver: WatchPlayer, requested: WatchItem, dispatchedAt: ContinuousClock.Instant) {
+    init(receiver: WatchPlayer, requested: WatchItem, startTicks: Int64?, dispatchedAt: ContinuousClock.Instant) {
         self.receiver = WatchSessionBinding(receiver)
+        receiverIdentity = receiver.jellyfinReceiver
         requestedID = requested.id
         acceptsEpisodes = requested.type == "Series"
         previousItemID = receiver.nowPlaying?.id
+        previousPosition = receiver.playState?.positionTicks
+        requestedStart = max(startTicks ?? 0, 0)
         wasPaused = receiver.playState?.isPaused == true
         self.dispatchedAt = dispatchedAt
     }
 
     var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(20) }
 
-    func observedPlayback(in sessions: [WatchPlayer], listedAt: ContinuousClock.Instant) -> Bool {
-        guard listedAt > dispatchedAt,
-              let player = sessions.first(where: receiver.matchesObservedAddress),
+    func observedPlayback(on player: WatchPlayer, listedAt: ContinuousClock.Instant) -> Bool {
+        guard listedAt > dispatchedAt, receiver.matchesObservedAddress(player),
+              receiverIdentity == nil || player.jellyfinReceiver == receiverIdentity,
               let item = player.nowPlaying, player.playState?.isPaused != true,
               item.id == requestedID || (acceptsEpisodes && item.seriesID == requestedID) else { return false }
-        return item.id != previousItemID || (wasPaused && player.playState?.isPaused == false)
+        if item.id != previousItemID || (wasPaused && player.playState?.isPaused == false) { return true }
+        guard !acceptsEpisodes, let previousPosition, let position = player.playState?.positionTicks,
+              position >= 0, previousPosition > position else { return false }
+        // Treat a substantial jump back to the requested start as a restart.
+        return previousPosition - position >= 10 * .ticksPerSecond
+            && abs(position - requestedStart) <= 8 * .ticksPerSecond
     }
 }
 
