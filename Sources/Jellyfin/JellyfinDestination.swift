@@ -227,16 +227,20 @@ struct JellyfinPlaybackObservation {
         self.dispatchedAt = dispatchedAt
     }
 
-    var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(20) }
+    var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(45) }
 
     func matchesReceiver(_ player: WatchPlayer) -> Bool {
         receiver.matchesJellyfinReceiver(player, identity: receiverIdentity)
     }
 
+    func matchesRequestedPlayback(_ player: WatchPlayer) -> Bool {
+        guard matchesReceiver(player), let item = player.nowPlaying else { return false }
+        return item.id == requestedID || (acceptsEpisodes && item.seriesID == requestedID)
+    }
+
     func observedPlayback(on player: WatchPlayer, listedAt: ContinuousClock.Instant) -> Bool {
-        guard listedAt > dispatchedAt, listedAt < expiresAt, matchesReceiver(player),
-              let item = player.nowPlaying, player.playState?.isPaused != true,
-              item.id == requestedID || (acceptsEpisodes && item.seriesID == requestedID) else { return false }
+        guard listedAt > dispatchedAt, listedAt < expiresAt, matchesRequestedPlayback(player),
+              let item = player.nowPlaying, player.playState?.isPaused != true else { return false }
         if item.id != previousItemID || (wasPaused && player.playState?.isPaused == false) { return true }
         guard let previousPosition, let position = player.playState?.positionTicks,
               previousPosition >= 0, position >= 0 else { return false }

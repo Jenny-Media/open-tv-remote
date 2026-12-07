@@ -11,6 +11,7 @@ final class AppModel: TVDriverDelegate {
             if currentID != oldValue {
                 directLaunchID = nil
                 jellyfinRokuLaunchUnconfirmed = false
+                retainedWatchPlaybackProvider = nil
                 jellyfin.cancelPlayback()
                 plex.cancelPlayback()
                 plex.invalidatePlexPlayback()
@@ -93,10 +94,25 @@ final class AppModel: TVDriverDelegate {
     private(set) var jellyfinRokuLaunchUnconfirmed = false
     let preferredWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
         .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
+    private var retainedWatchPlaybackProvider: WatchProvider?
     var watchPlaybackProvider: WatchProvider? {
         didSet {
+            retainedWatchPlaybackProvider = nil
             if watchPlaybackProvider != oldValue { plex.invalidatePlexPlayback() }
         }
+    }
+
+    var watchLibraries: [WatchLibraryStore] { [jellyfin, plex].filter(\.isReady) }
+
+    var watchPlaybackLibrary: WatchLibraryStore? {
+        let libraries = watchLibraries
+        let selectedProvider = watchPlaybackProvider ?? retainedWatchPlaybackProvider
+        if let selected = libraries.first(where: { $0.provider == selectedProvider }) { return selected }
+        let playing = libraries.filter { $0.target(for: current)?.nowPlaying != nil }
+        return playing.first { $0.provider == preferredWatchPlaybackProvider }
+            ?? playing.first
+            ?? libraries.first { $0.provider == preferredWatchPlaybackProvider }
+            ?? libraries.first
     }
 
     private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
@@ -704,8 +720,13 @@ final class AppModel: TVDriverDelegate {
 
     private func configureWatchPlayback() {
         jellyfin.onPlaybackRequest = { [weak self] in
-            self?.directLaunchID = nil
-            self?.plex.cancelPlayback()
+            guard let self else { return }
+            if watchPlaybackProvider == nil, let library = watchPlaybackLibrary,
+               library.target(for: current)?.nowPlaying != nil {
+                retainedWatchPlaybackProvider = library.provider
+            }
+            directLaunchID = nil
+            plex.cancelPlayback()
         }
         plex.onPlaybackRequest = { [weak self] in
             self?.directLaunchID = nil

@@ -415,6 +415,8 @@ struct JellyfinDestinationTests {
         #expect(!observation.observedPlayback(on: otherPlayer, listedAt: later))
         #expect(!observation.observedPlayback(on: otherAccount, listedAt: later))
         #expect(observation.observedPlayback(on: nowPlaying, listedAt: later))
+        #expect(observation.observedPlayback(on: nowPlaying, listedAt: at + .seconds(23)))
+        #expect(!observation.observedPlayback(on: nowPlaying, listedAt: at + .seconds(45)))
     }
 
     @Test func jellyfinHandoffRecognizesASameItemRestartWhileIgnoringUnchangedPlayback() throws {

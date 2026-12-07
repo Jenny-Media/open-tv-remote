@@ -171,6 +171,51 @@ final class WatchPlaybackUITests: XCTestCase {
         capture("jellyfin-controls-after-delayed-receipt")
     }
 
+    func testJellyfinRevertedTitleKeepsPlexControlsAfterReceipt() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinTitleRevertsBeforeReceipt")
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
+
+        let receipt = app.staticTexts["Play request sent"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 15))
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(playingTitle(containing: "Northbound").exists)
+        XCTAssertFalse(playingTitle(containing: "Signal Fires").exists)
+    }
+
+    func testRejectedJellyfinPlayKeepsAutomaticallySelectedPlexControls() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinRejectedWithUnrelatedPlayback", additionalArguments: [
+            "-jellyfin.explicitTargets.v3", "{}", "-plex.explicitTargets.v1", "{}"
+        ])
+        XCTAssertTrue(playingTitle(containing: "Northbound").waitForExistence(timeout: 10))
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 6))
+        button(containing: "Last Light", inside: episodes).tap()
+
+        let failure = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No Jellyfin player is available"))
+        XCTAssertTrue(failure.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(playingTitle(containing: "Northbound").exists)
+        XCTAssertFalse(playingTitle(containing: "Onward").exists)
+    }
+
+    func testRejectedRokuJellyfinPlayerIsHiddenFromPlaybackPicker() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinRejectedRokuPlayer", additionalArguments: [
+            "-demoRokuPlayer", "YES", "-jellyfin.explicitTargets.v3", "{}"
+        ])
+        try openJellyfinEpisodeListWithPlexControls()
+        button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
+        XCTAssertTrue(element("watchRokuPlaybackNotice").waitForExistence(timeout: 6))
+        element("watchOpenPlaybackControls").tap()
+        element("watchPlaybackPlayerPicker").tap()
+
+        XCTAssertTrue(app.buttons["watchChoosePlayback-demo-plex"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["watchChoosePlayback-demo-jellyfin"].exists)
+    }
+
     func testJellyfinControlsFollowTheReceiverWhenAnotherSessionAppearsFirst() throws {
         try requirePlacement("compact")
         openLibrary(provider: "jellyfin", scenario: "jellyfinSiblingAppears")
@@ -181,15 +226,15 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertFalse(playingTitle(containing: "Northbound").exists)
     }
 
-    func testDelayedJellyfinPlaybackTakesOverAfterLeavingWatch() throws {
+    func testSlowJellyfinPlaybackTakesOverAfterLeavingWatch() throws {
         try requirePlacement("compact")
-        openLibrary(provider: "jellyfin", scenario: "jellyfinDelayedPlayback")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinSlowPlayback")
         try openJellyfinEpisodeListWithPlexControls()
         button(containing: "Last Light", inside: element("watchEpisodeList")).tap()
         XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 5))
         app.buttons["Remote"].tap()
         // Return after the request's confirmation window so the Watch poll cannot rescue the handoff.
-        Thread.sleep(forTimeInterval: 21)
+        Thread.sleep(forTimeInterval: 46)
         app.buttons["Watch"].tap()
         XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 8))
         XCTAssertFalse(playingTitle(containing: "Northbound").exists)

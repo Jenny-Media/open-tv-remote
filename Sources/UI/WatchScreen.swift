@@ -7,18 +7,6 @@ extension EnvironmentValues {
 }
 
 extension AppModel {
-    var watchLibraries: [WatchLibraryStore] { [jellyfin, plex].filter(\.isReady) }
-
-    var watchPlaybackLibrary: WatchLibraryStore? {
-        let libraries = watchLibraries
-        let playing = libraries.filter { $0.target(for: current)?.nowPlaying != nil }
-        return libraries.first { $0.provider == watchPlaybackProvider }
-            ?? playing.first { $0.provider == preferredWatchPlaybackProvider }
-            ?? playing.first
-            ?? libraries.first { $0.provider == preferredWatchPlaybackProvider }
-            ?? libraries.first
-    }
-
     func selectWatchPlayback(_ library: WatchLibraryStore, player: WatchPlayer?) {
         for other in watchLibraries where other !== library { other.cancelPlayback() }
         library.choose(player, for: current)

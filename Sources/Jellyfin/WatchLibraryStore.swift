@@ -576,21 +576,21 @@ final class WatchLibraryStore {
     private func checkJellyfinPlaybackObservation(listedAt: ContinuousClock.Instant) {
         guard let pending = pendingJellyfinPlayback else { return }
         let tv = pending.tv
-        if !pending.observedPlayback,
-           boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv), on: tv, matching: {
-               pending.observation.observedPlayback(on: $0, listedAt: listedAt)
-           }) != nil {
-            pendingJellyfinPlayback?.observedPlayback = true
+        guard let player = boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv),
+                                              on: tv, matching: pending.observation.matchesRequestedPlayback) else {
+            pendingJellyfinPlayback?.observedPlayback = false
+            return
         }
+        pendingJellyfinPlayback?.observedPlayback = pending.observedPlayback
+            || pending.observation.observedPlayback(on: player, listedAt: listedAt)
         activateObservedJellyfinPlayback()
     }
 
     private func activateObservedJellyfinPlayback() {
         guard let pending = pendingJellyfinPlayback, pending.delivery != .waiting, pending.observedPlayback else { return }
         let tv = pending.tv
-        guard boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv), on: tv, matching: {
-            $0.nowPlaying != nil && pending.observation.matchesReceiver($0)
-        }) != nil else { return }
+        guard boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv),
+                                 on: tv, matching: pending.observation.matchesRequestedPlayback) != nil else { return }
         if let tv {
             confirmedJellyfinReceiver = (tv.id, pending.observation)
         }
@@ -852,7 +852,9 @@ final class WatchLibraryStore {
     }
 
     func availablePlayers(for tv: TVDevice?) -> [WatchPlayer] {
-        selectableSessions(forTVID: tv?.id)
+        let players = selectableSessions(forTVID: tv?.id)
+        guard provider == .jellyfin, tv?.brand == .roku else { return players }
+        return players.filter { !isRejectedRokuJellyfinSession(sessionWithKnownAddress($0)) }
     }
 
     private func selectableSessions(forTVID tvID: String?) -> [WatchPlayer] {
@@ -861,9 +863,11 @@ final class WatchLibraryStore {
     }
 
     func rokuJellyfinPlayCandidates(for tvID: String) -> [WatchPlayer] {
-        locatedSessions(forTVID: tvID).filter { player in
-            !rejectedRokuJellyfinSessions.keys.contains { $0.matches(player) }
-        }
+        locatedSessions(forTVID: tvID).filter { !isRejectedRokuJellyfinSession($0) }
+    }
+
+    private func isRejectedRokuJellyfinSession(_ player: WatchPlayer) -> Bool {
+        rejectedRokuJellyfinSessions.keys.contains { $0.matches(player) }
     }
 
     private func rokuJellyfinPlayTarget(_ destination: JellyfinDestination, tvID: String) -> WatchPlayer? {
