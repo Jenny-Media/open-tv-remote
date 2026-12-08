@@ -63,18 +63,18 @@ struct JellyfinDestination {
         }
 
         let changed = candidates.filter { player in
+            // An idle listing can appear before the queued launch brings Jellyfin to the foreground.
+            guard launchDispatched || player.nowPlaying != nil else { return false }
             guard let previous = previousPlayers.first(where: { $0.id == player.id }) else { return true }
             if player.nowPlaying?.id != previous.nowPlaying?.id, player.nowPlaying != nil { return true }
             if let selectedReceiver, previous.jellyfinReceiver == selectedReceiver,
                previous.remoteEndPoint?.isEmpty == false, player.remoteEndPoint?.isEmpty == false,
                !WatchSessionBinding(previous).matchesObservedAddress(player) { return true }
-            // General server activity from an idle session can precede the TV opening the app.
-            guard launchDispatched || player.nowPlaying != nil,
-                  let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
+            guard let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
             return activity > previousActivity
         }
         if let ready = session(in: changed) { return ready }
-        guard allowIdleFallback else { return nil }
+        guard launchDispatched, allowIdleFallback else { return nil }
         // A warm launch can leave the receiver's session and activity unchanged.
         let idle = candidates.filter { player in
             player.nowPlaying == nil && previousPlayers.contains { previous in
@@ -316,7 +316,6 @@ struct JellyfinPlaybackObservation {
         guard listedAt > dispatchedAt, listedAt < expiresAt, matchesRequestedPlayback(player),
               let item = player.nowPlaying else { return false }
         if item.id != previousItemID { return true }
-        guard player.playState?.isPaused != true else { return false }
         guard let previousPosition, let position = player.playState?.positionTicks,
               previousPosition >= 0, position >= 0 else { return false }
         let elapsed = (listedAt - dispatchedAt).components

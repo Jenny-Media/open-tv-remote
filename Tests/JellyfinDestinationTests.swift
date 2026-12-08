@@ -82,16 +82,18 @@ struct JellyfinDestinationTests {
                                                  launchDispatched: true, allowIdleFallback: true) == idle)
     }
 
-    @Test func idleSessionActivityDoesNotSupersedeAQueuedLaunch() {
+    @Test(arguments: [false, true])
+    func idleSessionDoesNotSupersedeAQueuedLaunch(wasListedBeforeLaunch: Bool) {
         var idle = client("Living room", host: livingRoom)
         idle.lastActivityDate = "2026-12-07T08:00:00Z"
         var updated = idle
         updated.lastActivityDate = "2026-12-07T08:00:01Z"
         let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+        let previousPlayers = wasListedBeforeLaunch ? [idle] : []
 
-        #expect(destination.receiverWhileOpening(in: [updated], previousPlayers: [idle],
+        #expect(destination.receiverWhileOpening(in: [updated], previousPlayers: previousPlayers,
                                                  launchDispatched: false, allowIdleFallback: false) == nil)
-        #expect(destination.receiverWhileOpening(in: [updated], previousPlayers: [idle],
+        #expect(destination.receiverWhileOpening(in: [updated], previousPlayers: previousPlayers,
                                                  launchDispatched: true, allowIdleFallback: false) == updated)
     }
 
@@ -493,19 +495,20 @@ struct JellyfinDestinationTests {
         #expect(!observation.observedPlayback(on: nowPlaying, listedAt: at + .seconds(45)))
     }
 
-    @Test(arguments: [false, true])
-    func jellyfinConfirmsAPausedTitleOnlyWhenTheRequestedItemChanged(startedOnRequestedItem: Bool) throws {
+    @Test(arguments: [false, true], [false, true])
+    func jellyfinConfirmsAPausedTitleWhenPlaybackChanged(startedOnRequestedItem: Bool, restarted: Bool) throws {
         let account = UUID().uuidString
         let receiver = client("Living room", host: livingRoom, device: "tv", playing: startedOnRequestedItem,
                               userID: account, playState: startedOnRequestedItem
                                   ? .init(positionTicks: 42 * .ticksPerSecond, isPaused: false) : nil)
         let paused = client(receiver.id, host: livingRoom, device: "tv", playing: true, userID: account,
-                            playState: .init(positionTicks: .ticksPerSecond, isPaused: true))
+                            playState: .init(positionTicks: (restarted ? 1 : 42) * .ticksPerSecond, isPaused: true))
         let at = ContinuousClock.now
         let observation = JellyfinPlaybackObservation(receiver: receiver, requested: try #require(paused.nowPlaying),
                                                       startTicks: nil, dispatchedAt: at)
 
-        #expect(observation.observedPlayback(on: paused, listedAt: at + .seconds(1)) == !startedOnRequestedItem)
+        #expect(observation.observedPlayback(on: paused, listedAt: at + .seconds(1))
+                == (!startedOnRequestedItem || restarted))
     }
 
     @Test(arguments: [false, true])
