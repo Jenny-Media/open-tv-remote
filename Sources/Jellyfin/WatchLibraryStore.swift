@@ -1227,6 +1227,7 @@ final class WatchLibraryStore {
             // A receiver may become active while the native launch waits for the TV connection.
             let playersBeforeOpening = locatedSessions(for: tv)
             var launchDispatchedAt: ContinuousClock.Instant?
+            var launchFailedBeforeDispatch = false
             var receiverDeadline: ContinuousClock.Instant {
                 // A launch sent near the cutoff still needs time to settle and list the idle receiver.
                 guard let launchDispatchedAt else { return launchDeadline }
@@ -1236,9 +1237,12 @@ final class WatchLibraryStore {
             switch destination.prepare(for: receiver, on: tv, openApp: { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
                 return launch(TVAppLaunch(app: app, isCurrent: {
-                    isCurrent() && !useReceiverWithoutLaunch && launchDispatchedAt == nil && clock.now < launchDeadline
+                    isCurrent() && !useReceiverWithoutLaunch && !launchFailedBeforeDispatch
+                        && launchDispatchedAt == nil && clock.now < launchDeadline
                 }, onDispatch: {
                     launchDispatchedAt = clock.now
+                }, onUnsentFailure: {
+                    launchFailedBeforeDispatch = true
                 }))
             }) {
             case .ready, .needsSession:
@@ -1264,11 +1268,16 @@ final class WatchLibraryStore {
                     // A lookup begun within the post-launch window may finish after it closes.
                     guard dispatchAtListing != nil || clock.now < launchDeadline else { break }
                     if refreshed, let tv {
+                        let currentDestination = self.destination(for: tv)
+                        let players = locatedSessions(for: tv)
                         let allowIdleFallback = launchDispatchedAt.map { clock.now >= $0 + .seconds(8) } ?? false
-                        receiver = self.destination(for: tv).receiverWhileOpening(
-                            in: locatedSessions(for: tv), previousPlayers: playersBeforeOpening,
+                        receiver = currentDestination.receiverWhileOpening(
+                            in: players, previousPlayers: playersBeforeOpening,
                             launchDispatched: dispatchAtListing != nil, allowIdleFallback: allowIdleFallback
                         )
+                        if receiver == nil, launchFailedBeforeDispatch {
+                            receiver = currentDestination.receiverAfterUnsentLaunch(in: players, original: receiverBeforeOpening)
+                        }
                         if receiver != nil {
                             useReceiverWithoutLaunch = launchDispatchedAt == nil
                             break

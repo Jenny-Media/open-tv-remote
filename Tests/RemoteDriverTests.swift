@@ -635,6 +635,39 @@ struct RemoteDriverTests {
         #expect(dispatches == launches.count)
     }
 
+    @Test(arguments: [true, false])
+    func lgReportsQueuedLaunchFailureOnlyAfterConnectionAttemptsEnd(canceled: Bool) throws {
+        LocalWebSocket.instances = []
+        LocalWebSocket.delayedOpenPaths = ["", "/"]
+        let driver = LGDriver(device: TVDevice(name: "LG", brand: .lg, host: "192.0.2.10", token: "paired"))
+        defer {
+            driver.disconnect()
+            LocalWebSocket.delayedOpenPaths = []
+        }
+        let app = TVApp(name: "Jellyfin", launchID: "org.jellyfin.webos")
+        var isCurrent = true
+        var failures = 0
+        var dispatches = 0
+        driver.launch(TVAppLaunch(app: app, isCurrent: { isCurrent },
+                                  onDispatch: { dispatches += 1 },
+                                  onUnsentFailure: { failures += 1 }))
+        let secure = try #require(LocalWebSocket.instances.last)
+        secure.peerClosed()
+        let plain = try #require(LocalWebSocket.instances.last)
+        #expect(plain.url.scheme == "ws")
+        #expect(failures == 0)
+
+        isCurrent = !canceled
+        plain.peerClosed()
+        #expect(failures == (canceled ? 0 : 1))
+
+        driver.connect()
+        let reconnected = try #require(LocalWebSocket.instances.last)
+        reconnected.completeHandshake()
+        reconnected.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
+        #expect(dispatches == 0)
+    }
+
     @Test func rokuChecksPlaybackDestinationAfterEarlierKeysFinish() async {
         LocalHTTP.reset()
         let driver = RokuDriver(device: TVDevice(name: "Roku", brand: .roku, host: "192.0.2.10"))

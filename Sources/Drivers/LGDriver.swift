@@ -8,7 +8,14 @@ final class LGDriver: TVDriver {
     private(set) var device: TVDevice
     weak var delegate: TVDriverDelegate?
     private(set) var state: ConnectionState = .idle {
-        didSet { if state != oldValue { delegate?.driver(self, didChangeState: state) } }
+        didSet {
+            switch state {
+            case .failed, .unpaired:
+                if pendingLaunch?.reportUnsentFailure() == true { pendingLaunch = nil }
+            default: break
+            }
+            if state != oldValue { delegate?.driver(self, didChangeState: state) }
+        }
     }
 
     private var socket: LocalWebSocket?
@@ -355,12 +362,19 @@ final class LGDriver: TVDriver {
     func launch(_ launch: TVAppLaunch) {
         guard launch.isCurrent() else { return }
         guard state == .connected else {
-            guard device.token != nil else { return }
+            guard device.token != nil else {
+                launch.reportUnsentFailure()
+                return
+            }
             pendingLaunch = launch
             if socket == nil { open(secure: true, prompting: false) }
             return
         }
-        guard socket?.isReady == true, launch.beginDispatch() else { return }
+        guard socket?.isReady == true else {
+            launch.reportUnsentFailure()
+            return
+        }
+        guard launch.beginDispatch() else { return }
         request("ssap://system.launcher/launch", ["id": launch.app.launchID])
     }
 
