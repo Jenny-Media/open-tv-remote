@@ -1267,7 +1267,7 @@ final class WatchLibraryStore {
                         let allowIdleFallback = launchDispatchedAt.map { clock.now >= $0 + .seconds(8) } ?? false
                         receiver = self.destination(for: tv).receiverWhileOpening(
                             in: locatedSessions(for: tv), previousPlayers: playersBeforeOpening,
-                            allowIdleFallback: allowIdleFallback
+                            launchDispatched: dispatchAtListing != nil, allowIdleFallback: allowIdleFallback
                         )
                         if receiver != nil {
                             useReceiverWithoutLaunch = launchDispatchedAt == nil

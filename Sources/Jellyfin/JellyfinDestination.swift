@@ -50,7 +50,7 @@ struct JellyfinDestination {
     }
 
     func receiverWhileOpening(in sessions: [WatchPlayer], previousPlayers: [WatchPlayer],
-                              allowIdleFallback: Bool) -> WatchPlayer? {
+                              launchDispatched: Bool, allowIdleFallback: Bool) -> WatchPlayer? {
         guard let tvHost else { return nil }
         let controllable = sessions.filter(\.supportsRemoteControl)
         let candidates: [WatchPlayer]
@@ -68,7 +68,9 @@ struct JellyfinDestination {
             if let selectedReceiver, previous.jellyfinReceiver == selectedReceiver,
                previous.remoteEndPoint?.isEmpty == false, player.remoteEndPoint?.isEmpty == false,
                !WatchSessionBinding(previous).matchesObservedAddress(player) { return true }
-            guard let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
+            // General server activity from an idle session can precede the TV opening the app.
+            guard launchDispatched || player.nowPlaying != nil,
+                  let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
             return activity > previousActivity
         }
         if let ready = session(in: changed) { return ready }
@@ -315,7 +317,6 @@ struct JellyfinPlaybackObservation {
               let item = player.nowPlaying else { return false }
         if item.id != previousItemID { return true }
         guard player.playState?.isPaused != true else { return false }
-        if wasPaused && player.playState?.isPaused == false { return true }
         guard let previousPosition, let position = player.playState?.positionTicks,
               previousPosition >= 0, position >= 0 else { return false }
         let elapsed = (listedAt - dispatchedAt).components
@@ -329,6 +330,8 @@ struct JellyfinPlaybackObservation {
             // The first report can come after a short restart has almost caught up to the old position.
             return position < previousPosition
         }
+        if wasPaused && player.playState?.isPaused == false,
+           requestedStart - previousPosition <= reportingTolerance { return true }
         // A forward resume must jump further than the old playback could have advanced.
         return position - previousPosition > possibleProgress
     }

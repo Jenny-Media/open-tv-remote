@@ -53,16 +53,16 @@ struct JellyfinDestinationTests {
                                               requiresVerifiedSelection: true)
 
         #expect(destination.receiverWhileOpening(in: [reopened], previousPlayers: previousPlayers,
-                                                 allowIdleFallback: false) == reopened)
+                                                 launchDispatched: true, allowIdleFallback: false) == reopened)
         #expect(destination.receiverWhileOpening(in: [otherAccount], previousPlayers: previousPlayers,
-                                                 allowIdleFallback: true) == nil)
+                                                 launchDispatched: true, allowIdleFallback: true) == nil)
 
         let automatic = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
         let sessionOnly = JellyfinDestination(tvHost: livingRoom, selectedClient: saved.destinationID,
                                               selectedSessionID: saved.id, requiresVerifiedSelection: true)
         for choice in [automatic, sessionOnly] {
             #expect(choice.receiverWhileOpening(in: [reopened], previousPlayers: previousPlayers,
-                                                allowIdleFallback: true) == nil)
+                                                launchDispatched: true, allowIdleFallback: true) == nil)
         }
     }
 
@@ -75,11 +75,24 @@ struct JellyfinDestinationTests {
         let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
 
         #expect(destination.receiverWhileOpening(in: [idle, otherRoom], previousPlayers: [idle],
-                                                 allowIdleFallback: false) == nil)
+                                                 launchDispatched: false, allowIdleFallback: false) == nil)
         #expect(destination.receiverWhileOpening(in: [active, otherRoom], previousPlayers: [idle],
-                                                 allowIdleFallback: false) == active)
+                                                 launchDispatched: false, allowIdleFallback: false) == active)
         #expect(destination.receiverWhileOpening(in: [idle], previousPlayers: [idle],
-                                                 allowIdleFallback: true) == idle)
+                                                 launchDispatched: true, allowIdleFallback: true) == idle)
+    }
+
+    @Test func idleSessionActivityDoesNotSupersedeAQueuedLaunch() {
+        var idle = client("Living room", host: livingRoom)
+        idle.lastActivityDate = "2026-12-07T08:00:00Z"
+        var updated = idle
+        updated.lastActivityDate = "2026-12-07T08:00:01Z"
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+
+        #expect(destination.receiverWhileOpening(in: [updated], previousPlayers: [idle],
+                                                 launchDispatched: false, allowIdleFallback: false) == nil)
+        #expect(destination.receiverWhileOpening(in: [updated], previousPlayers: [idle],
+                                                 launchDispatched: true, allowIdleFallback: false) == updated)
     }
 
     @Test func unsentLaunchCanFallBackToTheOriginalLocalReceiver() throws {
@@ -607,6 +620,29 @@ struct JellyfinDestinationTests {
         let nearbyResume = JellyfinPlaybackObservation(receiver: player(position: 60), requested: movie,
                                                         startTicks: 64 * .ticksPerSecond, dispatchedAt: at)
         #expect(!nearbyResume.observedPlayback(on: player(position: 64), listedAt: at + .seconds(4)))
+    }
+
+    @Test func unpausingTheSameTitleMustMatchTheRequestedStart() throws {
+        func player(at seconds: Int64?, paused: Bool) -> WatchPlayer {
+            client("TV", host: livingRoom, playing: true,
+                   playState: .init(positionTicks: seconds.map { $0 * .ticksPerSecond }, isPaused: paused))
+        }
+
+        let dispatchedAt = ContinuousClock.now
+        let paused = player(at: 42, paused: true)
+        let movie = try #require(paused.nowPlaying)
+        let restarted = JellyfinPlaybackObservation(receiver: paused, requested: movie, startTicks: nil,
+                                                    dispatchedAt: dispatchedAt)
+        let resumed = JellyfinPlaybackObservation(receiver: paused, requested: movie,
+                                                  startTicks: 42 * .ticksPerSecond, dispatchedAt: dispatchedAt)
+        let later = dispatchedAt + .seconds(2)
+        let oldPosition = player(at: 43, paused: false)
+
+        #expect(!restarted.observedPlayback(on: oldPosition, listedAt: later))
+        #expect(!restarted.observedPlayback(on: player(at: nil, paused: false), listedAt: later))
+        #expect(restarted.observedPlayback(on: player(at: 1, paused: false), listedAt: later))
+        #expect(resumed.observedPlayback(on: oldPosition, listedAt: later))
+        #expect(!resumed.observedPlayback(on: player(at: 1, paused: false), listedAt: later))
     }
 
     @Test func jellyfinSessionDecodesActivityWithAndWithoutFractionalSeconds() throws {
