@@ -116,6 +116,31 @@ struct JellyfinDestinationTests {
         }
     }
 
+    @Test func unsentLaunchCanResolveANewlyListedReceiver() throws {
+        let account = UUID().uuidString
+        let local = client("Renewed", host: livingRoom, device: "tv", userID: account)
+        let otherRoom = client("Bedroom", host: bedroom, device: "bedroom")
+        let anotherLocal = client("Another receiver", host: livingRoom, device: "other")
+        let otherAccount = client("Other account", host: livingRoom, device: "tv", userID: UUID().uuidString)
+        let sameIdentityElsewhere = client("Different session", host: bedroom, device: "tv", userID: account)
+        let uncontrollable = WatchPlayer(id: "Viewer", deviceID: "viewer", deviceName: "Viewer", client: "Jellyfin",
+                                         remoteEndPoint: livingRoom, remoteControl: false, nowPlaying: nil, playState: nil)
+        let automatic = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+        let explicit = JellyfinDestination(tvHost: livingRoom, selectedClient: local.destinationID,
+                                           selectedOnTV: true, selectedSessionID: "Previous session",
+                                           selectedReceiver: try #require(local.jellyfinReceiver),
+                                           requiresVerifiedSelection: true)
+
+        #expect(automatic.receiverAfterUnsentLaunch(in: [otherRoom], original: nil) == nil)
+        #expect(automatic.receiverAfterUnsentLaunch(in: [local, otherRoom, uncontrollable], original: nil) == local)
+        #expect(automatic.receiverAfterUnsentLaunch(in: [local, anotherLocal], original: nil) == nil)
+
+        #expect(explicit.receiverAfterUnsentLaunch(in: [local, anotherLocal, otherAccount], original: nil) == local)
+        #expect(explicit.receiverAfterUnsentLaunch(in: [anotherLocal, otherAccount], original: nil) == nil)
+        #expect(explicit.receiverAfterUnsentLaunch(in: [sameIdentityElsewhere], original: nil) == nil)
+        #expect(explicit.receiverAfterUnsentLaunch(in: [local, sameIdentityElsewhere], original: nil) == nil)
+    }
+
     @Test func legacyChoiceDoesNotAdoptAnotherAccountOnTheSameReceiver() throws {
         let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

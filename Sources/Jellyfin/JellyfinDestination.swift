@@ -85,11 +85,18 @@ struct JellyfinDestination {
         return session(in: idle)
     }
 
-    func receiverAfterUnsentLaunch(in sessions: [WatchPlayer], original: WatchPlayer) -> WatchPlayer? {
-        guard let tvHost, original.isAt(tvHost),
-              let current = session(in: sessions.filter(\.supportsRemoteControl)), current.isAt(tvHost),
-              WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
-            return nil
+    func receiverAfterUnsentLaunch(in sessions: [WatchPlayer], original: WatchPlayer?) -> WatchPlayer? {
+        guard let tvHost else { return nil }
+        let controllable = sessions.filter(\.supportsRemoteControl)
+        guard let current = session(in: controllable), current.isAt(tvHost) else { return nil }
+        if let original {
+            guard original.isAt(tvHost),
+                  WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
+                return nil
+            }
+        } else if selectedClient == nil {
+            // A manually opened player can appear after the first listing.
+            guard controllable.filter({ $0.isAt(tvHost) }).count == 1 else { return nil }
         }
         return current
     }

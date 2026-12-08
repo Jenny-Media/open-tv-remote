@@ -1277,7 +1277,7 @@ final class WatchLibraryStore {
                     do { try await clock.sleep(until: min(clock.now + .seconds(1.5), receiverDeadline)) } catch { return }
                 }
                 // The driver can no longer send the queued launch after its deadline.
-                if receiver == nil, launchDispatchedAt == nil, let tv, let receiverBeforeOpening {
+                if receiver == nil, launchDispatchedAt == nil, let tv {
                     refreshed = await refreshSessions()
                     guard !Task.isCancelled, isCurrent() else { return }
                     if refreshed {
