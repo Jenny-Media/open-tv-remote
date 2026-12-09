@@ -55,9 +55,15 @@ struct PlexPlayback {
         }
     }
 
+    private enum Activity {
+        case active(ContinuousClock.Instant)
+        case inactive
+    }
+
+    private static let unavailableActivityGrace: Duration = .seconds(15)
     private var playerID: String?
     private var latestRead = PlexPlaybackRead.unavailable
-    private var lastConfirmedActivity: Bool?
+    private var lastConfirmedActivity: Activity?
     private var latestStart: ContinuousClock.Instant?
     private var resetAt: ContinuousClock.Instant?
     private var knownQueueID: Int?
@@ -103,7 +109,7 @@ struct PlexPlayback {
         }
         switch read {
         case .active(let snapshot):
-            lastConfirmedActivity = true
+            lastConfirmedActivity = .active(started)
             if let newQueue = snapshot.queueID, let knownQueueID, newQueue != knownQueueID {
                 generation += 1
                 knownItemID = nil
@@ -113,7 +119,7 @@ struct PlexPlayback {
             knownQueueID = snapshot.queueID ?? knownQueueID
             knownItemID = snapshot.itemID ?? knownItemID
         case .stopped, .differentServer:
-            lastConfirmedActivity = false
+            lastConfirmedActivity = .inactive
             generation += 1
             knownQueueID = nil
             knownItemID = nil
@@ -151,10 +157,20 @@ struct PlexPlayback {
         return Controls(playerID: player, generation: generation, snapshot: snapshot)
     }
 
-    /// A failed read withdraws controls without changing the last confirmed activity.
-    func confirmedActivity(on player: String) -> Bool? {
+    /// Allow a brief gap in timeline reads before falling back to the server listing.
+    func confirmedActivity(on player: String, listedAsPlaying: Bool, at now: ContinuousClock.Instant = .now) -> Bool? {
         guard playerID == player, startingPlayerID != player else { return nil }
-        return lastConfirmedActivity
+        switch lastConfirmedActivity {
+        case .active(let confirmedAt):
+            guard latestRead != .unavailable || listedAsPlaying || now - confirmedAt < Self.unavailableActivityGrace else {
+                return nil
+            }
+            return true
+        case .inactive:
+            return false
+        case nil:
+            return nil
+        }
     }
 
     func isUpdating(on player: String) -> Bool {

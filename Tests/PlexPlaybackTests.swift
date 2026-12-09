@@ -94,24 +94,46 @@ struct PlexPlaybackTests {
     @Test(arguments: [PlexPlaybackRead.stopped(queueID: 123), .differentServer])
     func keepsConfirmedActivityThroughMissingTimelineMetadata(read: PlexPlaybackRead) {
         var playback = PlexPlayback()
-        #expect(playback.confirmedActivity(on: player) == nil)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: now) == nil)
         playback.observe(active(nil, queue: nil), on: player, started: now)
         #expect(playback.controls(on: player) != nil)
-        #expect(playback.confirmedActivity(on: player) == true)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: now) == true)
 
-        playback.observe(.unavailable, on: player, started: now + .seconds(1))
+        let firstUnavailable = now + .seconds(1)
+        playback.observe(.unavailable, on: player, started: firstUnavailable)
         #expect(playback.controls(on: player) == nil)
-        #expect(playback.confirmedActivity(on: player) == true)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: firstUnavailable) == true)
 
         playback.observe(read, on: player, started: now + .seconds(2))
-        playback.observe(.unavailable, on: player, started: now + .seconds(3))
-        #expect(playback.confirmedActivity(on: player) == false)
-        #expect(playback.confirmedActivity(on: "another-player") == nil)
+        let secondUnavailable = now + .seconds(3)
+        playback.observe(.unavailable, on: player, started: secondUnavailable)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: true, at: secondUnavailable) == false)
+        #expect(playback.confirmedActivity(on: "another-player", listedAsPlaying: false, at: secondUnavailable) == nil)
 
-        playback.observe(active(), on: player, started: now + .seconds(4))
-        #expect(playback.confirmedActivity(on: player) == true)
+        let recovered = now + .seconds(4)
+        playback.observe(active(), on: player, started: recovered)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: recovered) == true)
         playback.forgetObservation(at: now + .seconds(5))
-        #expect(playback.confirmedActivity(on: player) == nil)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: now + .seconds(5)) == nil)
+    }
+
+    @Test func expiresUnlistedPlaybackAfterRepeatedUnavailableReads() {
+        var playback = PlexPlayback()
+        playback.observe(active(), on: player, started: now)
+        playback.observe(.unavailable, on: player, started: now + .seconds(5))
+        let withinGrace = now + .seconds(14)
+        playback.observe(.unavailable, on: player, started: withinGrace)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: withinGrace) == true)
+
+        let expired = now + .seconds(15)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: expired) == nil)
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: true, at: expired) == true)
+        #expect(playback.controls(on: player) == nil)
+
+        let recovered = now + .seconds(20)
+        playback.observe(active(), on: player, started: recovered)
+        playback.observe(.unavailable, on: player, started: recovered + .seconds(5))
+        #expect(playback.confirmedActivity(on: player, listedAsPlaying: false, at: recovered + .seconds(5)) == true)
     }
 
     @Test(arguments: [PlexPlaybackRead.stopped(queueID: 123), .differentServer])

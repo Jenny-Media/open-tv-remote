@@ -937,13 +937,13 @@ final class WatchLibraryStore {
         guard let player = target(for: tv) else { return false }
         let listedAsPlaying = player.nowPlaying != nil
         guard provider == .plex else { return listedAsPlaying }
-        return plexPlayback.confirmedActivity(on: player.id) ?? listedAsPlaying
+        return plexPlayback.confirmedActivity(on: player.id, listedAsPlaying: listedAsPlaying) ?? listedAsPlaying
     }
 
     func plexPlayerToRecheck(for tv: TVDevice?) -> String? {
         // A listed title can outlast a stop. Keep polling so TV-side playback can resume.
         guard provider == .plex, let player = target(for: tv), player.nowPlaying != nil,
-              plexPlayback.confirmedActivity(on: player.id) == false else { return nil }
+              plexPlayback.confirmedActivity(on: player.id, listedAsPlaying: true) == false else { return nil }
         return player.id
     }
 
@@ -951,7 +951,7 @@ final class WatchLibraryStore {
 
     func isUpdatingPlayback(for tv: TVDevice?) -> Bool {
         guard provider == .plex, let player = target(for: tv) else { return false }
-        let expectedActivity = plexPlayback.confirmedActivity(on: player.id)
+        let expectedActivity = plexPlayback.confirmedActivity(on: player.id, listedAsPlaying: player.nowPlaying != nil)
             ?? (player.nowPlaying != nil || playStatus != .idle)
         return expectedActivity && plexPlayback.isUpdating(on: player.id)
     }
