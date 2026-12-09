@@ -149,7 +149,7 @@ final class WatchLibraryStore {
     private struct PendingJellyfinPlayback {
         enum Delivery { case waiting, accepted, uncertain }
 
-        let observation: JellyfinPlaybackObservation
+        var observation: JellyfinPlaybackObservation?
         let tv: TVDevice?
         var delivery: Delivery = .waiting
         var observedPlayback = false
@@ -584,30 +584,31 @@ final class WatchLibraryStore {
     }
 
     private func checkJellyfinPlaybackObservation(listedAt: ContinuousClock.Instant) {
-        guard let pending = pendingJellyfinPlayback else { return }
-        if pending.observation.lostUnlocatedReceiver(in: sessions, listedAt: listedAt) {
+        guard let pending = pendingJellyfinPlayback, let observation = pending.observation else { return }
+        if observation.lostUnlocatedReceiver(in: sessions, listedAt: listedAt) {
             // A later row can reuse the session ID without proving where this Play was sent.
-            pendingJellyfinPlayback = nil
+            pendingJellyfinPlayback?.observation = nil
             return
         }
         let tv = pending.tv
         guard let player = destination(for: tv).boundReceiver(in: locatedSessions(for: tv),
-                                                              matching: pending.observation.matchesRequestedPlayback) else {
+                                                              matching: observation.matchesRequestedPlayback) else {
             pendingJellyfinPlayback?.observedPlayback = false
             return
         }
         pendingJellyfinPlayback?.observedPlayback = pending.observedPlayback
-            || pending.observation.observedPlayback(on: player, listedAt: listedAt)
+            || observation.observedPlayback(on: player, listedAt: listedAt)
         activateObservedJellyfinPlayback()
     }
 
     private func activateObservedJellyfinPlayback() {
-        guard let pending = pendingJellyfinPlayback, pending.delivery != .waiting, pending.observedPlayback else { return }
+        guard let pending = pendingJellyfinPlayback, let observation = pending.observation,
+              pending.delivery != .waiting, pending.observedPlayback else { return }
         let tv = pending.tv
         guard destination(for: tv).boundReceiver(in: locatedSessions(for: tv),
-                                                 matching: pending.observation.matchesRequestedPlayback) != nil else { return }
+                                                 matching: observation.matchesRequestedPlayback) != nil else { return }
         if let tv {
-            confirmedJellyfinReceiver = (tv, pending.observation)
+            confirmedJellyfinReceiver = (tv, observation)
         }
         pendingJellyfinPlayback = nil
         if pending.delivery == .uncertain { clearStatus() }
@@ -617,12 +618,12 @@ final class WatchLibraryStore {
     private func pollJellyfinPlaybackObservation(isCurrent: @MainActor () -> Bool) async {
         let clock = ContinuousClock()
         // Observe during delivery as well, even when the Watch tab is closed.
-        while !Task.isCancelled, isCurrent(), let pending = pendingJellyfinPlayback,
-              clock.now < pending.observation.expiresAt {
+        while !Task.isCancelled, isCurrent(), let observation = pendingJellyfinPlayback?.observation,
+              clock.now < observation.expiresAt {
             let nextPoll = clock.now + .seconds(1.5)
-            do { try await clock.sleep(until: min(nextPoll, pending.observation.expiresAt)) } catch { return }
-            guard !Task.isCancelled, isCurrent(), pendingJellyfinPlayback != nil,
-                  clock.now < pending.observation.expiresAt else { return }
+            do { try await clock.sleep(until: min(nextPoll, observation.expiresAt)) } catch { return }
+            guard !Task.isCancelled, isCurrent(), pendingJellyfinPlayback?.observation != nil,
+                  clock.now < observation.expiresAt else { return }
             await refreshSessions()
         }
     }
@@ -1221,22 +1222,21 @@ final class WatchLibraryStore {
             // A receiver may become active while the native launch waits for the TV connection.
             let playersBeforeOpening = locatedSessions(for: tv)
             var launchDispatchedAt: ContinuousClock.Instant?
-            var launchFailedBeforeDispatch = false
+            var launchPending = true
             var receiverDeadline: ContinuousClock.Instant {
                 // A launch sent near the cutoff still needs time to settle and list the idle receiver.
                 guard let launchDispatchedAt else { return launchDeadline }
                 return max(launchDeadline, launchDispatchedAt + .seconds(12))
             }
-            var useReceiverWithoutLaunch = false
             switch destination.prepare(for: receiver, on: tv, openApp: { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
                 return launch(TVAppLaunch(app: app, isCurrent: {
-                    isCurrent() && !useReceiverWithoutLaunch && !launchFailedBeforeDispatch
-                        && launchDispatchedAt == nil && clock.now < launchDeadline
+                    isCurrent() && launchPending && clock.now < launchDeadline
                 }, onDispatch: {
+                    launchPending = false
                     launchDispatchedAt = clock.now
                 }, onUnsentFailure: {
-                    launchFailedBeforeDispatch = true
+                    launchPending = false
                 }))
             }) {
             case .ready, .needsSession:
@@ -1269,11 +1269,11 @@ final class WatchLibraryStore {
                             in: players, previousPlayers: playersBeforeOpening,
                             launchDispatched: dispatchAtListing != nil, allowIdleFallback: allowIdleFallback
                         )
-                        if receiver == nil, launchFailedBeforeDispatch {
+                        if receiver == nil, !launchPending, dispatchAtListing == nil {
                             receiver = currentDestination.receiverAfterUnsentLaunch(in: players, original: receiverBeforeOpening)
                         }
                         if receiver != nil {
-                            useReceiverWithoutLaunch = launchDispatchedAt == nil
+                            launchPending = false
                             break
                         }
                     }
@@ -1333,7 +1333,8 @@ final class WatchLibraryStore {
             observationPoll = Task { await self.pollJellyfinPlaybackObservation(isCurrent: isCurrent) }
             return true
         }
-        playbackFeedbackTarget = receiver.displayName ?? tvName
+        let receiverName = receiver.displayName ?? tvName
+        playbackFeedbackTarget = receiverName
         playStatus = .starting(item.name, shuffled: command == .shuffle)
         do {
             _ = try await api.play([item.id], on: receiver.id, command: command, startTicks: startTicks,
@@ -1373,6 +1374,11 @@ final class WatchLibraryStore {
         guard !Task.isCancelled, isCurrent() else { return }
         if playStatus == .requestSent { clearStatus() }
         await observationPoll?.value
+        guard !Task.isCancelled, isCurrent() else { return }
+        if pendingJellyfinPlayback != nil {
+            playbackFeedbackTarget = receiverName
+            playStatus = .failed(String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again."))
+        }
         await home
     }
 

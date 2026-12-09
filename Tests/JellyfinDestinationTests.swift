@@ -146,7 +146,7 @@ struct JellyfinDestinationTests {
 
         #expect(explicit.receiverAfterUnsentLaunch(in: [local, anotherLocal, otherAccount], original: nil) == local)
         #expect(explicit.receiverAfterUnsentLaunch(in: [anotherLocal, otherAccount], original: nil) == nil)
-        #expect(explicit.receiverAfterUnsentLaunch(in: [sameIdentityElsewhere], original: nil) == nil)
+        #expect(explicit.receiverAfterUnsentLaunch(in: [sameIdentityElsewhere], original: nil) == sameIdentityElsewhere)
         #expect(explicit.receiverAfterUnsentLaunch(in: [local, sameIdentityElsewhere], original: nil) == nil)
     }
 

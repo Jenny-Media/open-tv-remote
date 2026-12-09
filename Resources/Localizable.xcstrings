@@ -11649,6 +11649,46 @@
         }
       }
     },
+    "Couldn't confirm playback. Check your selected Jellyfin player before trying again.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Wiedergabe konnte nicht bestätigt werden. Prüfe den ausgewählten Jellyfin-Player, bevor du es erneut versuchst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo confirmar la reproducción. Revisa el reproductor de Jellyfin seleccionado antes de volver a intentarlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再生を確認できませんでした。選択した Jellyfin の再生先を確認してから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "재생을 확인하지 못했어요. 선택한 Jellyfin 재생 기기를 확인한 후 다시 시도하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认是否已开始播放。请先检查所选的 Jellyfin 播放设备，再重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認是否已開始播放。請先檢查選取的 Jellyfin 播放裝置，再試一次。"
+          }
+        }
+      }
+    },
     "Couldn't confirm playback. Check your selected Plex player before trying again.": {
       "localizations": {
         "de": {

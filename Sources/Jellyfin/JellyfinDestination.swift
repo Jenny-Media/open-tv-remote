@@ -24,6 +24,10 @@ struct JellyfinDestination {
         requiresVerifiedSelection && selectedClient != nil && selectedSessionID == nil && selectedReceiver == nil
     }
 
+    private var hasVerifiedSelection: Bool {
+        selectedClient != nil && selectedReceiver != nil
+    }
+
     func session(in sessions: [WatchPlayer]) -> WatchPlayer? {
         if let selectedClient {
             let chosen = sessions.filter { $0.destinationID == selectedClient }
@@ -63,7 +67,7 @@ struct JellyfinDestination {
         guard let tvHost else { return nil }
         let controllable = sessions.filter(\.supportsRemoteControl)
         let candidates: [WatchPlayer]
-        if selectedClient != nil, selectedReceiver != nil {
+        if hasVerifiedSelection {
             // Resolve the saved identity before evaluating readiness or the reported address.
             guard let selected = session(in: controllable) else { return nil }
             candidates = [selected]
@@ -98,20 +102,19 @@ struct JellyfinDestination {
         guard let tvHost else { return nil }
         let controllable = sessions.filter(\.supportsRemoteControl)
         guard let current = session(in: controllable) else { return nil }
+        if hasVerifiedSelection { return current }
+
+        guard current.isAt(tvHost) else { return nil }
         if let original {
-            guard original.isAt(tvHost) else { return nil }
-            // The saved identity can still resolve the player after its address or session changes.
-            if selectedClient != nil, let selectedReceiver, original.jellyfinReceiver == selectedReceiver {
-                return current
-            }
-            guard WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
+            guard original.isAt(tvHost),
+                  WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
                 return nil
             }
         } else if selectedClient == nil {
             // A manually opened player can appear after the first listing.
             guard controllable.filter({ $0.isAt(tvHost) }).count == 1 else { return nil }
         }
-        return current.isAt(tvHost) ? current : nil
+        return current
     }
 
     func shouldOpenApp(for session: WatchPlayer?) -> Bool {

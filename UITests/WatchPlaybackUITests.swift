@@ -115,6 +115,12 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(playingTitle(containing: "Northbound").exists)
         XCTAssertFalse(playingTitle(containing: "Last Light").exists)
         capture("plex-controls-after-jellyfin-receipt")
+
+        let warning = app.staticTexts["Couldn't confirm playback. Check your selected Jellyfin player before trying again."]
+        XCTAssertTrue(warning.waitForExistence(timeout: 50))
+        XCTAssertTrue(playingTitle(containing: "Northbound").exists)
+        XCTAssertFalse(playingTitle(containing: "Last Light").exists)
+        capture("plex-controls-after-jellyfin-timeout")
     }
 
     func testJellyfinObservedPlaybackThenTakesOverPlexControls() throws {
