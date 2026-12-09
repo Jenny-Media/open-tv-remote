@@ -812,8 +812,8 @@ final class WatchLibraryStore {
     private func locatedSessions(forTVID tvID: String?) -> [WatchPlayer] {
         var selectable = selectableSessions(forTVID: tvID)
         let hasExplicitSelection = server.flatMap { selectedTargets[$0.id, $0.userID, tvID] } != nil
-        if tvID?.hasPrefix(TVBrand.roku.rawValue + "@") == true, provider != .jellyfin || hasExplicitSelection {
-            // Automatic Jellyfin playback needs the address from the current listing.
+        if tvID?.hasPrefix(TVBrand.roku.rawValue + "@") == true, hasExplicitSelection {
+            // Automatic playback needs the address from the current listing.
             selectable = selectable.map(sessionWithKnownAddress)
         }
         guard let tvID, let move = rokuMoves[tvID] else { return selectable }
@@ -844,6 +844,11 @@ final class WatchLibraryStore {
             if move.previousOccupants.contains(player.id) { player.remoteEndPoint = nil }
             return player
         }
+    }
+
+    private func canDispatchPlexPlay(to player: WatchPlayer, on tv: TVDevice?) -> Bool {
+        guard let tv, tv.brand == .roku, destination(for: tv).selectedClient == nil else { return true }
+        return sessions.contains { $0.id == player.id && $0.isAt(tv.host) }
     }
 
     private func sessionWithKnownAddress(_ player: WatchPlayer) -> WatchPlayer {
@@ -1452,7 +1457,8 @@ final class WatchLibraryStore {
                     beginDispatch = nil
                 } else {
                     beginDispatch = { [weak self] in
-                        guard let self, isCurrent(), clock.now < deadline, self.rokuPlayback?.canDispatch == true else { return false }
+                        guard let self, isCurrent(), clock.now < deadline, self.rokuPlayback?.canDispatch == true,
+                              self.canDispatchPlexPlay(to: player, on: tv) else { return false }
                         self.rokuPlayback?.didDispatch = true
                         return true
                     }
