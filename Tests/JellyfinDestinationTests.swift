@@ -7,12 +7,26 @@ struct JellyfinDestinationTests {
     let livingRoom = "192.0.2.10"
     let bedroom = "192.0.2.20"
 
-    private func client(_ id: String, host: String, device: String? = nil, playing: Bool = false) -> WatchPlayer {
+    @Test(arguments: [true, false])
+    func explicitRokuOpenBlocksNativeLaunchAndRespectsLastKnownItemDestination(isLocal: Bool) {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let destination = JellyfinDestination(tvHost: roku.host, selectedClient: "device:chosen",
+                                              selectedOnTV: !isLocal)
+        let unlocated = client("Chosen", host: "", device: "chosen")
+        var playback = RokuPlayback(tv: roku, lastKnownOnTV: isLocal)
+        #expect(playback.canOpenNativeApp)
+        playback.supersede(on: roku, destination: destination, sessions: [unlocated])
+        #expect(!playback.canOpenNativeApp)
+        #expect(playback.canDispatch == !isLocal)
+    }
+
+    private func client(_ id: String, host: String, device: String? = nil, playing: Bool = false,
+                        userID: String? = nil) -> WatchPlayer {
         let movie = WatchItem(id: "movie", name: "Movie", type: "Movie", collectionType: nil,
                                  seriesName: nil, seriesID: nil, seasonNumber: nil, episodeNumber: nil, year: nil,
                                  overview: nil, runTimeTicks: nil, imageTags: nil, userData: nil)
-        return WatchPlayer(id: id, deviceID: device, deviceName: id, client: nil, remoteEndPoint: host,
-                               remoteControl: true, nowPlaying: playing ? movie : nil, playState: nil)
+        return WatchPlayer(id: id, deviceID: device, deviceName: id, client: "Jellyfin", remoteEndPoint: host,
+                           remoteControl: true, nowPlaying: playing ? movie : nil, playState: nil, userID: userID)
     }
 
     @Test func automaticSelectionNeverAdoptsAnotherRoomsOnlyClient() {
@@ -24,6 +38,331 @@ struct JellyfinDestinationTests {
         let noTV = JellyfinDestination(tvHost: nil, selectedClient: nil)
         #expect(noTV.session(in: [onlySession]) == nil)
         #expect(!noTV.shouldOpenApp(for: nil))
+    }
+
+    @Test func legacyChoiceDoesNotAdoptAnotherAccountOnTheSameReceiver() throws {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let original = client("Original", host: bedroom, device: "shared", userID: UUID().uuidString)
+        let sibling = client("Sibling", host: bedroom, device: "shared", userID: UUID().uuidString)
+        var preferences = JellyfinTargetPreferences(defaults: defaults)
+        let legacyChoice = JellyfinTargetPreferences.Choice(clientID: original.destinationID, onSelectedTV: false)
+        preferences["server", "user", roku.id] = legacyChoice
+        for listing in [[sibling], [original, sibling], [original]] {
+            preferences.observe(listing, server: "server", user: "user")
+            preferences.save(to: defaults)
+            preferences = JellyfinTargetPreferences(defaults: defaults)
+            let saved = try #require(preferences["server", "user", roku.id])
+            #expect(saved == legacyChoice)
+            let destination = JellyfinDestination(tvHost: roku.host, selectedClient: saved.clientID,
+                                                  requiresVerifiedSelection: true)
+            #expect(destination.needsPlayerSelection)
+            #expect(destination.session(in: listing) == nil)
+            #expect(!destination.shouldOpenApp(for: nil))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func upgradedSessionIsResolvedByTheSameClientDeviceAndUserAfterReload(compactID: Bool) throws {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let userID = UUID().uuidString
+        let advertisedID = compactID ? userID.replacingOccurrences(of: "-", with: "") : userID
+        let original = client("before-upgrade", host: bedroom, device: "shared", userID: advertisedID)
+        let renewed = client("after-upgrade", host: bedroom, device: "shared", userID: userID.lowercased())
+        let sibling = client("wrong-account", host: bedroom, device: "shared", userID: UUID().uuidString)
+        let tv = TVDevice(name: "Living room", brand: .lg, host: livingRoom)
+        var preferences = JellyfinTargetPreferences(defaults: defaults)
+        preferences["server", "user", tv.id] = .init(clientID: original.destinationID, onSelectedTV: false,
+                                                     sessionID: original.id)
+        preferences.observe([original], server: "server", user: "user")
+        preferences.save(to: defaults)
+
+        preferences = JellyfinTargetPreferences(defaults: defaults)
+        let choice = try #require(preferences["server", "user", tv.id])
+        let identity = try #require(choice.receiver)
+        let destination = JellyfinDestination(tvHost: tv.host, selectedClient: choice.clientID,
+                                              selectedSessionID: choice.sessionID, selectedReceiver: identity,
+                                              requiresVerifiedSelection: true)
+        #expect(destination.session(in: [sibling]) == nil)
+        #expect(destination.session(in: [sibling, renewed]) == renewed)
+        preferences.observe([sibling, renewed], server: "server", user: "user")
+        #expect(preferences["server", "user", tv.id]?.sessionID == renewed.id)
+        #expect(preferences["server", "user", tv.id]?.receiver == identity)
+    }
+
+    @Test func jellyfinSessionDecodesTheReceiverAccount() throws {
+        let data = Data(#"{"Id":"session","Client":"Jellyfin","DeviceId":"TV","UserId":"0123456789abcdef0123456789abcdef"}"#.utf8)
+        let player = try JSONDecoder().decode(WatchPlayer.self, from: data)
+        #expect(player.jellyfinReceiver?.userID == "01234567-89AB-CDEF-0123-456789ABCDEF")
+    }
+
+    @Test func addresslessDispatchUsesSavedLocalChoiceOnlyForRejection() {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let unlocated = client("Chosen", host: "", device: "chosen")
+        let moved = client(unlocated.id, host: bedroom, device: unlocated.deviceID)
+        var playback = RokuPlayback(tv: roku)
+        playback.markDispatched(to: unlocated)
+        #expect(playback.dispatchedLocalBinding == nil)
+
+        playback.markDispatched(to: unlocated, savedLocalSelection: true)
+        #expect(WatchSessionBinding(unlocated).endpoint == nil)
+        #expect(playback.dispatchedLocalBinding?.matches(unlocated) == true)
+        #expect(playback.dispatchedLocalBinding?.matches(moved) == false)
+
+        playback.markDispatched(to: moved, savedLocalSelection: true)
+        #expect(playback.dispatchedLocalBinding == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func exactChoiceRejectsOtherSessionsAtTheSameAddressAcrossReload(onSelectedTV: Bool) throws {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let host = onSelectedTV ? livingRoom : bedroom
+        let chosen = client("Chosen", host: host, device: "shared")
+        let sibling = client("Other player", host: host, device: "shared")
+        let renewal = client("Renewed", host: host, device: "shared")
+        var preferences = JellyfinTargetPreferences(defaults: defaults)
+        preferences["server", "user", roku.id] = .init(
+            clientID: chosen.destinationID, onSelectedTV: onSelectedTV, sessionID: chosen.id,
+            displayName: chosen.displayName)
+        preferences.save(to: defaults)
+
+        let saved = try #require(JellyfinTargetPreferences(defaults: defaults)["server", "user", roku.id])
+        let destination = JellyfinDestination(tvHost: roku.host, selectedClient: saved.clientID,
+                                              selectedOnTV: saved.onSelectedTV, requiresUnambiguousLocalSession: true,
+                                              selectedSessionID: saved.sessionID)
+        let addresslessPeer = client(sibling.id, host: "", device: sibling.deviceID)
+        #expect(destination.session(in: [chosen, addresslessPeer]) == chosen)
+        #expect(destination.session(in: [sibling]) == nil)
+        #expect(destination.session(in: [renewal, sibling]) == nil)
+        #expect(destination.session(in: [renewal, chosen]) == chosen)
+        #expect(saved.displayName == chosen.displayName)
+    }
+
+    @Test func rokuLaunchSupersedesPlaybackBoundToItsNewAddress() throws {
+        let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let saved = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let moved = TVDevice(name: saved.name, brand: .roku, host: bedroom)
+        let local = client("Roku Plex", host: moved.host, device: "chosen")
+        let alternate = client("Roku Plex", host: "192.0.2.30", device: "chosen")
+        var preferences = JellyfinTargetPreferences(defaults: defaults, provider: .plex)
+        preferences["server", "user", saved.id] = .init(clientID: local.destinationID, onSelectedTV: local.isAt(saved.host))
+        preferences.reconcileTVs(TVDeviceChanges(removed: [saved.id], moves: [saved.id: moved.id]))
+        preferences.observe([local], server: "server", user: "user")
+        let choice = try #require(preferences["server", "user", moved.id])
+        let destination = JellyfinDestination(tvHost: moved.host, selectedClient: choice.clientID,
+                                             selectedOnTV: choice.onSelectedTV == true)
+
+        var playback = RokuPlayback(tv: moved)
+        #expect(!destination.targetsSelectedTV)
+        #expect(playback.targets(moved, destination: destination, sessions: [local]))
+        #expect(!playback.targets(moved, destination: destination, sessions: [alternate]))
+        playback.bind(to: local)
+        #expect(playback.targets(moved, destination: destination, sessions: []))
+        #expect(!playback.targets(saved, destination: destination, sessions: []))
+        playback.bind(to: alternate)
+        #expect(!playback.targets(moved, destination: destination, sessions: [alternate]))
+    }
+
+    @Test func rokuLaunchRevokesAnUnlocatedPlayWhenItsPlayerResolvesToThatRoku() {
+        let tv = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let local = client("Roku Plex", host: livingRoom, device: "chosen")
+        let alternate = client("Bedroom Plex", host: bedroom, device: "chosen")
+        let destination = JellyfinDestination(tvHost: tv.host, selectedClient: local.destinationID)
+        var pending = RokuPlayback(tv: tv)
+        pending.supersede(on: tv, destination: destination, sessions: [])
+        #expect(!pending.canDispatch)
+        #expect(!pending.shouldCancelUnsent)
+
+        var fromListing = pending
+        fromListing.observe(destination: destination, sessions: [local])
+        #expect(fromListing.shouldCancelUnsent)
+
+        var fromBinding = pending
+        fromBinding.bind(to: local)
+        #expect(fromBinding.shouldCancelUnsent)
+
+        pending.observe(destination: destination, sessions: [alternate])
+        pending.bind(to: alternate)
+        #expect(pending.canDispatch)
+        pending.didDispatch = true
+        let nowLocal = client(alternate.id, host: tv.host, device: alternate.deviceID)
+        pending.observe(destination: destination, sessions: [nowLocal])
+        #expect(!pending.canDispatch)
+        #expect(!pending.shouldCancelUnsent)
+
+        var newPlay = RokuPlayback(tv: tv)
+        newPlay.bind(to: local)
+        #expect(newPlay.canDispatch)
+    }
+
+    @Test func rokuOpenRevokesTheBoundLocalSessionEvenWhenAnAlternateIsListedFirst() {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let local = client("Local", host: roku.host, device: "chosen")
+        let alternate = client("Alternate", host: bedroom, device: "chosen")
+        let destination = JellyfinDestination(tvHost: roku.host, selectedClient: local.destinationID)
+        var playback = RokuPlayback(tv: roku)
+        playback.bind(to: local)
+        playback.supersede(on: roku, destination: destination, sessions: [alternate, local])
+        #expect(!playback.canDispatch)
+        #expect(playback.shouldCancelUnsent)
+    }
+
+    @Test(arguments: [WatchProvider.plex, .jellyfin])
+    func rokuOpenChecksTheLatestAddressOfTheSameReceiver(provider: WatchProvider) {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let external = client("External", host: bedroom, device: "external")
+        let reconnected = client(external.id, host: "192.0.2.30", device: external.deviceID)
+        let other = client("Other", host: bedroom, device: external.deviceID)
+        let unlocated = client(external.id, host: "", device: external.deviceID)
+        let nowLocal = client(external.id, host: roku.host, device: external.deviceID)
+        let destination = JellyfinDestination(tvHost: roku.host, selectedClient: external.destinationID)
+        var playback = RokuPlayback(tv: roku, provider: provider)
+        playback.bind(to: external)
+        playback.supersede(on: roku, destination: destination, sessions: [reconnected])
+        #expect(playback.canDispatch == (provider == .plex))
+        playback.observe(destination: destination, sessions: [other, unlocated])
+        #expect(!playback.canDispatch)
+        playback.observe(destination: destination, sessions: [nowLocal])
+        #expect(playback.shouldCancelUnsent)
+    }
+
+    @Test func rokuDeliveryCanConfirmAfterARejectedRetryButCannotReplayOnAnotherBinding() {
+        let local = client("Local", host: livingRoom, device: "chosen", playing: true)
+        let alternate = client("Alternate", host: bedroom, device: "chosen", playing: true)
+        let sameIDElsewhere = client(local.id, host: bedroom, device: "chosen", playing: true)
+        let sameIDUnlocated = client(local.id, host: "", device: "chosen", playing: true)
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: local.destinationID)
+        var playback = JellyfinPlaybackAttempt(destination: destination, keepsSessionBinding: true)
+        let start = ContinuousClock.now
+        playback.record(nil, for: local, at: start)
+        let retryTime = start + .seconds(9)
+        #expect(playback.next(in: [alternate, sameIDElsewhere, sameIDUnlocated],
+                              refreshed: true, at: retryTime) { _ in true } == .wait)
+        playback.record(JellyfinAPI.Failure.status(404), for: local, at: retryTime)
+        #expect(playback.next(in: [], refreshed: true, at: retryTime, canDispatch: false,
+                              confirmingIn: [local]) { _ in true } == .confirmed)
+    }
+
+    @Test func unresolvedExactPlayerCannotInheritAnotherSessionsPermissionAfterRokuOpen() {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let exact = client("Chosen", host: "", device: "chosen")
+        let fallback = client("Alternate session", host: bedroom, device: "chosen")
+        let destination = JellyfinDestination(tvHost: roku.host, selectedClient: exact.destinationID,
+                                              requiresUnambiguousLocalSession: true, selectedSessionID: exact.id)
+        var playback = RokuPlayback(tv: roku)
+        playback.supersede(on: roku, destination: destination, sessions: [fallback])
+        #expect(!playback.canDispatch)
+        playback.observe(destination: destination, sessions: [exact])
+        playback.bind(to: exact)
+        #expect(!playback.canDispatch)
+    }
+
+    @Test func unlocatedJellyfinDeliveryCanConfirmButCannotRetry() {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let unlocated = client("Chosen", host: "", device: "chosen")
+        let reappeared = client(unlocated.id, host: bedroom, device: unlocated.deviceID)
+        let playing = client(unlocated.id, host: bedroom, device: unlocated.deviceID, playing: true)
+        let destination = JellyfinDestination(tvHost: roku.host, selectedClient: unlocated.destinationID,
+                                              requiresUnambiguousLocalSession: true, selectedSessionID: unlocated.id)
+        let start = ContinuousClock.now
+        let afterRetryInterval = start + .seconds(10)
+        var attempt = JellyfinPlaybackAttempt(destination: destination, keepsSessionBinding: true)
+        attempt.record(nil, for: unlocated, at: start)
+        #expect(attempt.next(in: [reappeared], refreshed: true, at: afterRetryInterval) { _ in true } == .wait)
+        #expect(attempt.next(in: [playing], refreshed: true, at: afterRetryInterval) { _ in true } == .confirmed)
+
+        var playback = RokuPlayback(tv: roku)
+        playback.bind(to: unlocated)
+        playback.markDispatched(to: unlocated)
+        playback.observe(destination: destination, sessions: [], trackDeliveryContinuity: true)
+        playback.observe(destination: destination, sessions: [playing], trackDeliveryContinuity: true)
+        #expect(playback.unlocatedDeliveryWasInterrupted)
+        #expect(attempt.next(in: [playing], refreshed: true, at: afterRetryInterval,
+                             confirmingIn: []) { _ in true } == .wait)
+    }
+
+    @Test func automaticallyTargetedRokuRequiresOnePlayerOnTheTV() {
+        let local = client("Local", host: livingRoom, device: "local")
+        let other = client("Other", host: livingRoom, device: "other")
+        let outside = client("Bedroom", host: bedroom, device: "bedroom")
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: nil,
+                                              requiresUnambiguousLocalSession: true)
+        #expect(destination.session(in: [local, outside]) == local)
+        #expect(destination.session(in: [local, outside, other]) == nil)
+        #expect(destination.needsManualRokuPlayback(on: .roku, session: destination.session(in: [local, other])))
+    }
+
+    @Test func reconnectingExplicitPlayerMayReportANewAddressWithTheSameSessionID() {
+        let chosen = client("Chosen", host: bedroom, device: "chosen")
+        let moved = client(chosen.id, host: "192.0.2.30", device: chosen.deviceID)
+        let other = client("Other", host: moved.remoteEndPoint ?? "", device: chosen.deviceID)
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: chosen.destinationID,
+                                              selectedSessionID: chosen.id)
+        #expect(destination.session(in: [other]) == nil)
+        #expect(destination.session(in: [other, moved]) == moved)
+    }
+
+    @Test(arguments: [WatchProvider.jellyfin, .plex])
+    func relocatedRokuRemembersItsConfirmedJellyfinPlayerWhenItDisappears(provider: WatchProvider) throws {
+        let defaults = try #require(UserDefaults(suiteName: "JellyfinTargetPreferences.\(UUID().uuidString)"))
+        let original = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let relocated = TVDevice(name: original.name, brand: .roku, host: bedroom)
+        let otherTV = TVDevice(name: "LG", brand: .lg, host: bedroom)
+        let chosen = client("Chosen player", host: relocated.host, device: "chosen")
+        let unrelated = client("Unrelated player", host: relocated.host, device: "unrelated")
+        let choice = JellyfinTargetPreferences.Choice(clientID: chosen.destinationID, onSelectedTV: false,
+                                                      sessionID: provider == .jellyfin ? chosen.id : nil)
+        var preferences = JellyfinTargetPreferences(defaults: defaults, provider: provider)
+        preferences["server", "user", original.id] = choice
+        preferences["server", "guest", original.id] = choice
+        preferences["server", "user", otherTV.id] = choice
+
+        let observedChoice = choice
+        preferences.observe([chosen], server: "server", user: "user")
+        #expect(preferences["server", "user", original.id] == observedChoice)
+        preferences.reconcileTVs(TVDeviceChanges(moves: [original.id: relocated.id]))
+        preferences.observe([chosen], server: "server", user: "user", excludingTVIDs: [relocated.id])
+        #expect(preferences["server", "user", relocated.id] == observedChoice)
+        preferences.observe([unrelated], server: "server", user: "user")
+        #expect(preferences["server", "user", relocated.id] == observedChoice)
+        preferences.observe([chosen], server: "server", user: "user")
+        preferences.observe([], server: "server", user: "user")
+
+        let remembered = try #require(preferences["server", "user", relocated.id])
+        let destination = JellyfinDestination(tvHost: relocated.host, selectedClient: remembered.clientID,
+                                             selectedOnTV: remembered.onSelectedTV == true)
+        #expect(remembered.clientID == choice.clientID)
+        #expect(remembered.sessionID == observedChoice.sessionID)
+        #expect(preferences["server", "guest", relocated.id] == choice)
+        #expect(preferences["server", "user", otherTV.id] == choice)
+        #expect(destination.needsManualRokuPlayback(on: .roku, session: nil) == (provider == .jellyfin))
+    }
+
+    @Test func currentAlternatePlayerAddressOverridesRememberedRokuLocation() {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let elsewhere = client("Alternate", host: bedroom, device: "chosen")
+        let destination = JellyfinDestination(tvHost: roku.host, selectedClient: elsewhere.destinationID,
+                                             selectedOnTV: true)
+        var pending = RokuPlayback(tv: roku)
+        pending.bind(to: elsewhere)
+        pending.supersede(on: roku, destination: destination, sessions: [elsewhere])
+        #expect(pending.canDispatch)
+
+        let local = client("Local", host: roku.host, device: "chosen")
+        var pendingDuringRefresh = RokuPlayback(tv: roku)
+        pendingDuringRefresh.observe(destination: destination, sessions: [local])
+        pendingDuringRefresh.observe(destination: destination, sessions: [elsewhere])
+        pendingDuringRefresh.supersede(on: roku, destination: destination, sessions: [])
+        #expect(pendingDuringRefresh.canDispatch)
     }
 
     @Test func selectedTVGuidanceFollowsThePlaybackDestination() {
@@ -60,14 +399,85 @@ struct JellyfinDestinationTests {
         #expect(attempt.failureMessage(on: .roku, sessions: [stale], refreshed: false) == roku)
     }
 
+    @Test func rokuJellyfinUsesOnlyAdvertisedPlayers() {
+        let roku = TVDevice(name: "Roku", brand: .roku, host: livingRoom)
+        let alternative = client("Bedroom", host: bedroom, device: "bedroom")
+        let idleRokuPlayer = client("Roku player", host: livingRoom, device: "roku")
+        let auto = JellyfinDestination(tvHost: roku.host, selectedClient: nil)
+        let explicitLocal = JellyfinDestination(tvHost: roku.host, selectedClient: idleRokuPlayer.destinationID,
+                                                selectedOnTV: true)
+        let explicitRemote = JellyfinDestination(tvHost: roku.host, selectedClient: alternative.destinationID)
+        let rejectLaunch: (TVDevice) -> Bool? = { _ in Issue.record("Opened Jellyfin on Roku during playback"); return true }
+
+        for destination in [auto, explicitLocal] {
+            let missing = destination.session(in: [alternative])
+            #expect(destination.needsManualRokuPlayback(on: .roku, session: missing))
+            #expect(destination.prepare(for: missing, on: roku, openApp: rejectLaunch) == .needsSession)
+            let compatible = destination.session(in: [alternative, idleRokuPlayer])
+            #expect(compatible == idleRokuPlayer)
+            #expect(!destination.needsManualRokuPlayback(on: .roku, session: compatible))
+            #expect(destination.prepare(for: compatible, on: roku, openApp: rejectLaunch) == .ready)
+        }
+        let remote = explicitRemote.session(in: [alternative])
+        #expect(remote == alternative)
+        #expect(!explicitRemote.needsManualRokuPlayback(on: .roku, session: remote))
+        #expect(explicitRemote.prepare(for: remote, on: roku, openApp: rejectLaunch) == .ready)
+        #expect(auto.prepare(for: nil, on: roku, provider: .plex) { _ in true } == .openingApp)
+    }
+
     @Test func rejectedRetryKeepsUnconfirmedPlaybackGuidance() {
         let player = client("Roku", host: livingRoom)
         let start = ContinuousClock.now
         var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
         attempt.record(nil, for: player, at: start)
         attempt.record(JellyfinAPI.Failure.status(404), for: player, at: start + .seconds(9))
+        #expect(attempt.hasDeliveryToConfirm)
         let unconfirmed = String(localized: "Couldn't confirm playback. Check your selected Jellyfin player before trying again.")
         #expect(attempt.failureMessage(on: .roku, sessions: [player], refreshed: true) == unconfirmed)
+    }
+
+    @Test(arguments: [false, true])
+    func revokedRokuPlaybackNeverSendsAgainButCanConfirmPriorDelivery(firstPlayWasRejected: Bool) {
+        let roku = client("Roku", host: livingRoom)
+        let playingRoku = client("Roku", host: livingRoom, playing: true)
+        let start = ContinuousClock.now
+        var attempt = JellyfinPlaybackAttempt(destination: .init(tvHost: livingRoom, selectedClient: nil))
+        func playsMovie(_ item: WatchItem) -> Bool { item.id == "movie" }
+        #expect(attempt.next(in: [roku], refreshed: true, at: start, playing: playsMovie) == .send(roku))
+        attempt.record(firstPlayWasRejected ? JellyfinAPI.Failure.status(404) : nil, for: roku, at: start)
+        #expect(attempt.hasDeliveryToConfirm == !firstPlayWasRejected)
+
+        let afterReturn = start + .seconds(10)
+        #expect(attempt.next(in: [], refreshed: true, at: afterReturn, canDispatch: false, playing: playsMovie) == .wait)
+        #expect(attempt.next(in: [roku], refreshed: true, at: afterReturn, canDispatch: false, playing: playsMovie) == .wait)
+        let result = attempt.next(in: [playingRoku], refreshed: true, at: afterReturn,
+                                  canDispatch: false, playing: playsMovie)
+        #expect(result == (firstPlayWasRejected ? .wait : .confirmed))
+    }
+
+    @Test func watchPlayChecksPermissionBeforeSubmitting() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlayResponse.self]
+        let session = URLSession(configuration: configuration)
+        let request = URLRequest(url: URL(string: "https://watch-fixture.invalid/Play")!)
+        await #expect(throws: CancellationError.self) {
+            _ = try await submitWatchPlay(request, using: session, beginDispatch: { false })
+        }
+        let (_, response) = try await submitWatchPlay(request, using: session, beginDispatch: { true })
+        #expect((response as? HTTPURLResponse)?.statusCode == 204)
+    }
+
+    private final class PlayResponse: URLProtocol, @unchecked Sendable {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
     }
 
     @Test func otherPlaybackErrorsKeepTheirOwnMessage() {
@@ -341,7 +751,7 @@ struct JellyfinDestinationTests {
         #expect(prefs["server", "account1", a.id] == nil)
     }
 
-    @Test func oldExplicitChoicesLearnTheirLocationOnlyFromTheirOwnClient() {
+    @Test func oldExplicitChoiceRequiresARepickAndCanStillBeForgotten() {
         let suite = "JellyfinTargetPreferences.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -357,15 +767,17 @@ struct JellyfinDestinationTests {
         prefs.observe([client("Other", host: livingRoom)], server: server, user: "account")
         #expect(prefs[server, "account", tv.id]?.onSelectedTV == nil)
         prefs.observe([local], server: server, user: "account")
-        #expect(prefs[server, "account", tv.id]?.onSelectedTV == true)
+        #expect(prefs[server, "account", tv.id]?.onSelectedTV == nil)
         let moved = TVDevice(name: tv.name, brand: tv.brand, host: "192.0.2.30")
         prefs.reconcileTVs(TVDeviceChanges(moves: [tv.id: moved.id]))
         prefs.observe([local], server: server, user: "account") // Old address remains listed until expiry.
         prefs.observe([], server: server, user: "account")
         let saved = prefs[server, "account", moved.id]
-        let restored = JellyfinDestination(tvHost: moved.host, selectedClient: saved?.clientID, selectedOnTV: saved?.onSelectedTV == true)
+        let restored = JellyfinDestination(tvHost: moved.host, selectedClient: saved?.clientID,
+                                           requiresVerifiedSelection: true)
         #expect(saved?.clientID == local.destinationID)
-        #expect(restored.prepare(for: nil, on: moved) { $0.id == moved.id } == .openingApp)
+        #expect(restored.needsPlayerSelection)
+        #expect(restored.prepare(for: nil, on: moved) { _ in true } == .needsSession)
         prefs[server, "account", moved.id] = nil
         prefs.save(to: defaults)
         let cleared = JellyfinTargetPreferences(defaults: defaults)

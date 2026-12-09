@@ -10,6 +10,7 @@ final class AppModel: TVDriverDelegate {
         didSet {
             if currentID != oldValue {
                 directLaunchID = nil
+                jellyfinRokuLaunchUnconfirmed = false
                 jellyfin.cancelPlayback()
                 plex.cancelPlayback()
                 plex.invalidatePlexPlayback()
@@ -89,6 +90,7 @@ final class AppModel: TVDriverDelegate {
     let discovery = Discovery()
     let jellyfin = WatchLibraryStore()
     let plex = WatchLibraryStore(provider: .plex)
+    private(set) var jellyfinRokuLaunchUnconfirmed = false
     let preferredWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
         .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
     var watchPlaybackProvider: WatchProvider? {
@@ -108,7 +110,10 @@ final class AppModel: TVDriverDelegate {
             reportedForegroundApp = nil
         }
     }
-    @ObservationIgnored private var directLaunchID: UUID?
+    @ObservationIgnored private var directLaunchID: UUID? {
+        didSet { awaitingRokuJellyfinLaunchResult = false }
+    }
+    @ObservationIgnored private var awaitingRokuJellyfinLaunchResult = false
     @ObservationIgnored private var relocateTask: Task<Void, Never>?
     @ObservationIgnored private var relocationAttempted = false
     @ObservationIgnored private var pairingFeedback = PairingFeedback()
@@ -268,6 +273,9 @@ final class AppModel: TVDriverDelegate {
     }
 
     private func activate(_ device: TVDevice, isRelocation: Bool = false) {
+        let retainsRokuLaunchWarning = isRelocation && device.brand == .roku
+            && (jellyfinRokuLaunchUnconfirmed || awaitingRokuJellyfinLaunchResult)
+            && (driver as? RokuDriver)?.device.hardwareMatches(device) == true
         if isRelocation {
             cancelPendingTypeDelete()
         } else if currentID != device.id {
@@ -280,6 +288,7 @@ final class AppModel: TVDriverDelegate {
         isRelocating = false
         relocationAttempted = false
         currentID = device.id
+        if retainsRokuLaunchWarning { jellyfinRokuLaunchUnconfirmed = true }
         #if os(iOS)
         remoteActivity.selectionChanged(to: device.id)
         #endif
@@ -706,14 +715,37 @@ final class AppModel: TVDriverDelegate {
         plex.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .plex }
     }
 
+    private static let rokuJellyfinApp = CatalogApp.all.first { $0.id == "jellyfin" }?.tvApp(for: .roku)
+
+    func openJellyfinOnRoku() {
+        guard current?.brand == .roku, let app = Self.rokuJellyfinApp else { return }
+        launch(app)
+    }
+
     /// Returns false when there's no paired TV to send it to.
     @discardableResult
     func launch(_ app: TVApp) -> Bool {
+        if let tv = current, tv.brand == .roku, app.launchID == Self.rokuJellyfinApp?.launchID {
+            jellyfin.supersedePlayback(on: tv)
+            plex.supersedePlayback(on: tv)
+            let queued = launchDirectly(app) { [weak self] accepted in
+                self?.awaitingRokuJellyfinLaunchResult = false
+                self?.jellyfinRokuLaunchUnconfirmed = !accepted
+            }
+            awaitingRokuJellyfinLaunchResult = queued
+            if !queued { jellyfinRokuLaunchUnconfirmed = true }
+            return queued
+        }
         jellyfin.cancelPlayback()
         plex.cancelPlayback()
+        return launchDirectly(app)
+    }
+
+    private func launchDirectly(_ app: TVApp, onRokuResult: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
         let id = UUID()
         directLaunchID = id
-        return launch(TVAppLaunch(app: app, isCurrent: { [weak self] in self?.directLaunchID == id }))
+        return launch(TVAppLaunch(app: app, isCurrent: { [weak self] in self?.directLaunchID == id },
+                                  onRokuResult: onRokuResult))
     }
 
     @discardableResult

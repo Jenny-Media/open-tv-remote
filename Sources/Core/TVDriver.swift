@@ -63,11 +63,14 @@ struct TVAppLaunch {
     let app: TVApp
     let isCurrent: @MainActor () -> Bool
     private let onDispatch: @MainActor () -> Void
+    private let onRokuResult: @MainActor (Bool) -> Void
 
-    init(app: TVApp, isCurrent: @escaping @MainActor () -> Bool, onDispatch: @escaping @MainActor () -> Void = {}) {
+    init(app: TVApp, isCurrent: @escaping @MainActor () -> Bool, onDispatch: @escaping @MainActor () -> Void = {},
+         onRokuResult: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.app = app
         self.isCurrent = isCurrent
         self.onDispatch = onDispatch
+        self.onRokuResult = onRokuResult
     }
 
     @MainActor
@@ -75,6 +78,11 @@ struct TVAppLaunch {
         guard isCurrent() else { return false }
         onDispatch()
         return true
+    }
+
+    @MainActor
+    func reportRokuResult(accepted: Bool) {
+        if isCurrent() { onRokuResult(accepted) }
     }
 }
 

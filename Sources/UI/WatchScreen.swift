@@ -3,6 +3,7 @@ import SwiftUI
 extension EnvironmentValues {
     @Entry var watchPath: Binding<[WatchLibraryRoute]> = .constant([])
     @Entry var watchBrowserIsActive = true
+    @Entry var watchNeedsManualRokuPlayback = false
 }
 
 extension AppModel {
@@ -126,6 +127,7 @@ struct WatchScreen: View {
     private var home: some View {
         let libraries = model.watchLibraries
         let library = libraries.first { $0.provider == provider } ?? libraries.first
+        let needsManualRokuPlayback = library?.needsManualRokuPlayback(for: model.current) == true
         return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
@@ -137,6 +139,9 @@ struct WatchScreen: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("watchBrowseProvider")
+                }
+                if let library, needsManualRokuPlayback {
+                    WatchRokuPlaybackGuidance().environment(library)
                 }
                 if let library, !library.pins.isEmpty {
                     WatchPinnedGrid().environment(library)
@@ -155,6 +160,7 @@ struct WatchScreen: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.background)
+        .environment(\.watchNeedsManualRokuPlayback, needsManualRokuPlayback)
     }
 
     private var header: some View {

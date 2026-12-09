@@ -4,23 +4,45 @@ import Foundation
 struct JellyfinDestination {
     let tvHost: String?
     let selectedClient: String?
-    var selectedOnTV = false
+    var selectedOnTV: Bool? = false
+    var requiresUnambiguousLocalSession = false
+    var selectedSessionID: String?
+    var selectedReceiver: JellyfinReceiverIdentity?
+    var requiresVerifiedSelection = false
 
     var targetsSelectedTV: Bool {
-        tvHost != nil && (selectedClient == nil || selectedOnTV)
+        tvHost != nil && (selectedClient == nil || selectedOnTV == true)
+    }
+
+    var needsPlayerSelection: Bool {
+        requiresVerifiedSelection && selectedClient != nil && selectedSessionID == nil && selectedReceiver == nil
     }
 
     func session(in sessions: [WatchPlayer]) -> WatchPlayer? {
-        if let selectedClient { return sessions.first { $0.destinationID == selectedClient } }
+        if let selectedClient {
+            let chosen = sessions.filter { $0.destinationID == selectedClient }
+            if let selectedReceiver {
+                let verified = chosen.filter { $0.jellyfinReceiver == selectedReceiver }
+                if let exact = verified.first(where: { $0.id == selectedSessionID }) { return exact }
+                return verified.count == 1 ? verified.first : nil
+            }
+            if let selectedSessionID { return chosen.first { $0.id == selectedSessionID } }
+            return !needsPlayerSelection && chosen.count == 1 ? chosen.first : nil
+        }
         guard let tvHost else { return nil }
         let local = sessions.filter { $0.isAt(tvHost) }
+        if requiresUnambiguousLocalSession { return local.count == 1 ? local.first : nil }
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
     }
 
     func shouldOpenApp(for session: WatchPlayer?) -> Bool {
-        guard let tvHost, session?.nowPlaying == nil else { return false }
+        guard !needsPlayerSelection, let tvHost, session?.nowPlaying == nil else { return false }
         if let session { return session.isAt(tvHost) }
         return targetsSelectedTV
+    }
+
+    func needsManualRokuPlayback(on brand: TVBrand?, session: WatchPlayer?) -> Bool {
+        brand == .roku && targetsSelectedTV && session == nil
     }
 
     func unavailablePlayerMessage(on brand: TVBrand?, refreshed: Bool, hasOtherPlayers: Bool,
@@ -48,12 +70,143 @@ struct JellyfinDestination {
     }
 
     /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
-    func prepare(for session: WatchPlayer?, on tv: TVDevice?, openApp: (TVDevice) -> Bool?) -> Preparation {
+    func prepare(for session: WatchPlayer?, on tv: TVDevice?, provider: WatchProvider = .jellyfin,
+                 openApp: (TVDevice) -> Bool?) -> Preparation {
+        if provider == .jellyfin && tv?.brand == .roku {
+            // The official Roku app does not register a remotely controllable session.
+            return session == nil ? .needsSession : .ready
+        }
         if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
             if opened { return .openingApp }
             if session == nil { return .couldNotOpen(tv.name, needsPairing: !tv.hasCredentials) }
         }
         return session == nil ? .needsSession : .ready
+    }
+}
+
+struct RokuPlayback {
+    let tv: TVDevice
+    private let provider: WatchProvider
+    var didDispatch = false
+    private var revoked = false
+    private var lastKnownOnTV: Bool?
+    private var supersededOnTV = false
+    private var binding: WatchSessionBinding?
+    private var observedSessionID: String?
+    private(set) var dispatchedPlayer: WatchPlayer?
+    private(set) var dispatchedLocalBinding: WatchSessionBinding?
+    private(set) var unlocatedDeliveryWasInterrupted = false
+
+    // After Open, a pending command can continue only when it is bound elsewhere.
+    var canDispatch: Bool { !revoked && (!supersededOnTV || lastKnownOnTV == false) }
+    var shouldCancelUnsent: Bool { revoked && !didDispatch }
+    var canOpenNativeApp: Bool { !supersededOnTV }
+    private var isBoundLocally: Bool { binding != nil && lastKnownOnTV == true }
+
+    init(tv: TVDevice, provider: WatchProvider = .jellyfin, lastKnownOnTV: Bool? = nil) {
+        self.tv = tv
+        self.provider = provider
+        self.lastKnownOnTV = lastKnownOnTV
+    }
+
+    mutating func bind(to session: WatchPlayer) {
+        if let binding {
+            if !binding.matches(session) { lastKnownOnTV = nil }
+        } else if let observedSessionID, observedSessionID != session.id {
+            lastKnownOnTV = nil
+        }
+        binding = WatchSessionBinding(session)
+        if let isOnTV = location(of: session) { lastKnownOnTV = isOnTV }
+        if supersededOnTV && lastKnownOnTV == true { revoked = true }
+    }
+
+    mutating func markDispatched(to player: WatchPlayer, savedLocalSelection: Bool = false) {
+        didDispatch = true
+        dispatchedPlayer = player
+        let endpointIsMissing = player.remoteEndPoint?.isEmpty != false
+        dispatchedLocalBinding = player.isAt(tv.host) || (endpointIsMissing && savedLocalSelection)
+            ? WatchSessionBinding(player, inferredEndpoint: tv.host) : nil
+        unlocatedDeliveryWasInterrupted = false
+    }
+
+    mutating func supersede(on tv: TVDevice, destination: JellyfinDestination, sessions: [WatchPlayer]) {
+        guard self.tv.id == tv.id else { return }
+        // The selected player may not have appeared in a listing yet.
+        supersededOnTV = true
+        observe(destination: destination, sessions: sessions)
+    }
+
+    mutating func observe(destination: JellyfinDestination, sessions: [WatchPlayer],
+                          trackDeliveryContinuity: Bool = false) {
+        if trackDeliveryContinuity, didDispatch, let binding,
+           !sessions.contains(where: binding.matchesObservedAddress) {
+            if isBoundLocally { revoked = true }
+            if binding.endpoint == nil { unlocatedDeliveryWasInterrupted = true }
+        }
+        if binding == nil, let candidate = destination.session(in: sessions) {
+            if let observedSessionID, observedSessionID != candidate.id || location(of: candidate) == nil {
+                lastKnownOnTV = nil
+            }
+            observedSessionID = candidate.id
+        }
+        if let binding, lastKnownOnTV == false,
+           !sessions.contains(where: binding.matchesObservedAddress) {
+            lastKnownOnTV = nil
+        }
+        if let isOnTV = observedLocation(for: destination, in: sessions) {
+            lastKnownOnTV = isOnTV
+        }
+        if supersededOnTV && targets(tv, destination: destination, sessions: sessions) {
+            revoked = true
+        }
+    }
+
+    func targets(_ tv: TVDevice, destination: JellyfinDestination, sessions: [WatchPlayer]) -> Bool {
+        guard self.tv.id == tv.id else { return false }
+        // A listing can omit the player's address while a request is preparing.
+        return observedLocation(for: destination, in: sessions)
+            ?? lastKnownOnTV ?? destination.targetsSelectedTV
+    }
+
+    private func observedLocation(for destination: JellyfinDestination, in sessions: [WatchPlayer]) -> Bool? {
+        guard let binding else { return destination.session(in: sessions).flatMap(location) }
+        let receiverRows = sessions.filter(binding.identifies)
+        if receiverRows.contains(where: { $0.isAt(tv.host) }) { return true }
+        // Plex dispatches to the machine identifier through the server.
+        if provider == .plex { return receiverRows.first.flatMap(location) }
+        return receiverRows.first(where: binding.matches).flatMap(location)
+    }
+
+    private func location(of session: WatchPlayer) -> Bool? {
+        guard session.remoteEndPoint?.isEmpty == false else { return nil }
+        return session.isAt(tv.host)
+    }
+}
+
+/// Stable picker identity can be shared by more than one live server session.
+struct WatchSessionBinding: Hashable, Sendable {
+    let sessionID: String
+    let clientID: String
+    let endpoint: String?
+
+    init(_ player: WatchPlayer, inferredEndpoint: String? = nil) {
+        sessionID = player.id
+        clientID = player.destinationID
+        endpoint = player.remoteEndPoint.flatMap { $0.isEmpty ? nil : $0 } ?? inferredEndpoint
+    }
+
+    func identifies(_ player: WatchPlayer) -> Bool {
+        sessionID == player.id && clientID == player.destinationID
+    }
+
+    func matches(_ player: WatchPlayer) -> Bool {
+        guard identifies(player) else { return false }
+        guard let endpoint, let other = player.remoteEndPoint, !other.isEmpty else { return true }
+        return WatchPlayer.address(endpoint, matches: other) || WatchPlayer.address(other, matches: endpoint)
+    }
+
+    func matchesObservedAddress(_ player: WatchPlayer) -> Bool {
+        matches(player) && (endpoint == nil || player.remoteEndPoint?.isEmpty == false)
     }
 }
 
@@ -65,13 +218,18 @@ struct JellyfinPlaybackAttempt {
 
     private enum Rejection { case awaitingDisappearance, canRetry, exhausted }
 
-    let destination: JellyfinDestination
+    var destination: JellyfinDestination
+    private let keepsSessionBinding: Bool
     private var rejections: [String: Rejection] = [:]
-    private var lastDelivery: (client: String, time: ContinuousClock.Instant)?
+    private var lastDelivery: (binding: WatchSessionBinding, time: ContinuousClock.Instant)?
     private var deliveryError: Error?
 
-    init(destination: JellyfinDestination) {
+    var hasDeliveryToConfirm: Bool { lastDelivery != nil }
+    var deliveredBinding: WatchSessionBinding? { lastDelivery?.binding }
+
+    init(destination: JellyfinDestination, keepsSessionBinding: Bool = false) {
         self.destination = destination
+        self.keepsSessionBinding = keepsSessionBinding
     }
 
     func failureMessage(on brand: TVBrand?, sessions: [WatchPlayer], refreshed: Bool,
@@ -87,7 +245,17 @@ struct JellyfinPlaybackAttempt {
     }
 
     mutating func next(in sessions: [WatchPlayer], refreshed: Bool, at now: ContinuousClock.Instant,
+                       canDispatch: Bool = true, confirmingIn observedSessions: [WatchPlayer]? = nil,
                        playing: (WatchItem) -> Bool) -> Action {
+        if keepsSessionBinding, let lastDelivery {
+            if refreshed, (observedSessions ?? sessions).contains(where: { session in
+                lastDelivery.binding.matchesObservedAddress(session) && session.nowPlaying.map(playing) == true
+            }) {
+                return .confirmed
+            }
+            // Without an original address, a later listing cannot establish a safe retry.
+            if lastDelivery.binding.endpoint == nil { return .wait }
+        }
         if !rejections.isEmpty {
             guard refreshed else { return .wait }
             // Jellyfin can reuse the same session ID when a player reconnects.
@@ -98,15 +266,17 @@ struct JellyfinPlaybackAttempt {
         }
         let candidates = sessions.filter { session in
             let rejection = rejections[session.id]
-            return (rejection == nil || rejection == .canRetry)
-                && (lastDelivery == nil || lastDelivery?.client == session.destinationID)
+            guard rejection == nil || rejection == .canRetry else { return false }
+            guard let lastDelivery else { return true }
+            return keepsSessionBinding ? lastDelivery.binding.matchesObservedAddress(session)
+                : lastDelivery.binding.clientID == session.destinationID
         }
         guard let session = destination.session(in: candidates) else { return .wait }
         if let lastDelivery {
-            if let item = session.nowPlaying, playing(item) { return .confirmed }
+            if !keepsSessionBinding, let item = session.nowPlaying, playing(item) { return .confirmed }
             if now - lastDelivery.time <= .seconds(8) { return .wait }
         }
-        return .send(session)
+        return canDispatch ? .send(session) : .wait
     }
 
     mutating func record(_ error: Error?, for session: WatchPlayer, at now: ContinuousClock.Instant) {
@@ -116,7 +286,7 @@ struct JellyfinPlaybackAttempt {
         } else {
             // A lost response can still mean the player received Play (or Shuffle).
             deliveryError = error
-            lastDelivery = (session.destinationID, now)
+            lastDelivery = (WatchSessionBinding(session), now)
         }
     }
 
@@ -135,7 +305,37 @@ struct JellyfinPlaybackAttempt {
     }
 }
 
+/// The Jellyfin session ID can change after a server upgrade. These fields identify the receiver across versions.
+struct JellyfinReceiverIdentity: Codable, Equatable {
+    let client: String
+    let deviceID: String
+    let userID: String
+
+    init?(_ player: WatchPlayer) {
+        guard let client = player.client, !client.isEmpty,
+              let deviceID = player.deviceID, !deviceID.isEmpty,
+              let userID = player.userID.flatMap(Self.accountID),
+              userID.uuidString != "00000000-0000-0000-0000-000000000000" else { return nil }
+        self.client = client
+        self.deviceID = deviceID
+        self.userID = userID.uuidString
+    }
+
+    private static func accountID(_ value: String) -> UUID? {
+        // Jellyfin sends GUIDs as 32 hexadecimal characters without hyphens.
+        guard value.utf8.count == 32 else { return UUID(uuidString: value) }
+        var digits = value[...]
+        let parts = [8, 4, 4, 4, 12].map { width in
+            let part = digits.prefix(width)
+            digits = digits.dropFirst(width)
+            return part
+        }
+        return UUID(uuidString: parts.joined(separator: "-"))
+    }
+}
+
 extension WatchPlayer {
+    var jellyfinReceiver: JellyfinReceiverIdentity? { JellyfinReceiverIdentity(self) }
     var destinationID: String { deviceID.map { "device:" + $0 } ?? "session:" + id }
 }
 
@@ -143,7 +343,10 @@ extension WatchPlayer {
 struct JellyfinTargetPreferences: Equatable {
     struct Choice: Codable, Equatable {
         let clientID: String
-        let onSelectedTV: Bool?
+        var onSelectedTV: Bool?
+        var sessionID: String?
+        var displayName: String?
+        var receiver: JellyfinReceiverIdentity?
     }
 
     private var choices: [String: [String: Choice]]
@@ -183,6 +386,11 @@ struct JellyfinTargetPreferences: Equatable {
         }
     }
 
+    func accountChoices(server: String, user: String) -> [String: Choice] {
+        let account = server + "/" + user
+        return choices.compactMapValues { $0[account] }
+    }
+
     /// Keep the destination account's explicit choice and fill in any missing choices.
     mutating func migrateAccounts(from sources: [String], to destination: String) {
         for (tvID, var accounts) in choices {
@@ -195,15 +403,27 @@ struct JellyfinTargetPreferences: Equatable {
         }
     }
 
-    mutating func observe(_ sessions: [WatchPlayer], server: String, user: String) {
+    mutating func observe(_ sessions: [WatchPlayer], server: String, user: String,
+                          excludingTVIDs: Set<String> = []) {
         let account = server + "/" + user
-        for (tvID, accounts) in choices {
-            // Only enrich an older choice. A backgrounded TV can keep reporting its pre-move address.
-            guard let choice = accounts[account], choice.onSelectedTV == nil,
-                  let at = tvID.firstIndex(of: "@"),
-                  let session = sessions.first(where: { $0.destinationID == choice.clientID }),
-                  session.isAt(String(tvID[tvID.index(after: at)...])) else { continue }
-            choices[tvID]?[account] = Choice(clientID: choice.clientID, onSelectedTV: true)
+        for (tvID, accounts) in choices where !excludingTVIDs.contains(tvID) {
+            guard var choice = accounts[account] else { continue }
+            let isJellyfin = storageKey == Self.key
+            let host = tvID.firstIndex(of: "@").map { String(tvID[tvID.index(after: $0)...]) }
+            let destination = JellyfinDestination(tvHost: host, selectedClient: choice.clientID,
+                                                 selectedSessionID: choice.sessionID, selectedReceiver: choice.receiver,
+                                                 requiresVerifiedSelection: isJellyfin)
+            guard let session = destination.session(in: sessions) else { continue }
+            if isJellyfin {
+                choice.sessionID = session.id
+                choice.receiver = choice.receiver ?? session.jellyfinReceiver
+            }
+            let learnsRokuLocation = isJellyfin && tvID.hasPrefix(TVBrand.roku.rawValue + "@")
+            if choice.onSelectedTV == nil || learnsRokuLocation,
+               let host, session.isAt(host) {
+                choice.onSelectedTV = true
+            }
+            choices[tvID]?[account] = choice
         }
     }
 

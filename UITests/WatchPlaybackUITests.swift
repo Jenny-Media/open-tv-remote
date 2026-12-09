@@ -67,6 +67,45 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(button(containing: "Northbound", inside: element("watchLibraryGrid")).isHittable)
     }
 
+    func testJellyfinRokuShowsManualPlaybackAndCanChooseAnotherPlayer() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", additionalArguments: [
+            "-demoRokuPlayer", "YES", "-jellyfin.explicitTargets.v3", "{}"
+        ])
+        let notice = element("watchRokuPlaybackNotice")
+        let openButtons = app.buttons.matching(identifier: "watchOpenJellyfinOnRoku")
+        let grid = element("watchLibraryGrid")
+        capture("roku-jellyfin-manual-playback")
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(openButtons.allElementsBoundByIndex.contains(where: \.isHittable), app.debugDescription)
+        XCTAssertFalse(button(containing: "After the Rain", inside: grid).exists)
+
+        button(containing: "Signal Fires", inside: grid).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 5))
+        XCTAssertTrue(notice.exists)
+        XCTAssertFalse(episodes.buttons["Shuffle"].exists)
+        let open = episodes.buttons["watchOpenJellyfinOnRoku"]
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        XCTAssertFalse(app.staticTexts["Opening Jellyfin on the TV…"].exists)
+
+        let alternate = episodes.descendants(matching: .any)["watchChooseAlternatePlayer"].firstMatch
+        XCTAssertTrue(alternate.isHittable)
+        alternate.tap()
+        let player = app.buttons["Living Room TV"]
+        XCTAssertTrue(player.waitForExistence(timeout: 5), app.debugDescription)
+        player.tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(episodes.buttons["Shuffle"].isHittable)
+        button(containing: "Last Light", inside: episodes).tap()
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 10))
+
+        element("watchOpenPlaybackControls").tap()
+        element("watchPlaybackPlayerPicker").tap()
+        app.buttons["Use selected TV"].firstMatch.tap()
+    }
+
     func testBookCanSelectEitherActivePlayer() throws {
         try requirePlacement("book")
         openLibrary(provider: "plex")
@@ -349,6 +388,33 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Watch"].isSelected)
     }
 
+    func testJellyfinSavedReceiverSurvivesSessionRenewal() throws {
+        try requirePlacement("compact")
+        launch(provider: "jellyfin", scenario: "jellyfinSessionRenews")
+        XCTAssertTrue(playingTitle(containing: "Low Tide").waitForExistence(timeout: 10))
+        element("watchOpenPlaybackControls").tap()
+        element("watchPlaybackPlayerPicker").tap()
+        let original = app.buttons.matching(identifier: "watchChoosePlayback-demo-jellyfin").firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 6))
+        original.tap()
+        XCTAssertTrue(original.waitForNonExistence(timeout: 6))
+        try XCTUnwrap(app.buttons.matching(identifier: "Done").allElementsBoundByIndex.first(where: \.isHittable)).tap()
+
+        let library = button(containing: "Demo Library")
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        if !library.isHittable { app.swipeUp() }
+        library.tap()
+        let grid = element("watchLibraryGrid")
+        XCTAssertTrue(grid.waitForExistence(timeout: 6))
+        button(containing: "Signal Fires", inside: grid).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 6))
+        button(containing: "Last Light", inside: episodes).tap()
+
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 10))
+        capture("saved-jellyfin-receiver-after-session-renewal")
+    }
+
     private func requirePlacement(_ placement: String) throws {
         guard ProcessInfo.processInfo.environment["OPEN_REMOTE_WATCH_EXPECTED_PLACEMENT"] == placement else {
             throw XCTSkip("This flow requires the \(placement) layout.")
@@ -368,12 +434,13 @@ final class WatchPlaybackUITests: XCTestCase {
         option.tap()
     }
 
-    private func launch(provider: String, scenario: String? = nil) {
+    private func launch(provider: String, scenario: String? = nil, additionalArguments: [String] = []) {
         app.launchArguments = [
             "-demo", "-demoWatchLibrary", "YES", "-watch.browseProvider", provider,
             "-page", "1", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
         ]
         if let scenario { app.launchArguments += ["-demoWatchScenario", scenario] }
+        app.launchArguments += additionalArguments
         app.launch()
     }
 
@@ -384,13 +451,13 @@ final class WatchPlaybackUITests: XCTestCase {
             .firstMatch
     }
 
-    private func openLibrary(provider: String, scenario: String? = nil) {
-        launch(provider: provider, scenario: scenario)
+    private func openLibrary(provider: String, scenario: String? = nil, additionalArguments: [String] = []) {
+        launch(provider: provider, scenario: scenario, additionalArguments: additionalArguments)
         let library = button(containing: "Demo Library")
         XCTAssertTrue(library.waitForExistence(timeout: 8))
         if !library.isHittable { app.swipeUp() }
         library.tap()
-        XCTAssertTrue(button(containing: "After the Rain").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("watchLibraryGrid").waitForExistence(timeout: 5))
     }
 
     private func capture(_ name: String) {

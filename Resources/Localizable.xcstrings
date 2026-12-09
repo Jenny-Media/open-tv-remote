@@ -1,6 +1,46 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ unavailable": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ nicht verfügbar"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ no está disponible"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ は利用できません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에 연결할 수 없어요"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 不可用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 目前無法使用"
+          }
+        }
+      }
+    },
     "A different TV is using this address. Replacing the saved TV removes its pairing and remote mode.": {
       "localizations": {
         "de": {
@@ -1082,6 +1122,46 @@
         }
       }
     },
+    "Choose another player": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anderen Player wählen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elegir otro reproductor"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の再生先を選ぶ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 재생 기기 선택"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择其他播放设备"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇其他播放裝置"
+          }
+        }
+      }
+    },
     "Choose or reconnect to your TV above.": {
       "localizations": {
         "de": {
@@ -1118,6 +1198,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "請在上方選擇電視或重新連線。"
+          }
+        }
+      }
+    },
+    "Choose the video in Jellyfin on your Roku.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle das Video in Jellyfin auf deinem Roku aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Elige el vídeo en Jellyfin desde tu Roku."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roku の Jellyfin で動画を選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roku에서 Jellyfin을 열고 동영상을 선택하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 Roku 的 Jellyfin 应用中选择要播放的视频。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在 Roku 的 Jellyfin App 中選擇要播放的影片。"
           }
         }
       }
@@ -2080,6 +2200,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法尋找 Jellyfin 播放裝置。請檢查伺服器連線，然後再試一次。"
+          }
+        }
+      }
+    },
+    "Couldn't confirm Jellyfin opened on %@. Check the TV or open Jellyfin there.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Es ließ sich nicht bestätigen, ob Jellyfin auf „%@“ geöffnet wurde. Schau am Fernseher nach oder öffne Jellyfin dort."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo confirmar si Jellyfin se abrió en %@. Comprueba el televisor o abre Jellyfin allí."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」で Jellyfin が開いたか確認できませんでした。テレビを確認するか、テレビで Jellyfin を開いてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 Jellyfin이 열렸는지 확인하지 못했어요. TV를 확인하거나 TV에서 Jellyfin을 열어 주세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认 Jellyfin 是否已在 %@ 上打开。请查看电视，或直接在电视上打开 Jellyfin。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認 Jellyfin 是否已在 %@ 上開啟。請查看電視，或直接在電視上開啟 Jellyfin。"
           }
         }
       }
@@ -6207,6 +6367,46 @@
         }
       }
     },
+    "Open Jellyfin on Roku": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jellyfin auf Roku öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Jellyfin en Roku"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roku で Jellyfin を開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roku에서 Jellyfin 열기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Roku 上打开 Jellyfin"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Roku 上開啟 Jellyfin"
+          }
+        }
+      }
+    },
     "Open Jellyfin on your TV, then try again.": {
       "localizations": {
         "de": {
@@ -9925,6 +10125,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "這些是電視上已安裝的 App。"
+          }
+        }
+      }
+    },
+    "The selected Jellyfin player is unavailable.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der ausgewählte Jellyfin-Player ist nicht verfügbar."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El reproductor de Jellyfin seleccionado no está disponible."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択した Jellyfin の再生先は利用できません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택한 Jellyfin 재생 기기를 사용할 수 없어요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选的 Jellyfin 播放设备不可用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選的 Jellyfin 播放裝置無法使用。"
           }
         }
       }

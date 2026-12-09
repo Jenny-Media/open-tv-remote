@@ -4,6 +4,7 @@ import Foundation
 /// An offline library for exercising the same browser and playback paths as a connected server.
 actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
+        case jellyfinSessionRenews
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
     }
@@ -17,6 +18,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     private var previousEpisode: Int?
     private var otherPlexPlayerIsPlaying = false
     private var otherEpisode = 1
+    private var jellyfinSessionRenewed = false
     private var libraryReads = 0
     private var sessionReads = 0
 
@@ -52,6 +54,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     func resume(user: String) async throws -> [WatchItem] { [episode(current ?? 1)] }
     func nextUp(user: String, series: String) async throws -> WatchItem? { episode(2) }
     func items(user: String, parent: String, search: String?) async throws -> [WatchItem] {
+        if provider == .jellyfin && scenario == .jellyfinSessionRenews { jellyfinSessionRenewed = true }
         let items = [item("show", show, type: "Series"), item("movie", "After the Rain", type: "Movie")]
         guard let search else { return items }
         return items.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -73,11 +76,12 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         }
         let isVisible = playbackVisibleAt.map { ContinuousClock.now >= $0 } ?? true
         let item = (isVisible ? current : previousEpisode).map(episode)
-        var players = [WatchPlayer(id: "demo-\(provider.rawValue)", deviceID: provider.rawValue, deviceName: "Living Room TV",
+        let id = jellyfinSessionRenewed ? "demo-jellyfin-renewed" : "demo-\(provider.rawValue)"
+        var players = [WatchPlayer(id: id, deviceID: provider.rawValue, deviceName: "Living Room TV",
                             client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
                             nowPlaying: item, playState: item.map { _ in
                                 .init(positionTicks: 42 * .ticksPerSecond, isPaused: paused)
-                            })]
+                            }, userID: provider == .jellyfin ? "66666666-1111-1111-1111-111111111111" : nil)]
         if provider == .plex && (scenario == .plexTargetChanges || scenario == .switchPlayers) {
             let otherIsPlaying = otherPlexPlayerIsPlaying || scenario == .switchPlayers
             players.append(WatchPlayer(id: "demo-plex-other", deviceID: "plex-other", deviceName: "Other Plex Player",
@@ -89,7 +93,9 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     }
 
     func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
-              deadline: ContinuousClock.Instant?) async throws -> WatchPlayReceipt {
+              deadline: ContinuousClock.Instant?, beginDispatch: WatchPlayDispatch?) async throws -> WatchPlayReceipt {
+        if let beginDispatch, !(await beginDispatch()) { throw CancellationError() }
+        try Task.checkCancellation()
         if items.first == "movie" {
             if provider == .plex && scenario == .plexTargetChanges {
                 current = nil

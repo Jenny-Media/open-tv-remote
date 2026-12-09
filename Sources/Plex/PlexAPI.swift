@@ -71,7 +71,7 @@ struct PlexAPI: WatchQueuePlaybackAPI {
                          target: String? = nil, accept: String = "application/json",
                          authenticated: Bool = true, deliveryMayBeUnknown: Bool = false,
                          deadline: ContinuousClock.Instant? = nil,
-                         isCurrent: (@MainActor @Sendable () -> Bool)? = nil) async throws -> (Data, HTTPURLResponse) {
+                         beginDispatch: WatchPlayDispatch? = nil) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
         guard let local = Self.localURL(baseURL.absoluteString),
               var parts = URLComponents(url: local, resolvingAgainstBaseURL: false) else { throw Failure.invalidResponse }
@@ -92,14 +92,21 @@ struct PlexAPI: WatchQueuePlaybackAPI {
         request.setValue(AppBranding.name, forHTTPHeaderField: "X-Plex-Product")
         request.setValue(AppBranding.name, forHTTPHeaderField: "X-Plex-Device-Name")
         request.setValue(target, forHTTPHeaderField: "X-Plex-Target-Client-Identifier")
-        // Check after the identity round trip and outside the ambiguous-delivery catch.
-        if let isCurrent, !(await isCurrent()) { throw CancellationError() }
         try Task.checkCancellation()
         if let deadline, ContinuousClock.now >= deadline { throw URLError(.timedOut) }
         let result: (Data, URLResponse)
         do {
-            if let transport { result = try await transport(request) }
-            else { result = try await Self.session.data(for: request) }
+            if let transport {
+                if let beginDispatch, !(await beginDispatch()) { throw CancellationError() }
+                try Task.checkCancellation()
+                result = try await transport(request)
+            } else if let beginDispatch {
+                result = try await submitWatchPlay(request, using: Self.session, beginDispatch: beginDispatch)
+            } else {
+                result = try await Self.session.data(for: request)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             try Task.checkCancellation()
             throw deliveryMayBeUnknown ? Failure.deliveryUnknown : Failure.unreachable
@@ -266,7 +273,7 @@ struct PlexAPI: WatchQueuePlaybackAPI {
     }
 
     func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
-              deadline: ContinuousClock.Instant? = nil) async throws -> WatchPlayReceipt {
+              deadline: ContinuousClock.Instant? = nil, beginDispatch: WatchPlayDispatch? = nil) async throws -> WatchPlayReceipt {
         guard let item = items.first, !serverID.isEmpty, let host = baseURL.host() else { throw Failure.invalidResponse }
         let path = try Self.metadataPath(item)
         let queue: Records = try await container("/playQueues", method: "POST", query: [
@@ -290,7 +297,7 @@ struct PlexAPI: WatchQueuePlaybackAPI {
                 .init(name: "containerKey", value: "/playQueues/\(queueID)?window=100&own=1"),
                 .init(name: "token", value: playbackToken),
                 .init(name: "offset", value: String((startTicks ?? 0) / 10_000)),
-            ], deadline: deadline)
+            ], deadline: deadline, beginDispatch: beginDispatch)
         } catch Failure.deliveryUnknown {
             // The player may have received Play. Check the new queue without sending again.
         }
@@ -345,12 +352,12 @@ struct PlexAPI: WatchQueuePlaybackAPI {
         case .next: ("skipNext", [])
         case .seek(let ticks): ("seekTo", [.init(name: "offset", value: String(ticks / 10_000))])
         }
-        _ = try await companion("playback/" + action, to: player, query: query, isCurrent: isCurrent)
+        _ = try await companion("playback/" + action, to: player, query: query, beginDispatch: isCurrent)
     }
 
     private func companion(_ action: String, to id: String, query: [URLQueryItem],
                            deadline: ContinuousClock.Instant? = nil,
-                           isCurrent: (@MainActor @Sendable () -> Bool)? = nil) async throws -> (Data, HTTPURLResponse) {
+                           beginDispatch: WatchPlayDispatch? = nil) async throws -> (Data, HTTPURLResponse) {
         let commandID = Self.commandIDs.withLock { value in
             value += 1
             return value
@@ -358,7 +365,8 @@ struct PlexAPI: WatchQueuePlaybackAPI {
         let isPlay = action == "playback/playMedia"
         let (data, response) = try await request("/player/\(action)", query: query + [
             .init(name: "type", value: "video"), .init(name: "commandID", value: String(commandID)),
-        ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay, deadline: deadline, isCurrent: isCurrent)
+        ], target: id, accept: "application/xml", deliveryMayBeUnknown: isPlay, deadline: deadline,
+           beginDispatch: beginDispatch)
         let status = response.statusCode
         let succeeded = (200..<300).contains(status)
         let result = CompanionXML()
