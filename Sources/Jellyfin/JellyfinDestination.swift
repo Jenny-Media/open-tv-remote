@@ -97,17 +97,21 @@ struct JellyfinDestination {
     func receiverAfterUnsentLaunch(in sessions: [WatchPlayer], original: WatchPlayer?) -> WatchPlayer? {
         guard let tvHost else { return nil }
         let controllable = sessions.filter(\.supportsRemoteControl)
-        guard let current = session(in: controllable), current.isAt(tvHost) else { return nil }
+        guard let current = session(in: controllable) else { return nil }
         if let original {
-            guard original.isAt(tvHost),
-                  WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
+            guard original.isAt(tvHost) else { return nil }
+            // The saved identity can still resolve the player after its address or session changes.
+            if selectedClient != nil, let selectedReceiver, original.jellyfinReceiver == selectedReceiver {
+                return current
+            }
+            guard WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
                 return nil
             }
         } else if selectedClient == nil {
             // A manually opened player can appear after the first listing.
             guard controllable.filter({ $0.isAt(tvHost) }).count == 1 else { return nil }
         }
-        return current
+        return current.isAt(tvHost) ? current : nil
     }
 
     func shouldOpenApp(for session: WatchPlayer?) -> Bool {

@@ -97,23 +97,32 @@ struct JellyfinDestinationTests {
                                                  launchDispatched: true, allowIdleFallback: false) == updated)
     }
 
-    @Test func unsentLaunchCanFallBackToTheOriginalLocalReceiver() throws {
+    @Test func onlyVerifiedExplicitReceiversCanChangeAddressOrSessionAfterAnUnsentLaunch() throws {
         let account = UUID().uuidString
         let original = client("Living room", host: livingRoom, device: "tv", userID: account)
-        let moved = client(original.id, host: bedroom, device: "tv", userID: account)
+        let moved = client(original.id, host: "2001:db8::10", device: "tv", userID: account)
         let replacement = client("New session", host: livingRoom, device: "tv", userID: account)
+        let duplicate = client("Another session", host: bedroom, device: "tv", userID: account)
         let otherAccount = client(original.id, host: livingRoom, device: "tv", userID: UUID().uuidString)
         let automatic = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)
+        let unverified = JellyfinDestination(tvHost: livingRoom, selectedClient: original.destinationID,
+                                             selectedOnTV: true, selectedSessionID: original.id)
         let explicit = JellyfinDestination(tvHost: livingRoom, selectedClient: original.destinationID,
                                            selectedOnTV: true, selectedSessionID: original.id,
                                            selectedReceiver: try #require(original.jellyfinReceiver))
 
-        for destination in [automatic, explicit] {
+        for destination in [automatic, unverified] {
             #expect(destination.receiverAfterUnsentLaunch(in: [original], original: original) == original)
             for other in [moved, replacement, otherAccount] {
                 #expect(destination.receiverAfterUnsentLaunch(in: [other], original: original) == nil)
             }
         }
+
+        for current in [original, moved, replacement] {
+            #expect(explicit.receiverAfterUnsentLaunch(in: [current], original: original) == current)
+        }
+        #expect(explicit.receiverAfterUnsentLaunch(in: [otherAccount], original: original) == nil)
+        #expect(explicit.receiverAfterUnsentLaunch(in: [replacement, duplicate], original: original) == nil)
     }
 
     @Test func unsentLaunchCanResolveANewlyListedReceiver() throws {
