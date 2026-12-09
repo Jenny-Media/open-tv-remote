@@ -41,6 +41,15 @@ struct JellyfinDestination {
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
     }
 
+    func boundReceiver(in sessions: [WatchPlayer], matching matches: (WatchPlayer) -> Bool) -> WatchPlayer? {
+        if selectedClient != nil {
+            guard let chosen = session(in: sessions), matches(chosen) else { return nil }
+            return chosen
+        }
+        guard let tvHost else { return nil }
+        return sessions.first { $0.isAt(tvHost) && matches($0) }
+    }
+
     func playbackAddressPolicy(for player: WatchPlayer, on brand: TVBrand?) -> JellyfinReceiverAddressPolicy {
         guard let selectedReceiver, player.jellyfinReceiver == selectedReceiver else { return .sameAddress }
         guard brand == .roku else { return .verifiedIdentity }
@@ -332,12 +341,12 @@ struct JellyfinPlaybackObservation {
         let possibleProgress = Int64(elapsedSeconds * Double(Int64.ticksPerSecond)) + reportingTolerance
         let fromRequestedStart = position - requestedStart
         guard fromRequestedStart >= -reportingTolerance, fromRequestedStart <= possibleProgress else { return false }
+        if wasPaused && player.playState?.isPaused == false,
+           abs(requestedStart - previousPosition) <= reportingTolerance { return true }
         if requestedStart < previousPosition {
             // The first report can come after a short restart has almost caught up to the old position.
             return position < previousPosition
         }
-        if wasPaused && player.playState?.isPaused == false,
-           requestedStart - previousPosition <= reportingTolerance { return true }
         // A forward resume must jump further than the old playback could have advanced.
         return position - previousPosition > possibleProgress
     }

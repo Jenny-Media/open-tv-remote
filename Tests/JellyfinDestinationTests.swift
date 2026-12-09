@@ -582,6 +582,22 @@ struct JellyfinDestinationTests {
         }
     }
 
+    @Test func playbackBindingCannotOverrideTheCurrentSavedSession() throws {
+        let account = UUID().uuidString
+        let old = client("old", host: bedroom, device: "TV", userID: account)
+        let replacement = client("replacement", host: bedroom, device: "TV", userID: account)
+        let identity = try #require(replacement.jellyfinReceiver)
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: replacement.destinationID,
+                                              selectedSessionID: replacement.id, selectedReceiver: identity)
+        let oldBinding = WatchSessionBinding(old)
+        let replacementBinding = WatchSessionBinding(replacement)
+        let both = [old, replacement]
+
+        #expect(destination.boundReceiver(in: both, matching: oldBinding.matchesObservedAddress) == nil)
+        #expect(destination.boundReceiver(in: both, matching: replacementBinding.matchesObservedAddress) == replacement)
+        #expect(destination.boundReceiver(in: [old], matching: oldBinding.matchesObservedAddress) == old)
+    }
+
     @Test func savedExternalPlayerMayChangeAddressWhileRokuIsSelected() throws {
         let account = UUID().uuidString
         let saved = client("session", host: bedroom, device: "Other TV", userID: account)
@@ -663,9 +679,13 @@ struct JellyfinDestinationTests {
                                                     dispatchedAt: dispatchedAt)
         let resumed = JellyfinPlaybackObservation(receiver: paused, requested: movie,
                                                   startTicks: 42 * .ticksPerSecond, dispatchedAt: dispatchedAt)
+        let earlierBookmark = JellyfinPlaybackObservation(receiver: paused, requested: movie,
+                                                          startTicks: 41 * .ticksPerSecond, dispatchedAt: dispatchedAt)
         let later = dispatchedAt + .seconds(2)
         let oldPosition = player(at: 43, paused: false)
 
+        #expect(earlierBookmark.observedPlayback(on: oldPosition, listedAt: later))
+        #expect(!earlierBookmark.observedPlayback(on: player(at: 42, paused: true), listedAt: later))
         #expect(!restarted.observedPlayback(on: oldPosition, listedAt: later))
         #expect(!restarted.observedPlayback(on: player(at: nil, paused: false), listedAt: later))
         #expect(restarted.observedPlayback(on: player(at: 1, paused: false), listedAt: later))

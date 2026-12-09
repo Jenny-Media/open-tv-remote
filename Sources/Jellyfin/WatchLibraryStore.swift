@@ -542,8 +542,8 @@ final class WatchLibraryStore {
         recordPlayerAddresses(fresh, server: server, at: started)
         if let confirmed = confirmedJellyfinReceiver {
             let players = locatedSessions(for: confirmed.tv)
-            let player = players.first(where: confirmed.receiver.matchesReceiver)
             let destination = destination(for: confirmed.tv)
+            let player = destination.boundReceiver(in: players, matching: confirmed.receiver.matchesReceiver)
             // Once the automatic controls follow another active player, release the old binding.
             if player == nil || (player?.nowPlaying == nil && destination.selectedClient == nil
                                  && destination.session(in: players)?.nowPlaying != nil) {
@@ -591,8 +591,8 @@ final class WatchLibraryStore {
             return
         }
         let tv = pending.tv
-        guard let player = boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv),
-                                              on: tv, matching: pending.observation.matchesRequestedPlayback) else {
+        guard let player = destination(for: tv).boundReceiver(in: locatedSessions(for: tv),
+                                                              matching: pending.observation.matchesRequestedPlayback) else {
             pendingJellyfinPlayback?.observedPlayback = false
             return
         }
@@ -604,8 +604,8 @@ final class WatchLibraryStore {
     private func activateObservedJellyfinPlayback() {
         guard let pending = pendingJellyfinPlayback, pending.delivery != .waiting, pending.observedPlayback else { return }
         let tv = pending.tv
-        guard boundJellyfinPlayer(in: locatedSessions(for: tv), destination: destination(for: tv),
-                                 on: tv, matching: pending.observation.matchesRequestedPlayback) != nil else { return }
+        guard destination(for: tv).boundReceiver(in: locatedSessions(for: tv),
+                                                 matching: pending.observation.matchesRequestedPlayback) != nil else { return }
         if let tv {
             confirmedJellyfinReceiver = (tv, pending.observation)
         }
@@ -627,25 +627,12 @@ final class WatchLibraryStore {
         }
     }
 
-    private func confirmedJellyfinPlayer(in players: [WatchPlayer], tvID: String?) -> WatchPlayer? {
-        guard let confirmed = confirmedJellyfinReceiver, confirmed.tv.id == tvID else { return nil }
-        return players.first(where: confirmed.receiver.matchesReceiver)
-    }
-
-    private func boundJellyfinPlayer(in players: [WatchPlayer], destination: JellyfinDestination, on tv: TVDevice?,
-                                      matching matches: (WatchPlayer) -> Bool) -> WatchPlayer? {
-        if destination.selectedClient != nil {
-            return destination.session(in: players.filter(matches))
-        }
-        guard let tv else { return nil }
-        return players.first { $0.isAt(tv.host) && matches($0) }
-    }
-
     private func activeConfirmedJellyfinPlayer(in players: [WatchPlayer], destination: JellyfinDestination,
                                                tvID: String?) -> WatchPlayer? {
-        guard let confirmed = confirmedJellyfinPlayer(in: players, tvID: tvID), confirmed.nowPlaying != nil,
-              destination.selectedClient == nil || destination.session(in: [confirmed]) != nil else { return nil }
-        return confirmed
+        guard let confirmed = confirmedJellyfinReceiver, confirmed.tv.id == tvID else { return nil }
+        return destination.boundReceiver(in: players) {
+            $0.nowPlaying != nil && confirmed.receiver.matchesReceiver($0)
+        }
     }
 
     func destination(for tv: TVDevice?) -> JellyfinDestination {
@@ -1323,8 +1310,8 @@ final class WatchLibraryStore {
             } else {
                 self.locatedSessions(for: tv)
             }
-            guard let current = self.boundJellyfinPlayer(in: candidates, destination: self.destination(for: tv), on: tv,
-                                                         matching: {
+            let currentDestination = self.destination(for: tv)
+            guard let current = currentDestination.boundReceiver(in: candidates, matching: {
                 binding.matchesJellyfinReceiver($0, identity: identity, addressPolicy: addressPolicy)
             }) else { return false }
             self.rokuPlayback?.bind(to: current)
