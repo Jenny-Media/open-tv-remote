@@ -1191,7 +1191,7 @@ final class WatchLibraryStore {
             }
             let command: WatchPlayCommand = shuffled ? .shuffle : .now
             let startTicks = resume ? item.resumeTicks : nil
-            if provider == .jellyfin {
+            if provider == .jellyfin, let api = api as? any WatchSessionPlaybackAPI {
                 await sendJellyfinPlay(item, command: command, startTicks: startTicks, on: tv,
                                       launch: launch, api: api, isCurrent: isCurrent)
             } else if let api = api as? any WatchQueuePlaybackAPI {
@@ -1202,7 +1202,7 @@ final class WatchLibraryStore {
     }
 
     private func sendJellyfinPlay(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,
-                                 on tv: TVDevice?, launch: Launch, api: any WatchLibraryAPI,
+                                 on tv: TVDevice?, launch: Launch, api: any WatchSessionPlaybackAPI,
                                  isCurrent: @escaping @MainActor @Sendable () -> Bool) async {
         var refreshed = await refreshSessions()
         guard !Task.isCancelled, isCurrent() else { return }
@@ -1302,27 +1302,26 @@ final class WatchLibraryStore {
             return
         }
 
-        let binding = WatchSessionBinding(receiver)
-        let identity = receiver.jellyfinReceiver
         let addressPolicy = self.destination(for: tv).playbackAddressPolicy(for: receiver, on: tv?.brand)
+        var dispatchedSessionID = receiver.id
         var observationPoll: Task<Void, Never>?
         defer {
             observationPoll?.cancel()
             if isCurrent() { pendingJellyfinPlayback = nil }
         }
-        let beginDispatch: WatchPlayDispatch = { [weak self] in
-            guard let self, isCurrent() else { return false }
+        let resolveSession: JellyfinPlaySession = { [weak self] in
+            guard let self, isCurrent() else { return nil }
             let candidates = if let tv, tv.brand == .roku {
                 self.rokuJellyfinPlayCandidates(for: tv.id)
             } else {
                 self.locatedSessions(for: tv)
             }
             let currentDestination = self.destination(for: tv)
-            guard let current = currentDestination.boundReceiver(in: candidates, matching: {
-                binding.matchesJellyfinReceiver($0, identity: identity, addressPolicy: addressPolicy)
-            }) else { return false }
+            guard let current = currentDestination.receiverForDispatch(in: candidates, originally: receiver,
+                                                                       addressPolicy: addressPolicy) else { return nil }
             self.rokuPlayback?.bind(to: current)
-            guard self.rokuPlayback?.canDispatch != false else { return false }
+            guard self.rokuPlayback?.canDispatch != false else { return nil }
+            dispatchedSessionID = current.id
             let savedLocal = destination.selectedOnTV == true && destination.selectedSessionID == current.id
             self.rokuPlayback?.markDispatched(to: current, savedLocalSelection: savedLocal)
             let observation = JellyfinPlaybackObservation(
@@ -1331,14 +1330,13 @@ final class WatchLibraryStore {
             )
             self.pendingJellyfinPlayback = PendingJellyfinPlayback(observation: observation, tv: tv)
             observationPoll = Task { await self.pollJellyfinPlaybackObservation(isCurrent: isCurrent) }
-            return true
+            return current.id
         }
         let receiverName = receiver.displayName ?? tvName
         playbackFeedbackTarget = receiverName
         playStatus = .starting(item.name, shuffled: command == .shuffle)
         do {
-            _ = try await api.play([item.id], on: receiver.id, command: command, startTicks: startTicks,
-                                   deadline: nil, beginDispatch: beginDispatch)
+            _ = try await api.play([item.id], command: command, startTicks: startTicks, resolveSession: resolveSession)
         } catch {
             guard !Task.isCancelled, isCurrent() else { return }
             switch error {
@@ -1353,7 +1351,7 @@ final class WatchLibraryStore {
                         isPaused: latest.playState?.isPaused)
                 }
                 playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: true,
-                                                                          hasOtherPlayers: sessions.contains { $0.id != receiver.id }))
+                                                                          hasOtherPlayers: sessions.contains { $0.id != dispatchedSessionID }))
             case JellyfinAPI.Failure.status(let code) where (400..<500).contains(code) && code != 408:
                 playStatus = .failed(error.localizedDescription)
             default:

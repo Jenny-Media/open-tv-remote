@@ -133,6 +133,13 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         return players
     }
 
+    func play(_ items: [String], command: WatchPlayCommand, startTicks: Int64?,
+              resolveSession: JellyfinPlaySession) async throws -> WatchPlayReceipt {
+        guard let session = await resolveSession() else { throw CancellationError() }
+        return try await play(items, on: session, command: command, startTicks: startTicks,
+                              deadline: nil, beginDispatch: nil)
+    }
+
     func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
               deadline: ContinuousClock.Instant?, beginDispatch: WatchPlayDispatch?) async throws -> WatchPlayReceipt {
         if let beginDispatch, !(await beginDispatch()) { throw CancellationError() }

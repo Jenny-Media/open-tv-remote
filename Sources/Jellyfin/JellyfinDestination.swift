@@ -62,6 +62,18 @@ struct JellyfinDestination {
         return .verifiedExternal(rokuHost: tvHost)
     }
 
+    func receiverForDispatch(in sessions: [WatchPlayer], originally receiver: WatchPlayer,
+                             addressPolicy: JellyfinReceiverAddressPolicy) -> WatchPlayer? {
+        let binding = WatchSessionBinding(receiver)
+        let identity = receiver.jellyfinReceiver
+        return boundReceiver(in: sessions) { player in
+            if binding.matchesJellyfinReceiver(player, identity: identity, addressPolicy: addressPolicy) { return true }
+            guard addressPolicy == .verifiedIdentity, let identity, selectedReceiver == identity,
+                  player.jellyfinReceiver == identity else { return false }
+            return sessions.filter { $0.jellyfinReceiver == identity }.count == 1
+        }
+    }
+
     func receiverWhileOpening(in sessions: [WatchPlayer], previousPlayers: [WatchPlayer],
                               launchDispatched: Bool, allowIdleFallback: Bool) -> WatchPlayer? {
         guard let tvHost else { return nil }
@@ -106,15 +118,14 @@ struct JellyfinDestination {
 
         guard current.isAt(tvHost) else { return nil }
         if let original {
-            guard original.isAt(tvHost),
-                  WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: original.jellyfinReceiver) else {
-                return nil
-            }
-        } else if selectedClient == nil {
-            // A manually opened player can appear after the first listing.
-            guard controllable.filter({ $0.isAt(tvHost) }).count == 1 else { return nil }
+            guard original.isAt(tvHost) else { return nil }
+            let identity = original.jellyfinReceiver
+            if WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: identity) { return current }
+            guard selectedClient == nil, let identity, current.jellyfinReceiver == identity else { return nil }
+        } else if selectedClient != nil {
+            return current
         }
-        return current
+        return controllable.filter { $0.isAt(tvHost) }.count == 1 ? current : nil
     }
 
     func shouldOpenApp(for session: WatchPlayer?) -> Bool {

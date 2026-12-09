@@ -97,7 +97,7 @@ struct JellyfinDestinationTests {
                                                  launchDispatched: true, allowIdleFallback: false) == updated)
     }
 
-    @Test func onlyVerifiedExplicitReceiversCanChangeAddressOrSessionAfterAnUnsentLaunch() throws {
+    @Test func unsentLaunchAcceptsVerifiedRenewalWithinTheSelectedPlayersScope() throws {
         let account = UUID().uuidString
         let original = client("Living room", host: livingRoom, device: "tv", userID: account)
         let moved = client(original.id, host: "2001:db8::10", device: "tv", userID: account)
@@ -111,11 +111,16 @@ struct JellyfinDestinationTests {
                                            selectedOnTV: true, selectedSessionID: original.id,
                                            selectedReceiver: try #require(original.jellyfinReceiver))
 
-        for destination in [automatic, unverified] {
-            #expect(destination.receiverAfterUnsentLaunch(in: [original], original: original) == original)
-            for other in [moved, replacement, otherAccount] {
-                #expect(destination.receiverAfterUnsentLaunch(in: [other], original: original) == nil)
-            }
+        let otherLocal = client("Another local player", host: livingRoom, device: "other", userID: account)
+        #expect(automatic.receiverAfterUnsentLaunch(in: [original], original: original) == original)
+        #expect(automatic.receiverAfterUnsentLaunch(in: [replacement], original: original) == replacement)
+        #expect(automatic.receiverAfterUnsentLaunch(in: [replacement, otherLocal], original: original) == nil)
+        #expect(automatic.receiverAfterUnsentLaunch(in: [moved], original: original) == nil)
+        #expect(automatic.receiverAfterUnsentLaunch(in: [otherAccount], original: original) == nil)
+
+        #expect(unverified.receiverAfterUnsentLaunch(in: [original], original: original) == original)
+        for other in [moved, replacement, otherAccount] {
+            #expect(unverified.receiverAfterUnsentLaunch(in: [other], original: original) == nil)
         }
 
         for current in [original, moved, replacement] {
@@ -495,6 +500,11 @@ struct JellyfinDestinationTests {
         }
         let (_, response) = try await submitWatchPlay(request, using: session, beginDispatch: { true })
         #expect((response as? HTTPURLResponse)?.statusCode == 204)
+
+        let (_, renewedResponse) = try await submitWatchPlay(using: session) {
+            URLRequest(url: URL(string: "https://watch-fixture.invalid/Sessions/renewed/Playing")!)
+        }
+        #expect((renewedResponse as? HTTPURLResponse)?.value(forHTTPHeaderField: "Fixture-Path") == "/Sessions/renewed/Playing")
     }
 
     private final class PlayResponse: URLProtocol, @unchecked Sendable {
@@ -502,7 +512,8 @@ struct JellyfinDestinationTests {
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
         override func startLoading() {
-            let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!
+            let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil,
+                                           headerFields: ["Fixture-Path": request.url!.path])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
         }
@@ -605,6 +616,21 @@ struct JellyfinDestinationTests {
         #expect(destination.boundReceiver(in: both, matching: oldBinding.matchesObservedAddress) == nil)
         #expect(destination.boundReceiver(in: both, matching: replacementBinding.matchesObservedAddress) == replacement)
         #expect(destination.boundReceiver(in: [old], matching: oldBinding.matchesObservedAddress) == old)
+    }
+
+    @Test func dispatchCanResolveOneRenewedSessionForTheVerifiedSavedPlayer() throws {
+        let account = UUID().uuidString
+        let original = client("Original", host: livingRoom, device: "TV", userID: account)
+        let renewed = client("Renewed", host: livingRoom, device: "TV", userID: account)
+        let otherAccount = client("Renewed", host: livingRoom, device: "TV", userID: UUID().uuidString)
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: original.destinationID,
+                                              selectedSessionID: renewed.id, selectedReceiver: try #require(original.jellyfinReceiver))
+        let policy = destination.playbackAddressPolicy(for: original, on: .lg)
+
+        #expect(destination.receiverForDispatch(in: [renewed], originally: original, addressPolicy: policy) == renewed)
+        #expect(destination.receiverForDispatch(in: [renewed, original], originally: original, addressPolicy: policy) == nil)
+        #expect(destination.receiverForDispatch(in: [otherAccount], originally: original, addressPolicy: policy) == nil)
+        #expect(destination.receiverForDispatch(in: [renewed], originally: original, addressPolicy: .sameAddress) == nil)
     }
 
     @Test func savedExternalPlayerMayChangeAddressWhileRokuIsSelected() throws {
