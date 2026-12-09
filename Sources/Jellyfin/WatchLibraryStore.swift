@@ -1204,37 +1204,38 @@ final class WatchLibraryStore {
     private func sendJellyfinPlay(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,
                                  on tv: TVDevice?, launch: Launch, api: any WatchSessionPlaybackAPI,
                                  isCurrent: @escaping @MainActor @Sendable () -> Bool) async {
+        let clock = ContinuousClock()
+        let launchDeadline = clock.now + .seconds(45)
+        var playDeadline = launchDeadline
         var refreshed = await refreshSessions()
         guard !Task.isCancelled, isCurrent() else { return }
-        if !refreshed {
+        if !refreshed, clock.now < launchDeadline {
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
             guard !Task.isCancelled, isCurrent() else { return }
-            refreshed = await refreshSessions()
-            guard !Task.isCancelled, isCurrent() else { return }
+            if clock.now < launchDeadline {
+                refreshed = await refreshSessions()
+                guard !Task.isCancelled, isCurrent() else { return }
+            }
         }
         let destination = destination(for: tv)
         let tvName = destination.targetsSelectedTV ? tv?.name : nil
-        var receiver = refreshed ? jellyfinPlayTarget(for: tv) : nil
+        var receiver = refreshed && clock.now < launchDeadline ? jellyfinPlayTarget(for: tv) : nil
         playbackFeedbackTarget = receiver?.displayName ?? tvName
-        if refreshed {
-            let clock = ContinuousClock()
-            let launchDeadline = clock.now + .seconds(45)
+        if refreshed, clock.now < launchDeadline {
             // A receiver may become active while the native launch waits for the TV connection.
             let playersBeforeOpening = locatedSessions(for: tv)
             var launchDispatchedAt: ContinuousClock.Instant?
             var launchPending = true
-            var receiverDeadline: ContinuousClock.Instant {
-                // A launch sent near the cutoff still needs time to settle and list the idle receiver.
-                guard let launchDispatchedAt else { return launchDeadline }
-                return max(launchDeadline, launchDispatchedAt + .seconds(12))
-            }
             switch destination.prepare(for: receiver, on: tv, openApp: { tv in
                 guard let app = Self.launchApp(for: tv.brand) else { return nil }
                 return launch(TVAppLaunch(app: app, isCurrent: {
                     isCurrent() && launchPending && clock.now < launchDeadline
                 }, onDispatch: {
+                    let dispatchedAt = clock.now
                     launchPending = false
-                    launchDispatchedAt = clock.now
+                    launchDispatchedAt = dispatchedAt
+                    // A launch sent near the cutoff still needs time to settle and list the idle receiver.
+                    playDeadline = max(launchDeadline, dispatchedAt + .seconds(12))
                 }, onUnsentFailure: {
                     launchPending = false
                 }))
@@ -1245,22 +1246,22 @@ final class WatchLibraryStore {
                 playStatus = .openingApp
                 let receiverBeforeOpening = receiver
                 receiver = nil
-                while clock.now < receiverDeadline {
+                while clock.now < playDeadline {
                     guard !Task.isCancelled, isCurrent() else { return }
                     if let launchDispatchedAt {
                         let readyAt = launchDispatchedAt + .seconds(4)
                         if clock.now < readyAt {
-                            do { try await clock.sleep(until: min(readyAt, receiverDeadline)) } catch { return }
+                            do { try await clock.sleep(until: min(readyAt, playDeadline)) } catch { return }
                             continue
                         }
                     }
                     let dispatchAtListing = launchDispatchedAt
                     refreshed = await refreshSessions()
                     guard !Task.isCancelled, isCurrent() else { return }
+                    guard clock.now < playDeadline else { break }
                     // If launch happened during the lookup, settle and fetch a post-launch listing.
                     guard dispatchAtListing == launchDispatchedAt else { continue }
-                    // A lookup begun within the post-launch window may finish after it closes.
-                    guard dispatchAtListing != nil || clock.now < launchDeadline else { break }
+                    let nextPoll = clock.now + .seconds(1.5)
                     if refreshed, let tv {
                         let currentDestination = self.destination(for: tv)
                         let players = locatedSessions(for: tv)
@@ -1269,7 +1270,8 @@ final class WatchLibraryStore {
                             in: players, previousPlayers: playersBeforeOpening,
                             launchDispatched: dispatchAtListing != nil, allowIdleFallback: allowIdleFallback
                         )
-                        if receiver == nil, !launchPending, dispatchAtListing == nil {
+                        // Use a reachable receiver on the last poll if the native launch is still queued.
+                        if receiver == nil, dispatchAtListing == nil, !launchPending || nextPoll >= launchDeadline {
                             receiver = currentDestination.receiverAfterUnsentLaunch(in: players, original: receiverBeforeOpening)
                         }
                         if receiver != nil {
@@ -1277,17 +1279,7 @@ final class WatchLibraryStore {
                             break
                         }
                     }
-                    do { try await clock.sleep(until: min(clock.now + .seconds(1.5), receiverDeadline)) } catch { return }
-                }
-                // The driver can no longer send the queued launch after its deadline.
-                if receiver == nil, launchDispatchedAt == nil, let tv {
-                    refreshed = await refreshSessions()
-                    guard !Task.isCancelled, isCurrent() else { return }
-                    if refreshed {
-                        receiver = self.destination(for: tv).receiverAfterUnsentLaunch(
-                            in: locatedSessions(for: tv), original: receiverBeforeOpening
-                        )
-                    }
+                    do { try await clock.sleep(until: min(nextPoll, playDeadline)) } catch { return }
                 }
             case .couldNotOpen(let name, let needsPairing):
                 playStatus = .failed(needsPairing
@@ -1302,6 +1294,7 @@ final class WatchLibraryStore {
             return
         }
 
+        let dispatchDeadline = playDeadline
         let addressPolicy = self.destination(for: tv).playbackAddressPolicy(for: receiver, on: tv?.brand)
         var dispatchedSessionID = receiver.id
         var observationPoll: Task<Void, Never>?
@@ -1310,7 +1303,7 @@ final class WatchLibraryStore {
             if isCurrent() { pendingJellyfinPlayback = nil }
         }
         let resolveSession: JellyfinPlaySession = { [weak self] in
-            guard let self, isCurrent() else { return nil }
+            guard let self, isCurrent(), clock.now < dispatchDeadline else { return nil }
             let candidates = if let tv, tv.brand == .roku {
                 self.rokuJellyfinPlayCandidates(for: tv.id)
             } else {
