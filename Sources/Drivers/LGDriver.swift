@@ -47,6 +47,12 @@ final class LGDriver: TVDriver {
     func pair() { open(secure: true, prompting: true) }
     func submitPairingCode(_ code: String) {}
 
+    func disconnectForBackground() {
+        let launch = pendingLaunch
+        disconnect()
+        launch?.reportUnsentFailure()
+    }
+
     func disconnect() {
         socket?.close()
         invalidatePointerChannel()

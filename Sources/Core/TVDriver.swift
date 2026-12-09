@@ -122,6 +122,8 @@ protocol TVDriver: AnyObject {
     func pair()
     func submitPairingCode(_ code: String)
     func disconnect()
+    /// Close for app suspension and report a queued launch that was never sent.
+    func disconnectForBackground()
 
     func supports(_ key: RemoteKey) -> Bool
     func send(_ key: RemoteKey)
@@ -141,6 +143,8 @@ protocol TVDriver: AnyObject {
 }
 
 extension TVDriver {
+    func disconnectForBackground() { disconnect() }
+
     func launch(_ app: TVApp) {
         launch(TVAppLaunch(app: app, isCurrent: { true }))
     }

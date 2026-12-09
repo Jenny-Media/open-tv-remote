@@ -62,6 +62,12 @@ final class AndroidTVDriver: TVDriver {
         openRemote()
     }
 
+    func disconnectForBackground() {
+        let launch = pendingLaunch
+        disconnect()
+        launch?.reportUnsentFailure()
+    }
+
     func disconnect() {
         pendingKeys = []
         pendingLaunch = nil

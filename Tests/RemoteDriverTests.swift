@@ -668,6 +668,34 @@ struct RemoteDriverTests {
         #expect(dispatches == 0)
     }
 
+    @Test(arguments: [true, false])
+    func lgReportsDroppedLaunchWhenTheAppBackgrounds(canceled: Bool) throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let device = TVDevice(name: "LG", brand: .lg, host: "192.0.2.10", token: "paired")
+        defer { model.forget(device) }
+        #expect(model.select(device))
+        let app = TVApp(name: "Jellyfin", launchID: "org.jellyfin.webos")
+        var isCurrent = true
+        var failures = 0
+        var dispatches = 0
+        #expect(model.launch(TVAppLaunch(app: app, isCurrent: { isCurrent },
+                                        onDispatch: { dispatches += 1 },
+                                        onUnsentFailure: { failures += 1 })))
+        #expect(model.state == .connecting)
+        isCurrent = !canceled
+        model.sceneDidEnterBackground()
+        #expect(failures == (canceled ? 0 : 1))
+        model.sceneDidEnterBackground()
+        #expect(failures == (canceled ? 0 : 1))
+
+        model.sceneDidBecomeActive()
+        let reconnected = try #require(LocalWebSocket.instances.last)
+        reconnected.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
+        #expect(model.state == .connected)
+        #expect(dispatches == 0)
+    }
+
     @Test func rokuChecksPlaybackDestinationAfterEarlierKeysFinish() async {
         LocalHTTP.reset()
         let driver = RokuDriver(device: TVDevice(name: "Roku", brand: .roku, host: "192.0.2.10"))

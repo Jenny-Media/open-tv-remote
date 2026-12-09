@@ -372,7 +372,7 @@ final class AppModel: TVDriverDelegate {
         #endif
         if case .pairing = state { return }
         pairingFeedback.cancel()
-        driver?.disconnect()
+        driver?.disconnectForBackground()
     }
 
     func sceneDidBecomeActive() {
