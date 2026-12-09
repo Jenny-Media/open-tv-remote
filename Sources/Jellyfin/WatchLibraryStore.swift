@@ -724,7 +724,9 @@ final class WatchLibraryStore {
 
     private func locatedSessions(forTVID tvID: String?) -> [WatchPlayer] {
         var selectable = selectableSessions(forTVID: tvID)
-        if tvID?.hasPrefix(TVBrand.roku.rawValue + "@") == true {
+        let hasExplicitSelection = server.flatMap { selectedTargets[$0.id, $0.userID, tvID] } != nil
+        if tvID?.hasPrefix(TVBrand.roku.rawValue + "@") == true, provider != .jellyfin || hasExplicitSelection {
+            // Automatic Jellyfin playback needs the address from the current listing.
             selectable = selectable.map(sessionWithKnownAddress)
         }
         guard let tvID, let move = rokuMoves[tvID] else { return selectable }
