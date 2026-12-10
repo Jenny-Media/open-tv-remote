@@ -6,6 +6,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
         case jellyfinSessionRenews, jellyfinNoPlayer, jellyfinAcceptedWithoutPlayback
         case jellyfinLostReceipt, jellyfinLostRestart, jellyfinRejectedRokuPlayer
+        case jellyfinIdleReceiverRejectsPlay, jellyfinAlternateDisappears
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
     }
@@ -20,6 +21,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     private var otherPlexPlayerIsPlaying = false
     private var otherEpisode = 1
     private var jellyfinSessionRenewed = false
+    private var jellyfinAlternateDisappeared = false
     private var libraryReads = 0
     private var sessionReads = 0
 
@@ -27,7 +29,8 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         self.provider = provider
         self.scenario = scenario
         let plexIsIdle = provider == .plex && (scenario == .plexIdle || scenario == .delayedPlayback)
-        current = plexIsIdle ? nil : 1
+        let jellyfinIsIdle = provider == .jellyfin && scenario == .jellyfinIdleReceiverRejectsPlay
+        current = plexIsIdle || jellyfinIsIdle ? nil : 1
     }
 
     private var show: String { provider == .plex ? "Northbound" : "Signal Fires" }
@@ -56,6 +59,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     func nextUp(user: String, series: String) async throws -> WatchItem? { episode(2) }
     func items(user: String, parent: String, search: String?) async throws -> [WatchItem] {
         if provider == .jellyfin && scenario == .jellyfinSessionRenews { jellyfinSessionRenewed = true }
+        if provider == .jellyfin && scenario == .jellyfinAlternateDisappears { jellyfinAlternateDisappeared = true }
         let items = [item("show", show, type: "Series"), item("movie", "After the Rain", type: "Movie")]
         guard let search else { return items }
         return items.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -90,6 +94,11 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
                                        client: provider.name, remoteEndPoint: "192.168.1.31", remoteControl: true,
                                        nowPlaying: episode(1), playState: nil, userID: players[0].userID))
         }
+        if provider == .jellyfin, scenario == .jellyfinAlternateDisappears, !jellyfinAlternateDisappeared {
+            players.append(WatchPlayer(id: "demo-jellyfin-bedroom", deviceID: "bedroom", deviceName: "Bedroom TV",
+                                       client: provider.name, remoteEndPoint: "192.168.1.31", remoteControl: true,
+                                       nowPlaying: episode(1), playState: nil, userID: players[0].userID))
+        }
         if provider == .plex && (scenario == .plexTargetChanges || scenario == .switchPlayers) {
             let otherIsPlaying = otherPlexPlayerIsPlaying || scenario == .switchPlayers
             players.append(WatchPlayer(id: "demo-plex-other", deviceID: "plex-other", deviceName: "Other Plex Player",
@@ -106,6 +115,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         try Task.checkCancellation()
         if scenario == .jellyfinAcceptedWithoutPlayback { return .sent }
         if scenario == .jellyfinLostRestart { throw JellyfinAPI.Failure.unreachable }
+        if scenario == .jellyfinIdleReceiverRejectsPlay { throw JellyfinAPI.Failure.status(404) }
         if scenario == .jellyfinRejectedRokuPlayer, session == "demo-jellyfin" {
             throw JellyfinAPI.Failure.status(404)
         }

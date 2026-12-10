@@ -784,6 +784,13 @@ final class WatchLibraryStore {
 
     enum JellyfinPlaybackGuidance: Equatable { case openOnTV, manualRoku, choosePlayer }
 
+    func canOpenJellyfinOnTV(_ tv: TVDevice?) -> Bool {
+        guard provider == .jellyfin, let tv, tv.hasCredentials, destination(for: tv).targetsSelectedTV else {
+            return false
+        }
+        return CatalogApp.jellyfin?.tvApp(for: tv.brand) != nil
+    }
+
     func jellyfinPlaybackGuidance(for tv: TVDevice?) -> JellyfinPlaybackGuidance? {
         guard provider == .jellyfin, hasSessionListing else { return nil }
         let destination = destination(for: tv)
@@ -791,10 +798,7 @@ final class WatchLibraryStore {
             return nil
         }
         if needsManualRokuPlayback(for: tv) { return .manualRoku }
-        if destination.targetsSelectedTV, let tv, tv.hasCredentials, CatalogApp.jellyfin?.tvApp(for: tv.brand) != nil {
-            return .openOnTV
-        }
-        return .choosePlayer
+        return canOpenJellyfinOnTV(tv) ? .openOnTV : .choosePlayer
     }
 
     private func isDepartedRokuSession(_ player: WatchPlayer, forTVID tvID: String?) -> Bool {

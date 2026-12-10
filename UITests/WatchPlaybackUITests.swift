@@ -199,6 +199,63 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 5))
     }
 
+    func testOpenJellyfinRemainsAvailableWhenAnIdlePlayerRejectsPlay() throws {
+        try requirePlacement("compact")
+        openLibrary(provider: "jellyfin", scenario: "jellyfinIdleReceiverRejectsPlay")
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 5))
+        let open = episodes.buttons["watchOpenJellyfinOnTV"]
+        XCTAssertTrue(open.isHittable)
+        button(containing: "Last Light", inside: episodes).tap()
+        XCTAssertTrue(app.buttons["Dismiss Jellyfin message"].waitForExistence(timeout: 5))
+        XCTAssertTrue(open.isHittable)
+    }
+
+    func testUnavailableJellyfinTargetOffersAnotherListedPlayer() throws {
+        try requirePlacement("compact")
+        launch(provider: "jellyfin", scenario: "jellyfinAlternateDisappears")
+        element("watchOpenPlaybackControls").tap()
+        element("watchPlaybackPlayerPicker").tap()
+        let bedroom = app.buttons["watchChoosePlayback-demo-jellyfin-bedroom"]
+        XCTAssertTrue(bedroom.waitForExistence(timeout: 5))
+        bedroom.tap()
+        XCTAssertTrue(app.navigationBars["Now Playing"].waitForNonExistence(timeout: 5))
+        app.buttons["Done"].tap()
+
+        let library = button(containing: "Demo Library")
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        if !library.isHittable { app.swipeUp() }
+        library.tap()
+        XCTAssertTrue(element("watchLibraryGrid").waitForExistence(timeout: 5))
+        let message = app.staticTexts["The selected Jellyfin player is unavailable."]
+        XCTAssertTrue(message.waitForExistence(timeout: 8))
+        XCTAssertTrue(element("watchChooseAlternatePlayer").isHittable)
+        capture("jellyfin-alternate-player-available")
+    }
+
+    func testBrowsingPlexDoesNotChangeDefaultJellyfinControlsAfterRelaunch() throws {
+        try requirePlacement("compact")
+        app.launchArguments = [
+            "-demo", "-demoWatchLibrary", "YES", "-demoWatchScenario", "plexIdle",
+            "-watch.controlProvider.v1", "", "-page", "1", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+        ]
+        app.launch()
+        let browse = element("watchBrowseProvider")
+        XCTAssertTrue(browse.waitForExistence(timeout: 5))
+        let plexTab = browse.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Plex")).firstMatch
+        XCTAssertTrue(plexTab.waitForExistence(timeout: 5))
+        plexTab.tap()
+        let jellyfinPlayback = playingTitle(containing: "Signal Fires")
+        XCTAssertTrue(jellyfinPlayback.waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(plexTab.waitForExistence(timeout: 5))
+        XCTAssertTrue(plexTab.isSelected)
+        XCTAssertTrue(jellyfinPlayback.waitForExistence(timeout: 8))
+        capture("jellyfin-controls-while-browsing-plex-after-relaunch")
+    }
+
     private func openJellyfinEpisodeListWithPlexControls() throws {
         element("watchOpenPlaybackControls").tap()
         choosePlayer("demo-plex", label: "Plex · Living Room TV")

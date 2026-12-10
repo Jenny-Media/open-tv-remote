@@ -357,6 +357,7 @@ struct WatchLibraryPage: View {
 
 private struct LibraryGallery: View {
     @Environment(WatchLibraryStore.self) private var library
+    @Environment(AppModel.self) private var model
     @Environment(\.watchPath) private var path
     @Environment(\.watchBrowserIsActive) private var browserIsActive
     @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
@@ -380,8 +381,8 @@ private struct LibraryGallery: View {
     var body: some View {
         let request = LoadRequest(search: query.trimmingCharacters(in: .whitespacesAndNewlines), retryCount: retryCount)
         ScrollView {
-            if let playbackGuidance {
-                WatchJellyfinPlaybackGuidance(guidance: playbackGuidance)
+            if playbackGuidance != nil || library.canOpenJellyfinOnTV(model.current) {
+                WatchJellyfinPlaybackActions(guidance: playbackGuidance)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
@@ -552,10 +553,8 @@ private struct SeriesView: View {
     var body: some View {
         List {
             Section {
-                Group {
-                    if let playbackGuidance {
-                        WatchJellyfinPlaybackGuidance(guidance: playbackGuidance)
-                    } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    if playbackGuidance == nil {
                         HStack(spacing: 10) {
                             bigButton(String(localized: "Next episode"), systemImage: "play.fill", filled: true) {
                                 library.playNext(in: series, on: model.current, launch: model.launch)
@@ -565,6 +564,7 @@ private struct SeriesView: View {
                             }
                         }
                     }
+                    WatchJellyfinPlaybackActions(guidance: playbackGuidance)
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
@@ -886,34 +886,57 @@ private struct WatchPlayingTitle: View {
     }
 }
 
-struct WatchJellyfinPlaybackGuidance: View {
+struct WatchJellyfinPlaybackActions: View {
     @Environment(AppModel.self) private var model
     @Environment(WatchLibraryStore.self) private var library
-    let guidance: WatchLibraryStore.JellyfinPlaybackGuidance
+    let guidance: WatchLibraryStore.JellyfinPlaybackGuidance?
     @State private var openFailed = false
 
-    private var message: LocalizedStringKey {
+    private func message(hasAlternatives: Bool) -> LocalizedStringKey? {
         switch guidance {
+        case nil: nil
         case .manualRoku: "Choose the video in Jellyfin on your Roku."
         case .openOnTV: "Open Jellyfin on your TV, then choose a video here."
-        case .choosePlayer: "No Jellyfin player is available. Open Jellyfin on the device you want to use and make sure you're signed in."
+        case .choosePlayer:
+            if !hasAlternatives {
+                "No Jellyfin player is available. Open Jellyfin on the device you want to use and make sure you're signed in."
+            } else if library.destination(for: model.current).selectedClient != nil {
+                "The selected Jellyfin player is unavailable."
+            } else {
+                nil
+            }
         }
     }
 
     private var openTitle: LocalizedStringKey {
-        guidance == .manualRoku ? "Open Jellyfin on Roku" : "Open Jellyfin on TV"
+        model.current?.brand == .roku ? "Open Jellyfin on Roku" : "Open Jellyfin on TV"
     }
 
     var body: some View {
-        let players = library.jellyfinAlternatePlayers(for: model.current)
-        VStack(alignment: .leading, spacing: 6) {
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(Theme.label)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(guidance == .manualRoku ? "watchRokuPlaybackNotice" : "watchJellyfinPlaybackNotice")
+        let canOpen = library.canOpenJellyfinOnTV(model.current)
+        if guidance != nil || canOpen {
+            actions(canOpen: canOpen)
+                .padding(guidance == nil ? 0 : 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    if guidance != nil { KeySurface(shape: RoundedRectangle(cornerRadius: 14)) }
+                }
+                .onChange(of: model.currentID) { openFailed = false }
+        }
+    }
 
-            if guidance != .choosePlayer {
+    private func actions(canOpen: Bool) -> some View {
+        let players = guidance == nil ? [] : library.jellyfinAlternatePlayers(for: model.current)
+        return VStack(alignment: .leading, spacing: 6) {
+            if let message = message(hasAlternatives: !players.isEmpty) {
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.label)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(guidance == .manualRoku ? "watchRokuPlaybackNotice" : "watchJellyfinPlaybackNotice")
+            }
+
+            if canOpen {
                 Button {
                     openFailed = !model.openJellyfinOnTV()
                 } label: {
@@ -923,15 +946,15 @@ struct WatchJellyfinPlaybackGuidance: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.accent)
-                .accessibilityIdentifier(guidance == .manualRoku ? "watchOpenJellyfinOnRoku" : "watchOpenJellyfinOnTV")
+                .accessibilityIdentifier(model.current?.brand == .roku ? "watchOpenJellyfinOnRoku" : "watchOpenJellyfinOnTV")
             }
 
             if let tv = model.current {
-                if guidance == .manualRoku && model.jellyfinRokuLaunchUnconfirmed {
+                if canOpen && tv.brand == .roku && model.jellyfinRokuLaunchUnconfirmed {
                     Text("Couldn't confirm Jellyfin opened on \(tv.name). Check the TV or open Jellyfin there.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
-                } else if openFailed {
+                } else if canOpen && openFailed {
                     Text("Couldn't open Jellyfin on \(tv.name). Connect to the TV or open Jellyfin directly.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
@@ -956,10 +979,6 @@ struct WatchJellyfinPlaybackGuidance: View {
                 .accessibilityIdentifier("watchChooseAlternatePlayer")
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(KeySurface(shape: RoundedRectangle(cornerRadius: 14)))
-        .onChange(of: model.currentID) { openFailed = false }
     }
 }
 

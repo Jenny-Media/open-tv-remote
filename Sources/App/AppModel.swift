@@ -92,8 +92,6 @@ final class AppModel: TVDriverDelegate {
     let plex = WatchLibraryStore(provider: .plex)
     private(set) var jellyfinRokuLaunchUnconfirmed = false
     private nonisolated static let watchControlPreferenceKey = "watch.controlProvider.v1"
-    private let defaultWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
-        .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
     var watchPlaybackProvider = UserDefaults.standard.string(forKey: AppModel.watchControlPreferenceKey)
         .flatMap(WatchProvider.init(rawValue:)) {
         didSet {
@@ -109,7 +107,7 @@ final class AppModel: TVDriverDelegate {
 
     var watchPlaybackLibrary: WatchLibraryStore? {
         let libraries = watchLibraries
-        let provider = watchPlaybackProvider ?? defaultWatchPlaybackProvider
+        let provider = watchPlaybackProvider ?? .jellyfin
         return libraries.first { $0.provider == provider } ?? libraries.first
     }
 

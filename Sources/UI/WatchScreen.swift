@@ -8,9 +8,6 @@ extension EnvironmentValues {
 
 extension AppModel {
     func selectWatchControls(_ library: WatchLibraryStore) {
-        if watchPlaybackLibrary !== library {
-            for other in watchLibraries { other.cancelPlayback() }
-        }
         watchPlaybackProvider = library.provider
     }
 
@@ -135,8 +132,8 @@ struct WatchScreen: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("watchBrowseProvider")
                 }
-                if let library, let playbackGuidance {
-                    WatchJellyfinPlaybackGuidance(guidance: playbackGuidance).environment(library)
+                if let library {
+                    WatchJellyfinPlaybackActions(guidance: playbackGuidance).environment(library)
                 }
                 if let library, !library.pins.isEmpty {
                     WatchPinnedGrid().environment(library)
