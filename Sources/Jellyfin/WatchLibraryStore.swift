@@ -1270,8 +1270,9 @@ final class WatchLibraryStore {
                             in: players, previousPlayers: playersBeforeOpening,
                             launchDispatched: dispatchAtListing != nil, allowIdleFallback: allowIdleFallback
                         )
-                        // Use a reachable receiver on the last poll if the native launch is still queued.
-                        if receiver == nil, dispatchAtListing == nil, !launchPending || nextPoll >= launchDeadline {
+                        // Keep the current eligible listing if another lookup could outlast the launch deadline.
+                        let hasTimeForNextLookup = nextPoll + .seconds(JellyfinAPI.requestTimeout) < launchDeadline
+                        if receiver == nil, dispatchAtListing == nil, !launchPending || !hasTimeForNextLookup {
                             receiver = currentDestination.receiverAfterUnsentLaunch(in: players, original: receiverBeforeOpening)
                         }
                         if receiver != nil {

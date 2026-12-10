@@ -95,9 +95,11 @@ struct JellyfinAPI: WatchSessionPlaybackAPI {
         }
     }
 
+    static let requestTimeout: TimeInterval = 8
+
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForRequest = requestTimeout
         config.waitsForConnectivity = false
         return URLSession(configuration: config, delegate: LocalTrustDelegate(), delegateQueue: nil)
     }()
