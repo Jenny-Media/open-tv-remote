@@ -155,7 +155,7 @@ final class WatchLibraryStore {
     private(set) var homeError: String?
     private(set) var resumeError: String?
     private(set) var credentialRevision = 0
-    @ObservationIgnored var onPlaybackRequest: (() -> Void)?
+    @ObservationIgnored var onPlaybackRequest: ((TVDevice?) -> WaitForJellyfinOpen?)?
 
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var pending: URL?
@@ -1002,14 +1002,14 @@ final class WatchLibraryStore {
 
     /// Sends Play to the selected player. Plex may open its app first.
     func play(_ item: WatchItem, resume: Bool, on tv: TVDevice?, launch: @escaping Launch) {
-        onPlaybackRequest?()
-        perform(item, resume: resume, on: tv, launch: launch)
+        let waitForOpen = preparePlaybackRequest(on: tv)
+        perform(item, resume: resume, on: tv, launch: launch, waitForOpen: waitForOpen)
     }
 
     /// Plays the next unwatched episode of a series, resuming it if it was started.
     func playNext(in series: WatchItem, on tv: TVDevice?, launch: @escaping Launch) {
         guard let api, let user = server?.userID else { return }
-        onPlaybackRequest?()
+        let waitForOpen = preparePlaybackRequest(on: tv)
         cancelPlayback()
         prepareRokuPlayback(on: tv)
         attempt = Task {
@@ -1033,20 +1033,25 @@ final class WatchLibraryStore {
                     return
                 }
                 // Everything watched (or never started): start from the first episode.
-                perform(series, on: tv, launch: launch, continuingNextEpisode: true)
+                perform(series, on: tv, launch: launch, waitForOpen: waitForOpen, continuingNextEpisode: true)
                 return
             }
-            perform(next, resume: true, on: tv, launch: launch, continuingNextEpisode: true)
+            perform(next, resume: true, on: tv, launch: launch, waitForOpen: waitForOpen, continuingNextEpisode: true)
         }
     }
 
     func shuffle(_ series: WatchItem, on tv: TVDevice?, launch: @escaping Launch) {
-        onPlaybackRequest?()
-        perform(series, on: tv, launch: launch, shuffled: true)
+        let waitForOpen = preparePlaybackRequest(on: tv)
+        perform(series, on: tv, launch: launch, waitForOpen: waitForOpen, shuffled: true)
+    }
+
+    private func preparePlaybackRequest(on tv: TVDevice?) -> WaitForJellyfinOpen? {
+        let localTV = provider == .jellyfin && destination(for: tv).targetsSelectedTV ? tv : nil
+        return onPlaybackRequest?(localTV)
     }
 
     private func perform(_ item: WatchItem, resume: Bool = false, on tv: TVDevice?, launch: @escaping Launch,
-                         shuffled: Bool = false, continuingNextEpisode: Bool = false) {
+                         waitForOpen: WaitForJellyfinOpen?, shuffled: Bool = false, continuingNextEpisode: Bool = false) {
         guard let api else { return }
         if !continuingNextEpisode {
             cancelPlayback()
@@ -1066,6 +1071,16 @@ final class WatchLibraryStore {
             let command: WatchPlayCommand = shuffled ? .shuffle : .now
             let startTicks = resume ? item.resumeTicks : nil
             if provider == .jellyfin, let api = api as? any WatchSessionPlaybackAPI {
+                if let waitForOpen, let tv {
+                    playbackFeedbackTarget = tv.name
+                    playStatus = .openingApp
+                    let opened = await waitForOpen()
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    guard opened else {
+                        playStatus = .failed(String(localized: "Couldn't open Jellyfin on \(tv.name). Connect to the TV or open Jellyfin directly."))
+                        return
+                    }
+                }
                 await sendJellyfinPlay(item, command: command, startTicks: startTicks, on: tv,
                                       api: api, isCurrent: isCurrent)
             } else if let api = api as? any WatchQueuePlaybackAPI {

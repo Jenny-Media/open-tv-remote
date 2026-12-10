@@ -415,6 +415,30 @@ struct RemoteDriverTests {
         #expect(model.typed.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func jellyfinPlayWaitsForTheExplicitLGOpen(superseded: Bool) async throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let tv = TVDevice(name: "LG TV", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(tv) }
+        #expect(model.select(tv))
+        let socket = try #require(LocalWebSocket.instances.first)
+        #expect(model.state == .connecting)
+        #expect(model.openJellyfinOnTV())
+        let waitForOpen = try #require(model.jellyfin.onPlaybackRequest?(tv))
+        let pendingPlay = Task { await waitForOpen() }
+        #expect(socket.sent.allSatisfy { !$0.contains("system.launcher/launch") })
+
+        if superseded {
+            #expect(model.launch(TVApp(name: "Plex", launchID: "cdp-30")))
+        }
+        socket.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
+        #expect(await pendingPlay.value == !superseded)
+        let launches = socket.sent.filter { $0.contains("system.launcher") }
+        #expect(launches.count == 1)
+        #expect(launches.first?.contains(superseded ? "cdp-30" : "org.jellyfin.webos") == true)
+    }
+
     @Test func quickKeyboardOnIdleSamsungReconnectsAndWaitsForExplicitRetry() throws {
         LocalWebSocket.instances = []
         let model = AppModel()
