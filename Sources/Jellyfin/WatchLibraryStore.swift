@@ -1261,19 +1261,35 @@ final class WatchLibraryStore {
                     guard clock.now < playDeadline else { break }
                     // If launch happened during the lookup, settle and fetch a post-launch listing.
                     guard dispatchAtListing == launchDispatchedAt else { continue }
-                    let nextPoll = clock.now + .seconds(1.5)
+                    let now = clock.now
+                    let nextPoll = now + .seconds(1.5)
+                    let nextLookupTimeout = nextPoll + .seconds(JellyfinAPI.requestTimeout)
                     if refreshed, let tv {
                         let currentDestination = self.destination(for: tv)
                         let players = locatedSessions(for: tv)
-                        let allowIdleFallback = launchDispatchedAt.map { clock.now >= $0 + .seconds(8) } ?? false
+                        let idleFallbackAt = dispatchAtListing.map { $0 + .seconds(8) }
                         receiver = currentDestination.receiverWhileOpening(
                             in: players, previousPlayers: playersBeforeOpening,
-                            launchDispatched: dispatchAtListing != nil, allowIdleFallback: allowIdleFallback
+                            launchDispatched: dispatchAtListing != nil,
+                            allowIdleFallback: idleFallbackAt.map { now >= $0 } ?? false
                         )
                         // Keep the current eligible listing if another lookup could outlast the launch deadline.
-                        let hasTimeForNextLookup = nextPoll + .seconds(JellyfinAPI.requestTimeout) < launchDeadline
-                        if receiver == nil, dispatchAtListing == nil, !launchPending || !hasTimeForNextLookup {
+                        if receiver == nil, dispatchAtListing == nil, !launchPending || nextLookupTimeout >= launchDeadline {
                             receiver = currentDestination.receiverAfterUnsentLaunch(in: players, original: receiverBeforeOpening)
+                        }
+                        if receiver == nil, let idleFallbackAt, now < idleFallbackAt, nextLookupTimeout >= playDeadline,
+                           let idle = currentDestination.receiverWhileOpening(
+                               in: players, previousPlayers: playersBeforeOpening,
+                               launchDispatched: true, allowIdleFallback: true
+                           ) {
+                            // Keep this post-launch listing through the settle period if another lookup could time out.
+                            do { try await clock.sleep(until: idleFallbackAt) } catch { return }
+                            guard !Task.isCancelled, isCurrent() else { return }
+                            guard clock.now < playDeadline else { break }
+                            let policy = currentDestination.playbackAddressPolicy(for: idle, on: tv.brand)
+                            receiver = self.destination(for: tv).receiverForDispatch(
+                                in: locatedSessions(for: tv), originally: idle, addressPolicy: policy
+                            )
                         }
                         if receiver != nil {
                             launchPending = false
