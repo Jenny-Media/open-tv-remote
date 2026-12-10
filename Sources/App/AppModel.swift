@@ -11,7 +11,6 @@ final class AppModel: TVDriverDelegate {
             if currentID != oldValue {
                 directLaunchID = nil
                 jellyfinRokuLaunchUnconfirmed = false
-                retainedWatchPlaybackProvider = nil
                 jellyfin.cancelPlayback()
                 plex.cancelPlayback()
                 plex.invalidatePlexPlayback()
@@ -92,13 +91,17 @@ final class AppModel: TVDriverDelegate {
     let jellyfin = WatchLibraryStore()
     let plex = WatchLibraryStore(provider: .plex)
     private(set) var jellyfinRokuLaunchUnconfirmed = false
-    let preferredWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
+    private nonisolated static let watchControlPreferenceKey = "watch.controlProvider.v1"
+    private let defaultWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
         .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
-    private var retainedWatchPlaybackProvider: WatchProvider?
-    var watchPlaybackProvider: WatchProvider? {
+    var watchPlaybackProvider = UserDefaults.standard.string(forKey: AppModel.watchControlPreferenceKey)
+        .flatMap(WatchProvider.init(rawValue:)) {
         didSet {
-            retainedWatchPlaybackProvider = nil
-            if watchPlaybackProvider != oldValue { plex.invalidatePlexPlayback() }
+            guard watchPlaybackProvider != oldValue else { return }
+            if !DemoMode.isEnabled {
+                UserDefaults.standard.set(watchPlaybackProvider?.rawValue, forKey: Self.watchControlPreferenceKey)
+            }
+            plex.invalidatePlexPlayback()
         }
     }
 
@@ -106,14 +109,8 @@ final class AppModel: TVDriverDelegate {
 
     var watchPlaybackLibrary: WatchLibraryStore? {
         let libraries = watchLibraries
-        if let selected = libraries.first(where: { $0.provider == watchPlaybackProvider }) { return selected }
-        if let retained = libraries.first(where: { $0.provider == retainedWatchPlaybackProvider }),
-           retained.hasActivePlayback(for: current) { return retained }
-        let playing = libraries.filter { $0.hasActivePlayback(for: current) }
-        return playing.first { $0.provider == preferredWatchPlaybackProvider }
-            ?? playing.first
-            ?? libraries.first { $0.provider == preferredWatchPlaybackProvider }
-            ?? libraries.first
+        let provider = watchPlaybackProvider ?? defaultWatchPlaybackProvider
+        return libraries.first { $0.provider == provider } ?? libraries.first
     }
 
     private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
@@ -372,7 +369,7 @@ final class AppModel: TVDriverDelegate {
         #endif
         if case .pairing = state { return }
         pairingFeedback.cancel()
-        driver?.disconnectForBackground()
+        driver?.disconnect()
     }
 
     func sceneDidBecomeActive() {
@@ -721,42 +718,21 @@ final class AppModel: TVDriverDelegate {
 
     private func configureWatchPlayback() {
         jellyfin.onPlaybackRequest = { [weak self] in
-            guard let self else { return }
-            if watchPlaybackProvider == nil, let library = watchPlaybackLibrary,
-               library.hasActivePlayback(for: current) {
-                retainedWatchPlaybackProvider = library.provider
-            }
-            directLaunchID = nil
-            plex.cancelPlayback()
+            self?.directLaunchID = nil
+            self?.plex.cancelPlayback()
         }
         plex.onPlaybackRequest = { [weak self] in
             self?.directLaunchID = nil
             self?.jellyfin.cancelPlayback()
         }
-        jellyfin.onPlaybackTargetActivated = { [weak self] in self?.watchPlaybackProvider = .jellyfin }
-        plex.onPlaybackTargetActivated = { [weak self] in self?.watchPlaybackProvider = .plex }
-        jellyfin.onPlaybackStateChanged = { [weak self] in
-            guard let self else { return }
-            releaseInactiveWatchPlayback(jellyfin)
-        }
-        plex.onPlaybackStateChanged = { [weak self] in
-            guard let self else { return }
-            releaseInactiveWatchPlayback(plex)
-        }
     }
 
-    private func releaseInactiveWatchPlayback(_ library: WatchLibraryStore) {
-        guard retainedWatchPlaybackProvider == library.provider else { return }
-        if !library.isReady || !library.hasActivePlayback(for: current) {
-            retainedWatchPlaybackProvider = nil
-        }
-    }
+    private static let rokuJellyfinApp = CatalogApp.jellyfin?.tvApp(for: .roku)
 
-    private static let rokuJellyfinApp = CatalogApp.all.first { $0.id == "jellyfin" }?.tvApp(for: .roku)
-
-    func openJellyfinOnRoku() {
-        guard current?.brand == .roku, let app = Self.rokuJellyfinApp else { return }
-        launch(app)
+    @discardableResult
+    func openJellyfinOnTV() -> Bool {
+        guard let tv = current, let app = CatalogApp.jellyfin?.tvApp(for: tv.brand) else { return false }
+        return launch(app)
     }
 
     /// Returns false when there's no paired TV to send it to.

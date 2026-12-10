@@ -46,7 +46,7 @@ struct RemoteDriverTests {
         let jellyfinCancellations = model.jellyfin.playbackCancellations
         let plexCancellations = model.plex.playbackCancellations
 
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
         LocalHTTP.complete("/launch/592369", status: 404)
         await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
@@ -127,7 +127,7 @@ struct RemoteDriverTests {
         model.select(saved)
         await waitUntil { model.state == .connected }
         model.discovery.completedResults = [found]
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
         LocalHTTP.complete("/launch/592369", status: nil)
         await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
@@ -135,7 +135,7 @@ struct RemoteDriverTests {
         #expect(model.jellyfinRokuLaunchUnconfirmed)
         #expect(LocalHTTP.started == ["/launch/592369"])
 
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         #expect(model.jellyfinRokuLaunchUnconfirmed)
         await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
         LocalHTTP.complete("/launch/592369", status: 200)
@@ -153,12 +153,12 @@ struct RemoteDriverTests {
         model.select(tv)
         await waitUntil { model.state == .connected }
         let path = "/launch/592369"
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions[path] != nil }
         LocalHTTP.complete(path, status: 404)
         await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
 
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions[path] != nil }
         #expect(model.launch(TVApp(name: "Netflix", launchID: "12")))
         LocalHTTP.complete(path, status: 200)
@@ -184,7 +184,7 @@ struct RemoteDriverTests {
         model.select(saved)
         await waitUntil { model.state == .connected }
         let path = "/launch/592369"
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions[path] != nil }
         #expect(!model.jellyfinRokuLaunchUnconfirmed)
 
@@ -633,67 +633,6 @@ struct RemoteDriverTests {
         let launches = control.sent.compactMap(JSON.parse).filter { $0["uri"] as? String == "ssap://system.launcher/launch" }
         #expect(launches.count == (canceled ? 0 : 1))
         #expect(dispatches == launches.count)
-    }
-
-    @Test(arguments: [true, false])
-    func lgReportsQueuedLaunchFailureOnlyAfterConnectionAttemptsEnd(canceled: Bool) throws {
-        LocalWebSocket.instances = []
-        LocalWebSocket.delayedOpenPaths = ["", "/"]
-        let driver = LGDriver(device: TVDevice(name: "LG", brand: .lg, host: "192.0.2.10", token: "paired"))
-        defer {
-            driver.disconnect()
-            LocalWebSocket.delayedOpenPaths = []
-        }
-        let app = TVApp(name: "Jellyfin", launchID: "org.jellyfin.webos")
-        var isCurrent = true
-        var failures = 0
-        var dispatches = 0
-        driver.launch(TVAppLaunch(app: app, isCurrent: { isCurrent },
-                                  onDispatch: { dispatches += 1 },
-                                  onUnsentFailure: { failures += 1 }))
-        let secure = try #require(LocalWebSocket.instances.last)
-        secure.peerClosed()
-        let plain = try #require(LocalWebSocket.instances.last)
-        #expect(plain.url.scheme == "ws")
-        #expect(failures == 0)
-
-        isCurrent = !canceled
-        plain.peerClosed()
-        #expect(failures == (canceled ? 0 : 1))
-
-        driver.connect()
-        let reconnected = try #require(LocalWebSocket.instances.last)
-        reconnected.completeHandshake()
-        reconnected.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
-        #expect(dispatches == 0)
-    }
-
-    @Test(arguments: [true, false])
-    func lgReportsDroppedLaunchWhenTheAppBackgrounds(canceled: Bool) throws {
-        LocalWebSocket.instances = []
-        let model = AppModel()
-        let device = TVDevice(name: "LG", brand: .lg, host: "192.0.2.10", token: "paired")
-        defer { model.forget(device) }
-        #expect(model.select(device))
-        let app = TVApp(name: "Jellyfin", launchID: "org.jellyfin.webos")
-        var isCurrent = true
-        var failures = 0
-        var dispatches = 0
-        #expect(model.launch(TVAppLaunch(app: app, isCurrent: { isCurrent },
-                                        onDispatch: { dispatches += 1 },
-                                        onUnsentFailure: { failures += 1 })))
-        #expect(model.state == .connecting)
-        isCurrent = !canceled
-        model.sceneDidEnterBackground()
-        #expect(failures == (canceled ? 0 : 1))
-        model.sceneDidEnterBackground()
-        #expect(failures == (canceled ? 0 : 1))
-
-        model.sceneDidBecomeActive()
-        let reconnected = try #require(LocalWebSocket.instances.last)
-        reconnected.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
-        #expect(model.state == .connected)
-        #expect(dispatches == 0)
     }
 
     @Test func rokuChecksPlaybackDestinationAfterEarlierKeysFinish() async {

@@ -16,14 +16,7 @@ final class AndroidTVDriver: TVDriver {
     private(set) var device: TVDevice
     weak var delegate: TVDriverDelegate?
     private(set) var state: ConnectionState = .idle {
-        didSet {
-            switch state {
-            case .failed, .unpaired:
-                if pendingLaunch?.reportUnsentFailure() == true { pendingLaunch = nil }
-            default: break
-            }
-            if state != oldValue { delegate?.driver(self, didChangeState: state) }
-        }
+        didSet { if state != oldValue { delegate?.driver(self, didChangeState: state) } }
     }
 
     private var remote: TLSChannel?
@@ -60,12 +53,6 @@ final class AndroidTVDriver: TVDriver {
             return
         }
         openRemote()
-    }
-
-    func disconnectForBackground() {
-        let launch = pendingLaunch
-        disconnect()
-        launch?.reportUnsentFailure()
     }
 
     func disconnect() {
@@ -341,19 +328,13 @@ final class AndroidTVDriver: TVDriver {
     func launch(_ launch: TVAppLaunch) {
         guard launch.isCurrent() else { return }
         guard state == .connected else {
-            guard device.isPaired else {
-                launch.reportUnsentFailure()
-                return
+            if device.isPaired {
+                pendingLaunch = launch
+                openRemote()
             }
-            pendingLaunch = launch
-            openRemote()
             return
         }
-        guard let remote else {
-            launch.reportUnsentFailure()
-            return
-        }
-        guard launch.beginDispatch() else { return }
+        guard let remote, launch.beginDispatch() else { return }
         var m = ProtoWriter()
         m.message(90) { $0.string(1, launch.app.launchID) }
         remote.send(m)

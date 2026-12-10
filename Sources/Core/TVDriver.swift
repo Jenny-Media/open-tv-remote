@@ -63,16 +63,13 @@ struct TVAppLaunch {
     let app: TVApp
     let isCurrent: @MainActor () -> Bool
     private let onDispatch: @MainActor () -> Void
-    private let onUnsentFailure: (@MainActor () -> Void)?
     private let onRokuResult: @MainActor (Bool) -> Void
 
     init(app: TVApp, isCurrent: @escaping @MainActor () -> Bool, onDispatch: @escaping @MainActor () -> Void = {},
-         onUnsentFailure: (@MainActor () -> Void)? = nil,
          onRokuResult: @escaping @MainActor (Bool) -> Void = { _ in }) {
         self.app = app
         self.isCurrent = isCurrent
         self.onDispatch = onDispatch
-        self.onUnsentFailure = onUnsentFailure
         self.onRokuResult = onRokuResult
     }
 
@@ -80,15 +77,6 @@ struct TVAppLaunch {
     func beginDispatch() -> Bool {
         guard isCurrent() else { return false }
         onDispatch()
-        return true
-    }
-
-    /// Returns true when the caller opted to take over recovery after a failed queued launch.
-    @discardableResult
-    @MainActor
-    func reportUnsentFailure() -> Bool {
-        guard let onUnsentFailure else { return false }
-        if isCurrent() { onUnsentFailure() }
         return true
     }
 
@@ -122,8 +110,6 @@ protocol TVDriver: AnyObject {
     func pair()
     func submitPairingCode(_ code: String)
     func disconnect()
-    /// Close for app suspension and report a queued launch that was never sent.
-    func disconnectForBackground()
 
     func supports(_ key: RemoteKey) -> Bool
     func send(_ key: RemoteKey)
@@ -143,8 +129,6 @@ protocol TVDriver: AnyObject {
 }
 
 extension TVDriver {
-    func disconnectForBackground() { disconnect() }
-
     func launch(_ app: TVApp) {
         launch(TVAppLaunch(app: app, isCurrent: { true }))
     }

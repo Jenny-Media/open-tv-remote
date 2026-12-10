@@ -113,7 +113,7 @@ struct JellyfinSettingsSection: View {
 struct WatchLibraryRows: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
-    @Environment(\.watchNeedsManualRokuPlayback) private var needsManualRokuPlayback
+    @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -128,7 +128,7 @@ struct WatchLibraryRows: View {
                         let card = Card(item: item, title: item.seriesName ?? item.name,
                                         subtitle: item.type == "Episode" ? item.label : nil, progress: item.progress)
                         Group {
-                            if needsManualRokuPlayback {
+                            if playbackGuidance != nil {
                                 card
                             } else {
                                 Button {
@@ -139,7 +139,7 @@ struct WatchLibraryRows: View {
                             }
                         }
                         .contextMenu {
-                            if !needsManualRokuPlayback {
+                            if playbackGuidance == nil {
                                 Button("Play from the beginning", systemImage: "backward.end") {
                                     library.play(item, resume: false, on: model.current, launch: model.launch)
                                 }
@@ -344,7 +344,7 @@ struct WatchLibraryPage: View {
                     }
                 }
                 .environment(library)
-                .environment(\.watchNeedsManualRokuPlayback, library.needsManualRokuPlayback(for: model.current))
+                .environment(\.watchJellyfinPlaybackGuidance, library.jellyfinPlaybackGuidance(for: model.current))
                 .id(library.credentialRevision)
             }
         }
@@ -359,7 +359,7 @@ private struct LibraryGallery: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(\.watchPath) private var path
     @Environment(\.watchBrowserIsActive) private var browserIsActive
-    @Environment(\.watchNeedsManualRokuPlayback) private var needsManualRokuPlayback
+    @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
     @FocusState private var searching: Bool
     private enum LoadState {
         case loading, failed
@@ -380,8 +380,8 @@ private struct LibraryGallery: View {
     var body: some View {
         let request = LoadRequest(search: query.trimmingCharacters(in: .whitespacesAndNewlines), retryCount: retryCount)
         ScrollView {
-            if needsManualRokuPlayback {
-                WatchRokuPlaybackGuidance()
+            if let playbackGuidance {
+                WatchJellyfinPlaybackGuidance(guidance: playbackGuidance)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
             }
@@ -471,12 +471,12 @@ private struct LibraryGallery: View {
 private struct Poster: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
-    @Environment(\.watchNeedsManualRokuPlayback) private var needsManualRokuPlayback
+    @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
     let item: WatchItem
     @State private var asking = false
 
     var body: some View {
-        if item.isPlayable && needsManualRokuPlayback {
+        if item.isPlayable && playbackGuidance != nil {
             poster.contextMenu { PinButton(item: item) }
         } else if item.isPlayable {
             Button {
@@ -539,7 +539,7 @@ private struct SeriesView: View {
 
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
-    @Environment(\.watchNeedsManualRokuPlayback) private var needsManualRokuPlayback
+    @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
     let series: WatchItem
     let server: WatchLibraryStore.Server
     @State private var seasons: LoadState = .loading
@@ -553,8 +553,8 @@ private struct SeriesView: View {
         List {
             Section {
                 Group {
-                    if needsManualRokuPlayback {
-                        WatchRokuPlaybackGuidance()
+                    if let playbackGuidance {
+                        WatchJellyfinPlaybackGuidance(guidance: playbackGuidance)
                     } else {
                         HStack(spacing: 10) {
                             bigButton(String(localized: "Next episode"), systemImage: "play.fill", filled: true) {
@@ -699,12 +699,12 @@ extension WatchItem {
 private struct ItemRow: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
-    @Environment(\.watchNeedsManualRokuPlayback) private var needsManualRokuPlayback
+    @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
     let item: WatchItem
     @State private var asking = false
 
     var body: some View {
-        if item.isPlayable && needsManualRokuPlayback {
+        if item.isPlayable && playbackGuidance != nil {
             row
         } else if item.isPlayable {
             Button {
@@ -741,7 +741,7 @@ private struct ItemRow: View {
             Spacer(minLength: 0)
             if item.userData?.played == true {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary)
-            } else if item.isPlayable && !needsManualRokuPlayback {
+            } else if item.isPlayable && playbackGuidance == nil {
                 Image(systemName: "play.fill").foregroundStyle(library.tint)
             }
         }
@@ -886,33 +886,58 @@ private struct WatchPlayingTitle: View {
     }
 }
 
-struct WatchRokuPlaybackGuidance: View {
+struct WatchJellyfinPlaybackGuidance: View {
     @Environment(AppModel.self) private var model
     @Environment(WatchLibraryStore.self) private var library
+    let guidance: WatchLibraryStore.JellyfinPlaybackGuidance
+    @State private var openFailed = false
+
+    private var message: LocalizedStringKey {
+        switch guidance {
+        case .manualRoku: "Choose the video in Jellyfin on your Roku."
+        case .openOnTV: "Open Jellyfin on your TV, then choose a video here."
+        case .choosePlayer: "No Jellyfin player is available. Open Jellyfin on the device you want to use and make sure you're signed in."
+        }
+    }
+
+    private var openTitle: LocalizedStringKey {
+        guidance == .manualRoku ? "Open Jellyfin on Roku" : "Open Jellyfin on TV"
+    }
 
     var body: some View {
-        let players = model.current.map { library.rokuJellyfinPlayCandidates(for: $0.id) } ?? []
+        let players = library.jellyfinAlternatePlayers(for: model.current)
         VStack(alignment: .leading, spacing: 6) {
-            Text("Choose the video in Jellyfin on your Roku.")
+            Text(message)
                 .font(.subheadline)
                 .foregroundStyle(Theme.label)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("watchRokuPlaybackNotice")
+                .accessibilityIdentifier(guidance == .manualRoku ? "watchRokuPlaybackNotice" : "watchJellyfinPlaybackNotice")
 
-            Button(action: model.openJellyfinOnRoku) {
-                Label("Open Jellyfin on Roku", systemImage: "arrow.up.right.square")
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+            if guidance != .choosePlayer {
+                Button {
+                    openFailed = !model.openJellyfinOnTV()
+                } label: {
+                    Label(openTitle, systemImage: "arrow.up.right.square")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
+                .accessibilityIdentifier(guidance == .manualRoku ? "watchOpenJellyfinOnRoku" : "watchOpenJellyfinOnTV")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.accent)
-            .accessibilityIdentifier("watchOpenJellyfinOnRoku")
 
-            if model.jellyfinRokuLaunchUnconfirmed, let tv = model.current {
-                Text("Couldn't confirm Jellyfin opened on \(tv.name). Check the TV or open Jellyfin there.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondary)
+            if let tv = model.current {
+                if guidance == .manualRoku && model.jellyfinRokuLaunchUnconfirmed {
+                    Text("Couldn't confirm Jellyfin opened on \(tv.name). Check the TV or open Jellyfin there.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
+                } else if openFailed {
+                    Text("Couldn't open Jellyfin on \(tv.name). Connect to the TV or open Jellyfin directly.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
+                }
             }
+
             if !players.isEmpty {
                 Menu {
                     ForEach(players) { player in
@@ -934,6 +959,7 @@ struct WatchRokuPlaybackGuidance: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(KeySurface(shape: RoundedRectangle(cornerRadius: 14)))
+        .onChange(of: model.currentID) { openFailed = false }
     }
 }
 
@@ -962,6 +988,13 @@ private struct WatchPlayerPicker: View {
                 List {
                     ForEach(model.watchLibraries, id: \.provider) { candidate in
                         Section(candidate.provider.name) {
+                            if model.watchLibraries.count > 1 {
+                                Button("Control \(candidate.provider.name)") {
+                                    showingPlayers = false
+                                    model.selectWatchControls(candidate)
+                                }
+                                .accessibilityIdentifier("watchControlProvider-\(candidate.provider.rawValue)")
+                            }
                             if model.current != nil {
                                 Button("Use selected TV") { select(candidate, player: nil) }
                             }

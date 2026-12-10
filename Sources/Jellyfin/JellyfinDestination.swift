@@ -45,6 +45,12 @@ struct JellyfinDestination {
         return local.first(where: { $0.nowPlaying != nil }) ?? local.first
     }
 
+    func playableSession(in sessions: [WatchPlayer]) -> WatchPlayer? {
+        // Resolve the saved choice first so a rejected session cannot redirect Play to a sibling.
+        guard let player = session(in: sessions), player.supportsRemoteControl else { return nil }
+        return player
+    }
+
     func boundReceiver(in sessions: [WatchPlayer], matching matches: (WatchPlayer) -> Bool) -> WatchPlayer? {
         if selectedClient != nil {
             guard let chosen = session(in: sessions), matches(chosen) else { return nil }
@@ -74,66 +80,6 @@ struct JellyfinDestination {
         }
     }
 
-    func receiverWhileOpening(in sessions: [WatchPlayer], previousPlayers: [WatchPlayer],
-                              launchDispatched: Bool, allowIdleFallback: Bool) -> WatchPlayer? {
-        guard let tvHost else { return nil }
-        let controllable = sessions.filter(\.supportsRemoteControl)
-        let candidates: [WatchPlayer]
-        if hasVerifiedSelection {
-            // Resolve the saved identity before evaluating readiness or the reported address.
-            guard let selected = session(in: controllable) else { return nil }
-            candidates = [selected]
-        } else {
-            candidates = controllable.filter { $0.isAt(tvHost) }
-        }
-
-        let changed = candidates.filter { player in
-            // An idle listing can appear before the queued launch brings Jellyfin to the foreground.
-            guard launchDispatched || player.nowPlaying != nil else { return false }
-            guard let previous = previousPlayers.first(where: { $0.id == player.id }) else { return true }
-            if player.nowPlaying?.id != previous.nowPlaying?.id, player.nowPlaying != nil { return true }
-            if let selectedReceiver, previous.jellyfinReceiver == selectedReceiver,
-               previous.remoteEndPoint?.isEmpty == false, player.remoteEndPoint?.isEmpty == false,
-               !WatchSessionBinding(previous).matchesObservedAddress(player) { return true }
-            guard let previousActivity = previous.lastActivity, let activity = player.lastActivity else { return false }
-            return activity > previousActivity
-        }
-        if let ready = session(in: changed) { return ready }
-        guard launchDispatched, allowIdleFallback else { return nil }
-        // A warm launch can leave the receiver's session and activity unchanged.
-        let idle = candidates.filter { player in
-            player.nowPlaying == nil && previousPlayers.contains { previous in
-                previous.nowPlaying == nil
-                    && WatchSessionBinding(previous).matchesJellyfinReceiver(player, identity: previous.jellyfinReceiver)
-            }
-        }
-        return session(in: idle)
-    }
-
-    func receiverAfterUnsentLaunch(in sessions: [WatchPlayer], original: WatchPlayer?) -> WatchPlayer? {
-        guard let tvHost else { return nil }
-        let controllable = sessions.filter(\.supportsRemoteControl)
-        guard let current = session(in: controllable) else { return nil }
-        if hasVerifiedSelection { return current }
-
-        guard current.isAt(tvHost) else { return nil }
-        if let original {
-            guard original.isAt(tvHost) else { return nil }
-            let identity = original.jellyfinReceiver
-            if WatchSessionBinding(original).matchesJellyfinReceiver(current, identity: identity) { return current }
-            guard selectedClient == nil, let identity, current.jellyfinReceiver == identity else { return nil }
-        } else if selectedClient != nil {
-            return current
-        }
-        return controllable.filter { $0.isAt(tvHost) }.count == 1 ? current : nil
-    }
-
-    func shouldOpenApp(for session: WatchPlayer?) -> Bool {
-        guard !needsPlayerSelection, let tvHost, session?.nowPlaying == nil else { return false }
-        if let session { return session.isAt(tvHost) }
-        return targetsSelectedTV
-    }
-
     func needsManualRokuPlayback(on brand: TVBrand?, session: WatchPlayer?) -> Bool {
         brand == .roku && targetsSelectedTV && session == nil
     }
@@ -157,24 +103,7 @@ struct JellyfinDestination {
         return String(localized: "No Jellyfin player is available. Open Jellyfin on the device you want to use and make sure you're signed in.")
     }
 
-    enum Preparation: Equatable {
-        case ready, openingApp, needsSession
-        case couldNotOpen(String, needsPairing: Bool)
-    }
 
-    /// A foreground player can accept Jellyfin commands even if the TV cannot launch apps.
-    func prepare(for session: WatchPlayer?, on tv: TVDevice?, provider: WatchProvider = .jellyfin,
-                 openApp: (TVDevice) -> Bool?) -> Preparation {
-        if provider == .jellyfin && tv?.brand == .roku {
-            // The official Roku app does not register a remotely controllable session.
-            return session == nil ? .needsSession : .ready
-        }
-        if shouldOpenApp(for: session), let tv, let opened = openApp(tv) {
-            if opened { return .openingApp }
-            if session == nil { return .couldNotOpen(tv.name, needsPairing: !tv.hasCredentials) }
-        }
-        return session == nil ? .needsSession : .ready
-    }
 }
 
 struct RokuPlayback {
@@ -301,72 +230,6 @@ struct WatchSessionBinding: Hashable, Sendable {
         case .verifiedExternal(let rokuHost):
             return identifies(player) && player.remoteEndPoint?.isEmpty == false && !player.isAt(rokuHost)
         }
-    }
-}
-
-/// A receipt can leave playback unchanged. Only a new report from the receiver moves the controls.
-struct JellyfinPlaybackObservation {
-    private let receiver: WatchSessionBinding
-    private let receiverIdentity: JellyfinReceiverIdentity?
-    private let addressPolicy: JellyfinReceiverAddressPolicy
-    private let requestedID: String
-    private let acceptsEpisodes: Bool
-    private let previousItemID: String?
-    private let previousPosition: Int64?
-    private let requestedStart: Int64
-    private let wasPaused: Bool
-    private let dispatchedAt: ContinuousClock.Instant
-
-    init(receiver: WatchPlayer, requested: WatchItem, startTicks: Int64?, dispatchedAt: ContinuousClock.Instant,
-         addressPolicy: JellyfinReceiverAddressPolicy = .sameAddress) {
-        self.receiver = WatchSessionBinding(receiver)
-        receiverIdentity = receiver.jellyfinReceiver
-        self.addressPolicy = addressPolicy
-        requestedID = requested.id
-        acceptsEpisodes = requested.type == "Series"
-        previousItemID = receiver.nowPlaying?.id
-        previousPosition = receiver.playState?.positionTicks
-        requestedStart = max(startTicks ?? 0, 0)
-        wasPaused = receiver.playState?.isPaused == true
-        self.dispatchedAt = dispatchedAt
-    }
-
-    var expiresAt: ContinuousClock.Instant { dispatchedAt + .seconds(45) }
-
-    func lostUnlocatedReceiver(in players: [WatchPlayer], listedAt: ContinuousClock.Instant) -> Bool {
-        receiver.endpoint == nil && listedAt > dispatchedAt && !players.contains(where: matchesReceiver)
-    }
-
-    func matchesReceiver(_ player: WatchPlayer) -> Bool {
-        receiver.matchesJellyfinReceiver(player, identity: receiverIdentity, addressPolicy: addressPolicy)
-    }
-
-    func matchesRequestedPlayback(_ player: WatchPlayer) -> Bool {
-        guard matchesReceiver(player), let item = player.nowPlaying else { return false }
-        return item.id == requestedID || (acceptsEpisodes && item.seriesID == requestedID)
-    }
-
-    func observedPlayback(on player: WatchPlayer, listedAt: ContinuousClock.Instant) -> Bool {
-        guard listedAt > dispatchedAt, listedAt < expiresAt, matchesRequestedPlayback(player),
-              let item = player.nowPlaying else { return false }
-        if item.id != previousItemID { return true }
-        guard let previousPosition, let position = player.playState?.positionTicks,
-              previousPosition >= 0, position >= 0 else { return false }
-        let elapsed = (listedAt - dispatchedAt).components
-        let elapsedSeconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        // Allow for the receiver's reporting cadence and normal playback after it starts.
-        let reportingTolerance = 2 * Int64.ticksPerSecond
-        let possibleProgress = Int64(elapsedSeconds * Double(Int64.ticksPerSecond)) + reportingTolerance
-        let fromRequestedStart = position - requestedStart
-        guard fromRequestedStart >= -reportingTolerance, fromRequestedStart <= possibleProgress else { return false }
-        if wasPaused && player.playState?.isPaused == false,
-           abs(requestedStart - previousPosition) <= reportingTolerance { return true }
-        if requestedStart < previousPosition {
-            // The first report can come after a short restart has almost caught up to the old position.
-            return position < previousPosition
-        }
-        // A forward resume must jump further than the old playback could have advanced.
-        return position - previousPosition > possibleProgress
     }
 }
 

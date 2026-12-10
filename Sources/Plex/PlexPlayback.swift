@@ -55,15 +55,8 @@ struct PlexPlayback {
         }
     }
 
-    private enum Activity {
-        case active(ContinuousClock.Instant)
-        case inactive
-    }
-
-    private static let unavailableActivityGrace: Duration = .seconds(15)
     private var playerID: String?
     private var latestRead = PlexPlaybackRead.unavailable
-    private var lastConfirmedActivity: Activity?
     private var latestStart: ContinuousClock.Instant?
     private var resetAt: ContinuousClock.Instant?
     private var knownQueueID: Int?
@@ -74,7 +67,6 @@ struct PlexPlayback {
     mutating func forgetObservation(at now: ContinuousClock.Instant) {
         playerID = nil
         latestRead = .unavailable
-        lastConfirmedActivity = nil
         latestStart = nil
         resetAt = now
         knownQueueID = nil
@@ -102,14 +94,12 @@ struct PlexPlayback {
         latestStart = started
         if player != playerID {
             playerID = player
-            lastConfirmedActivity = nil
             knownQueueID = nil
             knownItemID = nil
             generation += 1
         }
         switch read {
         case .active(let snapshot):
-            lastConfirmedActivity = .active(started)
             if let newQueue = snapshot.queueID, let knownQueueID, newQueue != knownQueueID {
                 generation += 1
                 knownItemID = nil
@@ -119,7 +109,6 @@ struct PlexPlayback {
             knownQueueID = snapshot.queueID ?? knownQueueID
             knownItemID = snapshot.itemID ?? knownItemID
         case .stopped, .differentServer:
-            lastConfirmedActivity = .inactive
             generation += 1
             knownQueueID = nil
             knownItemID = nil
@@ -155,22 +144,6 @@ struct PlexPlayback {
     func controls(on player: String) -> Controls? {
         guard startingPlayerID != player, playerID == player, let snapshot = latestRead.activeSnapshot else { return nil }
         return Controls(playerID: player, generation: generation, snapshot: snapshot)
-    }
-
-    /// Allow a brief gap in timeline reads before falling back to the server listing.
-    func confirmedActivity(on player: String, listedAsPlaying: Bool, at now: ContinuousClock.Instant = .now) -> Bool? {
-        guard playerID == player, startingPlayerID != player else { return nil }
-        switch lastConfirmedActivity {
-        case .active(let confirmedAt):
-            guard latestRead != .unavailable || listedAsPlaying || now - confirmedAt < Self.unavailableActivityGrace else {
-                return nil
-            }
-            return true
-        case .inactive:
-            return false
-        case nil:
-            return nil
-        }
     }
 
     func isUpdating(on player: String) -> Bool {

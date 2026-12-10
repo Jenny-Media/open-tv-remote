@@ -3,10 +3,17 @@ import SwiftUI
 extension EnvironmentValues {
     @Entry var watchPath: Binding<[WatchLibraryRoute]> = .constant([])
     @Entry var watchBrowserIsActive = true
-    @Entry var watchNeedsManualRokuPlayback = false
+    @Entry var watchJellyfinPlaybackGuidance: WatchLibraryStore.JellyfinPlaybackGuidance? = nil
 }
 
 extension AppModel {
+    func selectWatchControls(_ library: WatchLibraryStore) {
+        if watchPlaybackLibrary !== library {
+            for other in watchLibraries { other.cancelPlayback() }
+        }
+        watchPlaybackProvider = library.provider
+    }
+
     func selectWatchPlayback(_ library: WatchLibraryStore, player: WatchPlayer?) {
         for other in watchLibraries where other !== library { other.cancelPlayback() }
         library.choose(player, for: current)
@@ -115,7 +122,7 @@ struct WatchScreen: View {
     private var home: some View {
         let libraries = model.watchLibraries
         let library = libraries.first { $0.provider == provider } ?? libraries.first
-        let needsManualRokuPlayback = library?.needsManualRokuPlayback(for: model.current) == true
+        let playbackGuidance = library?.jellyfinPlaybackGuidance(for: model.current)
         return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
@@ -128,8 +135,8 @@ struct WatchScreen: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("watchBrowseProvider")
                 }
-                if let library, needsManualRokuPlayback {
-                    WatchRokuPlaybackGuidance().environment(library)
+                if let library, let playbackGuidance {
+                    WatchJellyfinPlaybackGuidance(guidance: playbackGuidance).environment(library)
                 }
                 if let library, !library.pins.isEmpty {
                     WatchPinnedGrid().environment(library)
@@ -148,7 +155,7 @@ struct WatchScreen: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.background)
-        .environment(\.watchNeedsManualRokuPlayback, needsManualRokuPlayback)
+        .environment(\.watchJellyfinPlaybackGuidance, playbackGuidance)
     }
 
     private var header: some View {
@@ -225,10 +232,8 @@ private struct WatchLibraryRefresh: View {
             }
             .task(id: LoadID(server: library.server, revision: library.credentialRevision)) {
                 await library.pollWatchSessions {
-                    guard library.provider == .plex else { return nil }
-                    if model.watchPlaybackLibrary === library { return library.target(for: model.current)?.id }
-                    guard model.watchPlaybackProvider == nil else { return nil }
-                    return library.plexPlayerToRecheck(for: model.current)
+                    guard library.provider == .plex, model.watchPlaybackLibrary === library else { return nil }
+                    return library.target(for: model.current)?.id
                 }
             }
     }

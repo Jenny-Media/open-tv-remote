@@ -4,14 +4,10 @@ import Foundation
 /// An offline library for exercising the same browser and playback paths as a connected server.
 actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
-        case jellyfinSessionRenews
+        case jellyfinSessionRenews, jellyfinNoPlayer, jellyfinAcceptedWithoutPlayback
+        case jellyfinLostReceipt, jellyfinLostRestart, jellyfinRejectedRokuPlayer
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
-        case jellyfinAcceptedWithoutPlayback, jellyfinLostRestart, jellyfinDelayedPlayback
-        case jellyfinLostReceipt, jellyfinDifferentAccount, jellyfinRestartedItem
-        case jellyfinShortRestart, jellyfinRestartBeforeReceipt, jellyfinSiblingAppears
-        case jellyfinTitleRevertsBeforeReceipt, jellyfinSlowPlayback, jellyfinRejectedWithUnrelatedPlayback
-        case jellyfinRejectedRokuPlayer
     }
 
     let token: String? = "demo"
@@ -24,9 +20,6 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     private var otherPlexPlayerIsPlaying = false
     private var otherEpisode = 1
     private var jellyfinSessionRenewed = false
-    private var jellyfinRestartedAt: ContinuousClock.Instant?
-    private var jellyfinReportedRestart = false
-    private var jellyfinReportedAdvance = false
     private var libraryReads = 0
     private var sessionReads = 0
 
@@ -34,8 +27,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         self.provider = provider
         self.scenario = scenario
         let plexIsIdle = provider == .plex && (scenario == .plexIdle || scenario == .delayedPlayback)
-        let jellyfinIsIdle = provider == .jellyfin && scenario == .jellyfinRejectedWithUnrelatedPlayback
-        current = plexIsIdle || jellyfinIsIdle ? nil : 1
+        current = plexIsIdle ? nil : 1
     }
 
     private var show: String { provider == .plex ? "Northbound" : "Signal Fires" }
@@ -72,6 +64,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     func episodes(user: String, series: String, season: String) async throws -> [WatchItem] { [episode(1), episode(2)] }
 
     func sessions(user: String) async throws -> [WatchPlayer] {
+        if provider == .jellyfin, scenario == .jellyfinNoPlayer { return [] }
         if provider == .plex, scenario == .slowPlexListingAfterPause, paused {
             try await Task.sleep(for: .seconds(12))
         }
@@ -83,45 +76,19 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
                 paused = true
             }
         }
-        if provider == .jellyfin, scenario == .jellyfinTitleRevertsBeforeReceipt, previousEpisode != nil {
-            sessionReads += 1
-            if sessionReads == 2 { current = previousEpisode }
-        }
         let isVisible = playbackVisibleAt.map { ContinuousClock.now >= $0 } ?? true
         let item = (isVisible ? current : previousEpisode).map(episode)
         let id = jellyfinSessionRenewed ? "demo-jellyfin-renewed" : "demo-\(provider.rawValue)"
-        let restartCase = scenario == .jellyfinRestartedItem || scenario == .jellyfinShortRestart
-        let restarted = provider == .jellyfin && restartCase && previousEpisode == current
-        let positionTicks: Int64
-        if provider == .jellyfin && scenario == .jellyfinRestartBeforeReceipt {
-            if jellyfinRestartedAt != nil, !jellyfinReportedRestart {
-                jellyfinReportedRestart = true
-                positionTicks = 0
-            } else if let jellyfinRestartedAt,
-                      ContinuousClock.now - jellyfinRestartedAt >= .seconds(4) {
-                jellyfinReportedAdvance = true
-                positionTicks = 4 * .ticksPerSecond
-            } else {
-                positionTicks = jellyfinReportedRestart ? .ticksPerSecond : 4 * .ticksPerSecond
-            }
-        } else if scenario == .jellyfinShortRestart {
-            positionTicks = restarted ? 32 * .ticksPerSecond / 10 : 4 * .ticksPerSecond
-        } else {
-            positionTicks = restarted ? 0 : 42 * .ticksPerSecond
-        }
-        let changedAccount = provider == .jellyfin && scenario == .jellyfinDifferentAccount && previousEpisode != nil
-        let userID = changedAccount ? "77777777111111111111111111111111" : "66666666111111111111111111111111"
-        let endpoint = provider == .jellyfin && scenario == .jellyfinRejectedRokuPlayer ? "127.0.0.1" : "192.168.1.20"
+        let rejectedRoku = provider == .jellyfin && scenario == .jellyfinRejectedRokuPlayer
         var players = [WatchPlayer(id: id, deviceID: provider.rawValue, deviceName: "Living Room TV",
-                            client: provider.name, remoteEndPoint: endpoint, remoteControl: true,
+                            client: provider.name, remoteEndPoint: rejectedRoku ? "127.0.0.1" : "192.168.1.20", remoteControl: true,
                             nowPlaying: item, playState: item.map { _ in
-                                .init(positionTicks: positionTicks, isPaused: paused)
-                            }, userID: provider == .jellyfin ? userID : nil)]
-        if provider == .jellyfin, scenario == .jellyfinSiblingAppears, previousEpisode != nil {
-            players.insert(WatchPlayer(id: "demo-jellyfin-other", deviceID: "jellyfin-other", deviceName: "Other Jellyfin Player",
-                                       client: provider.name, remoteEndPoint: "192.168.1.20", remoteControl: true,
-                                       nowPlaying: episode(3), playState: .init(positionTicks: 30 * .ticksPerSecond, isPaused: false),
-                                       userID: userID), at: 0)
+                                .init(positionTicks: 42 * .ticksPerSecond, isPaused: paused)
+                            }, userID: provider == .jellyfin ? "66666666-1111-1111-1111-111111111111" : nil)]
+        if rejectedRoku {
+            players.append(WatchPlayer(id: "demo-jellyfin-alternate", deviceID: provider.rawValue, deviceName: "Bedroom TV",
+                                       client: provider.name, remoteEndPoint: "192.168.1.31", remoteControl: true,
+                                       nowPlaying: episode(1), playState: nil, userID: players[0].userID))
         }
         if provider == .plex && (scenario == .plexTargetChanges || scenario == .switchPlayers) {
             let otherIsPlaying = otherPlexPlayerIsPlaying || scenario == .switchPlayers
@@ -136,24 +103,22 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     func play(_ items: [String], command: WatchPlayCommand, startTicks: Int64?,
               resolveSession: JellyfinPlaySession) async throws -> WatchPlayReceipt {
         guard let session = await resolveSession() else { throw CancellationError() }
-        return try await play(items, on: session, command: command, startTicks: startTicks,
-                              deadline: nil, beginDispatch: nil)
+        try Task.checkCancellation()
+        if scenario == .jellyfinAcceptedWithoutPlayback { return .sent }
+        if scenario == .jellyfinLostRestart { throw JellyfinAPI.Failure.unreachable }
+        if scenario == .jellyfinRejectedRokuPlayer, session == "demo-jellyfin" {
+            throw JellyfinAPI.Failure.status(404)
+        }
+        let receipt = try await play(items, on: session, command: command, startTicks: startTicks,
+                                     deadline: nil, beginDispatch: nil)
+        if scenario == .jellyfinLostReceipt { throw JellyfinAPI.Failure.unreachable }
+        return receipt
     }
 
     func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
               deadline: ContinuousClock.Instant?, beginDispatch: WatchPlayDispatch?) async throws -> WatchPlayReceipt {
         if let beginDispatch, !(await beginDispatch()) { throw CancellationError() }
         try Task.checkCancellation()
-        if provider == .jellyfin {
-            if scenario == .jellyfinAcceptedWithoutPlayback { return .sent }
-            if scenario == .jellyfinLostRestart { throw JellyfinAPI.Failure.unreachable }
-            if scenario == .jellyfinRejectedWithUnrelatedPlayback {
-                current = 3
-                try await Task.sleep(for: .seconds(3))
-                throw JellyfinAPI.Failure.status(404)
-            }
-            if scenario == .jellyfinRejectedRokuPlayer { throw JellyfinAPI.Failure.status(404) }
-        }
         if items.first == "movie" {
             if provider == .plex && scenario == .plexTargetChanges {
                 current = nil
@@ -167,32 +132,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         }
         previousEpisode = current
         current = items.first == "episode-2" ? 2 : 1
-        if provider == .jellyfin && scenario == .jellyfinTitleRevertsBeforeReceipt {
-            sessionReads = 0
-            let deadline = ContinuousClock.now + .seconds(12)
-            while sessionReads < 2 && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            return .sent
-        }
-        if provider == .jellyfin && scenario == .jellyfinRestartBeforeReceipt {
-            jellyfinRestartedAt = .now
-            jellyfinReportedRestart = false
-            jellyfinReportedAdvance = false
-            let deadline = ContinuousClock.now + .seconds(14)
-            while !jellyfinReportedAdvance && ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            return .sent
-        }
-        if provider == .jellyfin && scenario == .jellyfinLostReceipt {
-            throw JellyfinAPI.Failure.unreachable
-        }
         paused = provider == .plex && scenario == .pausedReplay
-        if provider == .jellyfin && (scenario == .jellyfinDelayedPlayback || scenario == .jellyfinSlowPlayback) {
-            playbackVisibleAt = ContinuousClock.now + .seconds(scenario == .jellyfinSlowPlayback ? 23 : 6)
-            return .sent
-        }
         if provider == .plex, scenario == .switchPlayers {
             playbackVisibleAt = ContinuousClock.now + .seconds(35)
             return .plexQueue(1)
@@ -231,7 +171,6 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         guard await isCurrent() else { return }
         if command == .pause { paused = true }
         if command == .resume { paused = false }
-        if command == .stop { current = nil }
         if command == .next, scenario == .itemlessTimeline {
             current = 2
             paused = true
