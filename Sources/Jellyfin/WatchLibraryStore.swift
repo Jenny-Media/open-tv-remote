@@ -56,6 +56,7 @@ final class WatchLibraryStore {
         case openingApp
         case starting(String, shuffled: Bool)
         case sent(String, shuffled: Bool)
+        case requestSent
         case failed(String)
     }
 
@@ -124,11 +125,7 @@ final class WatchLibraryStore {
         var sessionIDs: Set<String>
     }
     private var vacatedRokuAddresses: [String: VacatedRokuAddress] = [:]
-    private struct RokuJellyfinRejection {
-        let at: ContinuousClock.Instant
-        let itemID: String?
-    }
-    private var rejectedRokuJellyfinSessions: [WatchSessionBinding: RokuJellyfinRejection] = [:]
+    private var rejectedRokuJellyfinSessions: [WatchSessionBinding: ContinuousClock.Instant] = [:]
     private(set) var playStatus: PlayStatus = .idle
     private(set) var playbackFeedbackTarget: String?
     private var plexPlayback = PlexPlayback()
@@ -158,8 +155,7 @@ final class WatchLibraryStore {
     private(set) var homeError: String?
     private(set) var resumeError: String?
     private(set) var credentialRevision = 0
-    @ObservationIgnored var onPlaybackRequest: (() -> Void)?
-    @ObservationIgnored var onPlaybackStarted: (() -> Void)?
+    @ObservationIgnored var onPlaybackRequest: ((TVDevice?) -> WaitForJellyfinOpen?)?
 
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private var pending: URL?
@@ -524,16 +520,9 @@ final class WatchLibraryStore {
         recordPlayerAddresses(fresh, server: server, at: started)
         if !rejectedRokuJellyfinSessions.isEmpty {
             let observed = fresh.map(sessionWithKnownAddress)
-            rejectedRokuJellyfinSessions = rejectedRokuJellyfinSessions.filter { binding, rejection in
-                if started <= rejection.at { return true }
-                guard let receiver = observed.first(where: binding.matches) else { return false }
-                // A new item at the verified receiver is evidence of activity after the rejection.
-                guard binding.matchesObservedAddress(receiver) else { return true }
-                // An idle receiver can reconnect between polls with the same session ID.
-                // A later fresh listing makes it eligible for a new tap after a brief cooldown.
-                if started - rejection.at >= .seconds(10) { return false }
-                guard let item = receiver.nowPlaying else { return true }
-                return item.id == rejection.itemID
+            rejectedRokuJellyfinSessions = rejectedRokuJellyfinSessions.filter { binding, rejectedAt in
+                if started <= rejectedAt { return true }
+                return started - rejectedAt < .seconds(10) && observed.contains(where: binding.matches)
             }
         }
         if let destination = plexTransport?.destination, let tv = plexTransport?.roku?.tv {
@@ -541,13 +530,8 @@ final class WatchLibraryStore {
             if plexTransport?.roku?.shouldCancelUnsent == true { cancelPlexTransport() }
         }
         if let tv = rokuPlayback?.tv {
-            rokuPlayback?.observe(destination: destination(for: tv), sessions: locatedSessions(for: tv),
-                                  trackDeliveryContinuity: provider == .jellyfin)
-            if localRokuJellyfinDestination != nil, needsManualRokuPlayback(for: tv) {
-                supersedePlayback(on: tv)
-            } else {
-                cancelUnsentRokuPlaybackIfSuperseded()
-            }
+            rokuPlayback?.observe(destination: destination(for: tv), sessions: locatedSessions(for: tv))
+            cancelUnsentRokuPlaybackIfSuperseded()
         }
         return true
     }
@@ -564,7 +548,7 @@ final class WatchLibraryStore {
         let selectedOnTV = observed ?? choice?.onSelectedTV
         return JellyfinDestination(tvHost: host, selectedClient: choice?.clientID,
                                    selectedOnTV: selectedOnTV,
-                                   requiresUnambiguousLocalSession: preferObservedLocation,
+                                   requiresUnambiguousLocalSession: provider == .jellyfin,
                                    selectedSessionID: choice?.sessionID, selectedReceiver: choice?.receiver,
                                    requiresVerifiedSelection: provider == .jellyfin)
     }
@@ -592,7 +576,7 @@ final class WatchLibraryStore {
             return previous.selectedClient == destination.selectedClient
                 && previous.selectedSessionID == destination.selectedSessionID
         }
-        return destination.needsManualRokuPlayback(on: .roku, session: destination.session(in: locatedSessions(forTVID: tvID)))
+        return destination.needsManualRokuPlayback(on: .roku, session: jellyfinPlayTarget(destination, sessions: locatedSessions(forTVID: tvID), isRoku: true))
     }
 
     func playbackTargetName(for tv: TVDevice?) -> String? {
@@ -779,11 +763,42 @@ final class WatchLibraryStore {
 
     private func selectableSessions(forTVID tvID: String?) -> [WatchPlayer] {
         guard tvID?.hasPrefix(TVBrand.roku.rawValue + "@") == true else { return sessions }
-        return sessions.filter { player in
-            guard !isDepartedRokuSession(player, forTVID: tvID) else { return false }
-            let observed = sessionWithKnownAddress(player)
-            return !rejectedRokuJellyfinSessions.keys.contains { $0.matches(observed) }
+        return sessions.filter { !isDepartedRokuSession($0, forTVID: tvID) }
+    }
+
+    func jellyfinAlternatePlayers(for tv: TVDevice?) -> [WatchPlayer] {
+        locatedSessions(for: tv).filter { player in
+            player.supportsRemoteControl && (tv?.brand != .roku || !isRejectedRokuJellyfinSession(player))
         }
+    }
+
+    private func isRejectedRokuJellyfinSession(_ player: WatchPlayer) -> Bool {
+        rejectedRokuJellyfinSessions.keys.contains { $0.matches(player) }
+    }
+
+    private func jellyfinPlayTarget(_ destination: JellyfinDestination, sessions: [WatchPlayer], isRoku: Bool) -> WatchPlayer? {
+        guard let player = destination.playableSession(in: sessions),
+              !isRoku || !isRejectedRokuJellyfinSession(player) else { return nil }
+        return player
+    }
+
+    enum JellyfinPlaybackGuidance: Equatable { case openOnTV, manualRoku, choosePlayer }
+
+    func canOpenJellyfinOnTV(_ tv: TVDevice?) -> Bool {
+        guard provider == .jellyfin, let tv, tv.hasCredentials, destination(for: tv).targetsSelectedTV else {
+            return false
+        }
+        return CatalogApp.jellyfin?.tvApp(for: tv.brand) != nil
+    }
+
+    func jellyfinPlaybackGuidance(for tv: TVDevice?) -> JellyfinPlaybackGuidance? {
+        guard provider == .jellyfin, hasSessionListing else { return nil }
+        let destination = destination(for: tv)
+        guard jellyfinPlayTarget(destination, sessions: locatedSessions(for: tv), isRoku: tv?.brand == .roku) == nil else {
+            return nil
+        }
+        if needsManualRokuPlayback(for: tv) { return .manualRoku }
+        return canOpenJellyfinOnTV(tv) ? .openOnTV : .choosePlayer
     }
 
     private func isDepartedRokuSession(_ player: WatchPlayer, forTVID tvID: String?) -> Bool {
@@ -831,7 +846,7 @@ final class WatchLibraryStore {
 
     func isUpdatingPlayback(for tv: TVDevice?) -> Bool {
         guard provider == .plex, let player = target(for: tv) else { return false }
-        return plexPlayback.isUpdating(on: player.id) && (player.nowPlaying != nil || playStatus != .idle)
+        return (player.nowPlaying != nil || playStatus != .idle) && plexPlayback.isUpdating(on: player.id)
     }
 
     func refreshPlexPlayback(on player: String, isSelected: @MainActor () -> Bool) async {
@@ -842,6 +857,10 @@ final class WatchLibraryStore {
         let read = (try? await api.videoPlayback(on: player)) ?? .unavailable
         guard !Task.isCancelled, isSelected(), credentialRevision == revision,
               plexSelectionRevision == selection else { return }
+        observePlexPlayback(read, on: player, started: started)
+    }
+
+    private func observePlexPlayback(_ read: PlexPlaybackRead, on player: String, started: ContinuousClock.Instant) {
         plexPlayback.observe(read, on: player, started: started)
     }
 
@@ -954,19 +973,6 @@ final class WatchLibraryStore {
         plexTransport = nil
     }
 
-    private var localRokuJellyfinDestination: JellyfinDestination? {
-        guard provider == .jellyfin, let rokuPlayback else { return nil }
-        let destination = destination(for: rokuPlayback.tv)
-        return destination.targetsSelectedTV ? destination : nil
-    }
-
-    private func needsFreshPlaybackListing(for tv: TVDevice?) -> Bool {
-        if provider == .plex { return true }
-        guard let tv, tv.brand == .roku else { return false }
-        guard let player = target(for: tv), player.remoteEndPoint?.isEmpty == false else { return true }
-        return player.isAt(tv.host)
-    }
-
     func supersedePlayback(on tv: TVDevice) {
         rokuPlayback?.supersede(on: tv, destination: destination(for: tv), sessions: locatedSessions(for: tv))
         cancelUnsentRokuPlaybackIfSuperseded()
@@ -983,12 +989,9 @@ final class WatchLibraryStore {
         return true
     }
 
-    private func prepareUnsentPlayback(on tv: TVDevice?) -> Bool {
-        guard !needsManualRokuPlayback(for: tv) else { return false }
-        if let tv, tv.brand == .roku {
-            rokuPlayback = makeRokuPlayback(for: tv, destination: destination(for: tv))
-        }
-        return true
+    private func prepareRokuPlayback(on tv: TVDevice?) {
+        guard let tv, tv.brand == .roku else { return }
+        rokuPlayback = makeRokuPlayback(for: tv, destination: destination(for: tv))
     }
 
     private func makeRokuPlayback(for tv: TVDevice, destination: JellyfinDestination) -> RokuPlayback {
@@ -997,18 +1000,18 @@ final class WatchLibraryStore {
         return playback
     }
 
-    /// Plays an item on the TV, opening the provider's app first if it isn't running.
+    /// Sends Play to the selected player. Plex may open its app first.
     func play(_ item: WatchItem, resume: Bool, on tv: TVDevice?, launch: @escaping Launch) {
-        onPlaybackRequest?()
-        perform(item, resume: resume, on: tv, launch: launch, playing: { $0.id == item.id })
+        let waitForOpen = preparePlaybackRequest(on: tv)
+        perform(item, resume: resume, on: tv, launch: launch, waitForOpen: waitForOpen)
     }
 
     /// Plays the next unwatched episode of a series, resuming it if it was started.
     func playNext(in series: WatchItem, on tv: TVDevice?, launch: @escaping Launch) {
         guard let api, let user = server?.userID else { return }
-        onPlaybackRequest?()
+        let waitForOpen = preparePlaybackRequest(on: tv)
         cancelPlayback()
-        guard prepareUnsentPlayback(on: tv) else { return }
+        prepareRokuPlayback(on: tv)
         attempt = Task {
             let next: WatchItem?
             do {
@@ -1030,263 +1033,283 @@ final class WatchLibraryStore {
                     return
                 }
                 // Everything watched (or never started): start from the first episode.
-                perform(series, on: tv, launch: launch, continuingNextEpisode: true, playing: { $0.seriesID == series.id })
+                perform(series, on: tv, launch: launch, waitForOpen: waitForOpen, continuingNextEpisode: true)
                 return
             }
-            perform(next, resume: true, on: tv, launch: launch, continuingNextEpisode: true, playing: { $0.id == next.id })
+            perform(next, resume: true, on: tv, launch: launch, waitForOpen: waitForOpen, continuingNextEpisode: true)
         }
     }
 
     func shuffle(_ series: WatchItem, on tv: TVDevice?, launch: @escaping Launch) {
-        onPlaybackRequest?()
-        perform(series, on: tv, launch: launch, shuffled: true, playing: { $0.seriesID == series.id })
+        let waitForOpen = preparePlaybackRequest(on: tv)
+        perform(series, on: tv, launch: launch, waitForOpen: waitForOpen, shuffled: true)
     }
 
-    /// Runs `command` against the chosen player and waits for playback confirmation.
-    ///
-    /// The app only takes play commands while it's in front, and the server keeps listing it for a
-    /// while after it's backgrounded, so a listed session proves nothing. Opening the app while it's
-    /// playing drops it back to its home screen, so only open it when nothing is playing.
+    private func preparePlaybackRequest(on tv: TVDevice?) -> WaitForJellyfinOpen? {
+        let localTV = provider == .jellyfin && destination(for: tv).targetsSelectedTV ? tv : nil
+        return onPlaybackRequest?(localTV)
+    }
+
     private func perform(_ item: WatchItem, resume: Bool = false, on tv: TVDevice?, launch: @escaping Launch,
-                         shuffled: Bool = false, continuingNextEpisode: Bool = false,
-                         playing: @escaping (WatchItem) -> Bool) {
+                         waitForOpen: WaitForJellyfinOpen?, shuffled: Bool = false, continuingNextEpisode: Bool = false) {
         guard let api else { return }
         if !continuingNextEpisode {
             cancelPlayback()
-            guard prepareUnsentPlayback(on: tv) else { return }
+            prepareRokuPlayback(on: tv)
         }
-        let name = item.name
         let id = UUID()
         launchID = id
-        let clock = ContinuousClock()
-        let plexDeadline = provider == .plex ? clock.now + .seconds(45) : nil
-        let isCurrent: @MainActor () -> Bool = { [weak self] in self?.launchID == id }
-        let bindsJellyfinSession = provider == .jellyfin && tv?.brand == .roku
-        attempt = Task { [self] in
+        let isCurrent: @MainActor @Sendable () -> Bool = { [weak self] in self?.launchID == id }
+        attempt = Task {
             defer {
-                if launchID == id {
+                if isCurrent() {
                     launchID = nil
                     rokuPlayback = nil
                     plexPlayback.endPlay()
                 }
             }
-            var refreshed = await refreshSessions()
-            guard !Task.isCancelled else { return }
-            let destination = destination(for: tv)
-            if (!refreshed && needsFreshPlaybackListing(for: tv)) ||
-                plexDeadline.map({ clock.now >= $0 }) == true {
-                if destination.targetsSelectedTV { playbackFeedbackTarget = tv?.name }
-                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
-                                                                          hasOtherPlayers: false, provider: provider))
-                return
-            }
-            let session = destination.session(in: locatedSessions(for: tv))
-            let tvName = destination.targetsSelectedTV ? tv?.name : nil
-            playbackFeedbackTarget = session?.displayName ?? tvName
-            var queuedPlexLaunchID: UUID?
-            var plexLaunchDispatchedAt: ContinuousClock.Instant?
-            let openApp: @MainActor (TVDevice) -> Bool? = { tv in
-                let app = self.provider == .jellyfin ? Self.launchApp(for: tv.brand)
-                    : CatalogApp.all.first { $0.id == "plex" }?.tvApp(for: tv.brand)
-                guard isCurrent(), self.rokuPlayback?.canOpenNativeApp != false, let app else { return nil }
-                guard let plexDeadline else { return launch(TVAppLaunch(app: app, isCurrent: isCurrent)) }
-                guard clock.now < plexDeadline else { return nil }
-                let id = UUID()
-                queuedPlexLaunchID = id
-                let request = TVAppLaunch(app: app, isCurrent: {
-                    isCurrent() && self.rokuPlayback?.canOpenNativeApp != false && queuedPlexLaunchID == id && clock.now < plexDeadline
-                }, onDispatch: {
-                    queuedPlexLaunchID = nil
-                    plexLaunchDispatchedAt = clock.now
-                })
-                let accepted = launch(request)
-                if !accepted { queuedPlexLaunchID = nil }
-                return accepted
-            }
-            let preparation: JellyfinDestination.Preparation = provider == .plex && session != nil ? .ready
-                : destination.prepare(for: session, on: tv, provider: provider, openApp: openApp)
-            // The first listing can go stale before a Play is sent.
-            let listedPlexPlayerIsOnTV = provider == .plex && tv.map { session?.isAt($0.host) == true } == true
-            var lastLocalPlexPlayerID = listedPlexPlayerIsOnTV ? session?.id : nil
-            switch preparation {
-            case .ready:
-                break
-            case .openingApp:
-                playbackFeedbackTarget = tv?.name
-                playStatus = .openingApp
-                if provider == .jellyfin {
-                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
-                }
-            case .couldNotOpen(let name, let needsPairing):
-                playStatus = .failed(provider == .plex
-                    ? String(localized: "Couldn't open Plex on \(name). Open Plex on the TV or choose another player.")
-                    : needsPairing
-                        ? String(localized: "\(name) isn't paired with this device. Pair it from the remote, or open Jellyfin on the TV yourself.")
-                        : String(localized: "Couldn't open Jellyfin on \(name). Connect to the TV or open Jellyfin directly."))
-                return
-            case .needsSession:
-                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
-                    hasOtherPlayers: !sessions.isEmpty, provider: provider))
-                return
-            }
-            let deadline = plexDeadline ?? clock.now + .seconds(45)
-            var playback = JellyfinPlaybackAttempt(destination: destination, keepsSessionBinding: bindsJellyfinSession)
-            var reopeningPlexPlayer: String?
-            while clock.now < deadline, !Task.isCancelled {
-                let refreshStartedAt = clock.now
-                refreshed = await refreshSessions()
-                guard !Task.isCancelled else { return }
-                if let plexDeadline, clock.now >= plexDeadline { break }
-                if let dispatchedAt = plexLaunchDispatchedAt {
-                    let readyAt = min(dispatchedAt + .seconds(4), deadline)
-                    if refreshStartedAt < readyAt {
-                        try? await clock.sleep(until: readyAt)
-                        continue
-                    }
-                    if let player = reopeningPlexPlayer {
-                        playback.allowRetryAfterReopen(for: player)
-                        reopeningPlexPlayer = nil
-                    }
-                }
-                let needsFreshSession = !refreshed && needsFreshPlaybackListing(for: tv)
-                if bindsJellyfinSession { playback.destination = self.destination(for: tv) }
-                let confirmationSessions: [WatchPlayer]? = if bindsJellyfinSession && refreshed,
-                                                              let listingStarted = latestSessionRefresh {
-                    if rokuPlayback?.unlocatedDeliveryWasInterrupted == true {
-                        []
-                    } else {
-                        sessions.map(sessionWithKnownAddress).filter { player in
-                            !rejectedRokuJellyfinSessions.contains { binding, rejection in
-                                listingStarted <= rejection.at && binding.matches(player)
-                            }
-                        }
-                    }
-                } else {
-                    nil
-                }
-                switch playback.next(in: needsFreshSession ? [] : locatedSessions(for: tv),
-                                     refreshed: refreshed, at: clock.now,
-                                     canDispatch: rokuPlayback?.canDispatch != false,
-                                     confirmingIn: confirmationSessions, playing: playing) {
-                case .wait:
-                    if refreshed, plexLaunchDispatchedAt == nil, queuedPlexLaunchID == nil,
-                       let player = lastLocalPlexPlayerID, let tv, destination.targetsSelectedTV {
-                        let rejected = playback.awaitsDisappearance(of: player)
-                        let blockingListing = locatedSessions(for: tv).contains { session in
-                            let onTV = session.isAt(tv.host)
-                            if rejected, session.id == player, onTV { return false }
-                            return onTV || session.id == player
-                        }
-                        if !blockingListing, openApp(tv) == true {
-                            reopeningPlexPlayer = player
-                            playbackFeedbackTarget = tv.name
-                            playStatus = .openingApp
-                        }
-                    }
-                case .confirmed:
-                    if let binding = playback.deliveredBinding,
-                       let confirmed = confirmationSessions?.first(where: {
-                           binding.matchesObservedAddress($0) && $0.nowPlaying.map(playing) == true
-                       }) {
-                        rejectedRokuJellyfinSessions = rejectedRokuJellyfinSessions.filter { binding, _ in
-                            !binding.matchesObservedAddress(confirmed)
-                        }
-                    }
-                    await didStartPlayback(name, shuffled: shuffled)
-                    return
-                case .send(let session):
-                    rokuPlayback?.bind(to: session)
-                    if cancelUnsentRokuPlaybackIfSuperseded() { return }
-                    guard rokuPlayback?.canDispatch != false else { break }
-                    let binding = WatchSessionBinding(session)
-                    let beginDispatch: WatchPlayDispatch?
-                    if rokuPlayback == nil {
-                        beginDispatch = nil
-                    } else {
-                        beginDispatch = { [weak self] in
-                            guard let self, self.launchID == id,
-                                  plexDeadline.map({ clock.now < $0 }) != false else { return false }
-                            var receiver = session
-                            var savedLocalSelection = false
-                            if bindsJellyfinSession {
-                                let sessions = self.locatedSessions(for: tv)
-                                let selected = self.destination(for: tv)
-                                guard let listed = sessions.first(where: binding.matchesObservedAddress),
-                                      selected.selectedClient == nil ||
-                                        selected.session(in: sessions).map(binding.matchesObservedAddress) == true else {
-                                    return false
-                                }
-                                receiver = listed
-                                savedLocalSelection = selected.selectedOnTV == true && selected.selectedSessionID == listed.id
-                                    && selected.selectedClient == listed.destinationID
-                                self.rokuPlayback?.bind(to: receiver)
-                            } else if !self.canDispatchPlexPlay(to: session, on: tv) {
-                                return false
-                            }
-                            guard self.rokuPlayback?.canDispatch == true else { return false }
-                            self.rokuPlayback?.markDispatched(to: receiver, savedLocalSelection: savedLocalSelection)
-                            return true
-                        }
-                    }
-                    playbackFeedbackTarget = session.displayName ?? tvName
-                    let failure: Error?
-                    if provider == .plex {
-                        queuedPlexLaunchID = nil
-                        plexPlayback.beginPlay(on: session.id, at: clock.now)
-                        playStatus = .starting(name, shuffled: shuffled)
-                    }
-                    do {
-                        let receipt = try await api.play([item.id], on: session.id, command: shuffled ? .shuffle : .now,
-                                                         startTicks: resume ? item.resumeTicks : nil, deadline: plexDeadline,
-                                                         beginDispatch: beginDispatch)
-                        guard !Task.isCancelled else { return }
-                        if case .plexQueue(let queueID) = receipt, let playerAPI = api as? any WatchQueuePlaybackAPI {
-                            await confirmPlexPlayback(playerAPI, queueID: queueID, on: session.id, name: name,
-                                                      shuffled: shuffled)
-                            return
-                        }
-                        failure = nil
-                    } catch is CancellationError {
-                        guard !Task.isCancelled else { return }
-                        break
-                    } catch {
-                        failure = error
-                    }
-                    guard !Task.isCancelled else { return }
-                    plexPlayback.endPlay()
-                    let rejected = JellyfinPlaybackAttempt.missingPlayer(failure)
-                    if provider == .plex, let failure, !rejected {
-                        playStatus = .failed(failure.localizedDescription)
+            let command: WatchPlayCommand = shuffled ? .shuffle : .now
+            let startTicks = resume ? item.resumeTicks : nil
+            if provider == .jellyfin, let api = api as? any WatchSessionPlaybackAPI {
+                var openedAt: ContinuousClock.Instant?
+                if let waitForOpen, let tv {
+                    playbackFeedbackTarget = tv.name
+                    playStatus = .openingApp
+                    openedAt = await waitForOpen()
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    guard openedAt != nil else {
+                        playStatus = .failed(String(localized: "Couldn't open Jellyfin on \(tv.name). Connect to the TV or open Jellyfin directly."))
                         return
                     }
-                    let dispatched = bindsJellyfinSession ? (rokuPlayback?.dispatchedPlayer ?? session) : session
-                    playback.record(failure, for: dispatched, at: clock.now)
-                    if rejected, bindsJellyfinSession, let binding = rokuPlayback?.dispatchedLocalBinding {
-                        let latest = sessions.map(sessionWithKnownAddress).first(where: binding.matches)
-                        rejectedRokuJellyfinSessions[binding] = RokuJellyfinRejection(
-                            at: .now, itemID: latest?.nowPlaying?.id ?? dispatched.nowPlaying?.id)
-                        if !playback.hasDeliveryToConfirm, needsManualRokuPlayback(for: tv) {
-                            cancelPlayAttempt()
-                            return
-                        }
-                    }
-                    if rejected, !playback.hasDeliveryToConfirm {
-                        rokuPlayback?.didDispatch = false
-                        if cancelUnsentRokuPlaybackIfSuperseded() { return }
-                    }
-                    if provider == .plex, rejected, let tv, session.isAt(tv.host) {
-                        lastLocalPlexPlayerID = session.id
-                        if plexLaunchDispatchedAt != nil, destination.targetsSelectedTV {
-                            playback.allowRetryAfterReopen(for: session.id)
-                        }
-                    }
-                    playStatus = .starting(name, shuffled: shuffled)
                 }
-                try? await Task.sleep(for: .seconds(1.5))
+                await sendJellyfinPlay(item, command: command, startTicks: startTicks, on: tv,
+                                      api: api, openedAt: openedAt, isCurrent: isCurrent)
+            } else if let api = api as? any WatchQueuePlaybackAPI {
+                await startPlexPlayback(item, command: command, startTicks: startTicks, on: tv,
+                                        launch: launch, api: api, isCurrent: isCurrent)
             }
-            guard !Task.isCancelled else { return }
-            playStatus = .failed(playback.failureMessage(on: tv?.brand, sessions: sessions, refreshed: refreshed, provider: provider))
         }
+    }
+
+    private func sendJellyfinPlay(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,
+                                 on tv: TVDevice?, api: any WatchSessionPlaybackAPI,
+                                 openedAt: ContinuousClock.Instant?,
+                                 isCurrent: @escaping @MainActor @Sendable () -> Bool) async {
+        let clock = ContinuousClock()
+        let deadline = (openedAt ?? clock.now) + .seconds(JellyfinAPI.requestTimeout)
+        let isRoku = tv?.brand == .roku
+        let openedTVHost = openedAt.flatMap { _ in tv?.host }
+        if let openedAt {
+            // A native launch can leave the old idle receiver listed while the app starts.
+            do { try await clock.sleep(until: openedAt + .seconds(4)) } catch { return }
+        }
+
+        var destination = destination(for: tv)
+        var refreshed = false
+        var receiver: WatchPlayer?
+        while !Task.isCancelled, isCurrent(), clock.now < deadline {
+            refreshed = await refreshSessions()
+            guard !Task.isCancelled, isCurrent() else { return }
+            destination = self.destination(for: tv)
+            receiver = jellyfinPlayTarget(destination, sessions: locatedSessions(for: tv), isRoku: isRoku)
+            if let openedTVHost, receiver?.isAt(openedTVHost) != true { receiver = nil }
+            guard openedAt != nil, refreshed, receiver == nil else { break }
+            do { try await clock.sleep(until: min(deadline, clock.now + .milliseconds(500))) }
+            catch { return }
+        }
+        guard !Task.isCancelled, isCurrent() else { return }
+        let tvName = destination.targetsSelectedTV ? tv?.name : nil
+        playbackFeedbackTarget = tvName
+        guard refreshed, clock.now < deadline, let receiver else {
+            playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
+                                                                      hasOtherPlayers: !jellyfinAlternatePlayers(for: tv).isEmpty))
+            return
+        }
+
+        let addressPolicy: JellyfinReceiverAddressPolicy = openedAt == nil
+            ? destination.playbackAddressPolicy(for: receiver, on: tv?.brand) : .sameAddress
+        let resolveSession: JellyfinPlaySession = { [weak self] in
+            guard let self, isCurrent(), clock.now < deadline else { return nil }
+            let players = self.locatedSessions(for: tv)
+            let destination = self.destination(for: tv)
+            guard let target = self.jellyfinPlayTarget(destination, sessions: players, isRoku: isRoku),
+                  destination.receiverForDispatch(in: players, originally: receiver, addressPolicy: addressPolicy) == target else {
+                return nil
+            }
+            self.rokuPlayback?.bind(to: target)
+            guard self.rokuPlayback?.canDispatch != false else { return nil }
+            let savedLocal = destination.selectedOnTV == true && destination.selectedSessionID == target.id
+            self.rokuPlayback?.markDispatched(to: target, savedLocalSelection: savedLocal)
+            self.playbackFeedbackTarget = target.displayName ?? tvName
+            return target.id
+        }
+        playbackFeedbackTarget = receiver.displayName ?? tvName
+        playStatus = .starting(item.name, shuffled: command == .shuffle)
+        do {
+            _ = try await api.play([item.id], command: command, startTicks: startTicks, resolveSession: resolveSession)
+        } catch {
+            guard !Task.isCancelled, isCurrent() else { return }
+            switch error {
+            case is CancellationError, JellyfinAPI.Failure.status(404):
+                if let local = rokuPlayback?.dispatchedLocalBinding {
+                    rejectedRokuJellyfinSessions[local] = clock.now
+                }
+                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: true,
+                    hasOtherPlayers: jellyfinAlternatePlayers(for: tv).contains { $0.id != receiver.id }))
+            case JellyfinAPI.Failure.status(let code) where (400..<500).contains(code) && code != 408:
+                playStatus = .failed(error.localizedDescription)
+            default:
+                playStatus = .failed(String(localized: "Couldn't confirm delivery. Check the selected player before trying again."))
+            }
+            return
+        }
+        guard !Task.isCancelled, isCurrent() else { return }
+        rokuPlayback = nil
+        playStatus = .requestSent
+        async let home: Void = refreshHome()
+        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        if isCurrent(), playStatus == .requestSent { clearStatus() }
+        await home
+    }
+
+    private func startPlexPlayback(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,
+                                   on tv: TVDevice?, launch: @escaping Launch, api: any WatchQueuePlaybackAPI,
+                                   isCurrent: @escaping @MainActor @Sendable () -> Bool) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(45)
+        var refreshed = await refreshSessions()
+        guard !Task.isCancelled, isCurrent() else { return }
+        let destination = destination(for: tv)
+        let tvName = destination.targetsSelectedTV ? tv?.name : nil
+        guard refreshed, clock.now < deadline else {
+            playbackFeedbackTarget = tvName
+            playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
+                                                                      hasOtherPlayers: false, provider: .plex))
+            return
+        }
+
+        let session = destination.session(in: locatedSessions(for: tv))
+        playbackFeedbackTarget = session?.displayName ?? tvName
+        var queuedLaunchID: UUID?
+        var launchDispatchedAt: ContinuousClock.Instant?
+        let openApp: @MainActor (TVDevice) -> Bool? = { tv in
+            guard isCurrent(), self.rokuPlayback?.canOpenNativeApp != false, clock.now < deadline,
+                  let app = CatalogApp.all.first(where: { $0.id == "plex" })?.tvApp(for: tv.brand) else { return nil }
+            let id = UUID()
+            queuedLaunchID = id
+            let request = TVAppLaunch(app: app, isCurrent: {
+                isCurrent() && self.rokuPlayback?.canOpenNativeApp != false && queuedLaunchID == id && clock.now < deadline
+            }, onDispatch: {
+                queuedLaunchID = nil
+                launchDispatchedAt = clock.now
+            })
+            let accepted = launch(request)
+            if !accepted { queuedLaunchID = nil }
+            return accepted
+        }
+
+        var lastLocalPlayerID = tv.map { session?.isAt($0.host) == true } == true ? session?.id : nil
+        if session == nil {
+            guard destination.targetsSelectedTV, let tv, let accepted = openApp(tv) else {
+                playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
+                                                                          hasOtherPlayers: !sessions.isEmpty, provider: .plex))
+                return
+            }
+            guard accepted else {
+                playStatus = .failed(String(localized: "Couldn't open Plex on \(tv.name). Open Plex on the TV or choose another player."))
+                return
+            }
+            playbackFeedbackTarget = tv.name
+            playStatus = .openingApp
+        }
+        var retry = PlexPlaybackRetry()
+        var reopeningPlayer: String?
+        while clock.now < deadline, !Task.isCancelled {
+            let refreshStartedAt = clock.now
+            refreshed = await refreshSessions()
+            guard !Task.isCancelled, isCurrent() else { return }
+            if clock.now >= deadline { break }
+            if let launchDispatchedAt {
+                let readyAt = min(launchDispatchedAt + .seconds(4), deadline)
+                if refreshStartedAt < readyAt {
+                    try? await clock.sleep(until: readyAt)
+                    continue
+                }
+                if let player = reopeningPlayer {
+                    retry.allowRetryAfterReopen(for: player)
+                    reopeningPlayer = nil
+                }
+            }
+            let candidates = retry.candidates(in: locatedSessions(for: tv), refreshed: refreshed)
+            if let player = destination.session(in: candidates), rokuPlayback?.canDispatch != false {
+                rokuPlayback?.bind(to: player)
+                if cancelUnsentRokuPlaybackIfSuperseded() { return }
+                guard rokuPlayback?.canDispatch != false else { break }
+                let beginDispatch: WatchPlayDispatch?
+                if rokuPlayback == nil {
+                    beginDispatch = nil
+                } else {
+                    beginDispatch = { [weak self] in
+                        guard let self, isCurrent(), clock.now < deadline, self.rokuPlayback?.canDispatch == true,
+                              self.canDispatchPlexPlay(to: player, on: tv) else { return false }
+                        self.rokuPlayback?.didDispatch = true
+                        return true
+                    }
+                }
+                queuedLaunchID = nil
+                playbackFeedbackTarget = player.displayName ?? tvName
+                plexPlayback.beginPlay(on: player.id, at: clock.now)
+                playStatus = .starting(item.name, shuffled: command == .shuffle)
+                do {
+                    let receipt = try await api.play([item.id], on: player.id, command: command, startTicks: startTicks,
+                                                     deadline: deadline, beginDispatch: beginDispatch)
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    if case .plexQueue(let queueID) = receipt {
+                        await confirmPlexPlayback(api, queueID: queueID, on: player.id,
+                                                  name: item.name, shuffled: command == .shuffle)
+                    } else {
+                        playStatus = .failed(PlexAPI.Failure.deliveryUnknown.localizedDescription)
+                    }
+                    return
+                } catch is CancellationError {
+                    guard !Task.isCancelled, isCurrent() else { return }
+                } catch PlexAPI.Failure.playerUnavailable {
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    plexPlayback.endPlay()
+                    retry.reject(player.id)
+                    rokuPlayback?.didDispatch = false
+                    if cancelUnsentRokuPlaybackIfSuperseded() { return }
+                    if let tv, player.isAt(tv.host) {
+                        lastLocalPlayerID = player.id
+                        if launchDispatchedAt != nil, destination.targetsSelectedTV {
+                            retry.allowRetryAfterReopen(for: player.id)
+                        }
+                    }
+                } catch {
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    playStatus = .failed(error.localizedDescription)
+                    return
+                }
+            } else if refreshed, launchDispatchedAt == nil, queuedLaunchID == nil,
+                      let player = lastLocalPlayerID, let tv, destination.targetsSelectedTV {
+                let rejected = retry.awaitsDisappearance(of: player)
+                let blockingListing = locatedSessions(for: tv).contains { session in
+                    let onTV = session.isAt(tv.host)
+                    if rejected, session.id == player, onTV { return false }
+                    return onTV || session.id == player
+                }
+                if !blockingListing, openApp(tv) == true {
+                    reopeningPlayer = player
+                    playbackFeedbackTarget = tv.name
+                    playStatus = .openingApp
+                }
+            }
+            try? await clock.sleep(for: .seconds(1.5))
+        }
+        guard !Task.isCancelled, isCurrent() else { return }
+        let candidates = retry.candidates(in: sessions, refreshed: refreshed)
+        playStatus = .failed(destination.unavailablePlayerMessage(on: tv?.brand, refreshed: refreshed,
+                                                                  hasOtherPlayers: !candidates.isEmpty, provider: .plex))
     }
 
     private func confirmPlexPlayback(_ api: any WatchQueuePlaybackAPI, queueID: Int, on player: String,
@@ -1301,7 +1324,7 @@ final class WatchLibraryStore {
             }
             if read == .stopped(queueID: queueID) {
                 plexPlayback.endPlay()
-                plexPlayback.observe(read, on: player, started: .now)
+                observePlexPlayback(read, on: player, started: .now)
                 break
             }
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
@@ -1311,16 +1334,13 @@ final class WatchLibraryStore {
     }
 
     private func didStartPlayback(_ name: String, shuffled: Bool,
-                                  plex: (player: String, snapshot: PlexPlaybackSnapshot)? = nil) async {
+                                  plex: (player: String, snapshot: PlexPlaybackSnapshot)) async {
         launchID = nil
         rokuPlayback = nil
         plexPlayback.endPlay()
-        onPlaybackStarted?()
-        if let plex {
-            plexPlayback.observe(.active(plex.snapshot), on: plex.player, started: .now)
-        }
+        observePlexPlayback(.active(plex.snapshot), on: plex.player, started: .now)
         playStatus = .sent(name, shuffled: shuffled)
-        if plex != nil { await refreshSessions() }
+        await refreshSessions()
         do { try await Task.sleep(for: .seconds(3)) } catch { return }
         if case .sent = playStatus { clearStatus() }
         await refreshHome()
@@ -1436,7 +1456,7 @@ final class WatchLibraryStore {
             let started = ContinuousClock.now
             let checked = (try? await api.videoPlayback(on: player)) ?? .unavailable
             guard !Task.isCancelled, isCurrent() else { return }
-            plexPlayback.observe(checked, on: player, started: started)
+            observePlexPlayback(checked, on: player, started: started)
             guard let action = plexPlayback.command(command, seekBy: seconds, for: presented, checked: checked) else { return }
             try? await api.send(action, to: player) {
                 guard isCurrent(), self.plexPlayback.permits(presented, checked: checked) else { return false }
@@ -1477,15 +1497,6 @@ final class WatchLibraryStore {
         }
     }
 
-    /// How to open the Jellyfin app on each kind of TV, where it has one.
-    static func launchApp(for brand: TVBrand) -> TVApp? {
-        switch brand {
-        case .androidTV: TVApp(name: "Jellyfin", launchID: "market://launch?id=org.jellyfin.androidtv")
-        case .roku: TVApp(name: "Jellyfin", launchID: "592369")
-        case .lg: TVApp(name: "Jellyfin", launchID: "org.jellyfin.webos")
-        case .samsung: nil
-        }
-    }
 }
 
 // MARK: - Storage

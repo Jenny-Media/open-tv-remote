@@ -13,15 +13,22 @@ enum WatchPlaybackControl: String { case playPause = "PlayPause", stop = "Stop",
 enum WatchPlayReceipt: Equatable, Sendable { case sent, plexQueue(Int) }
 
 typealias WatchPlayDispatch = @MainActor @Sendable () -> Bool
+typealias JellyfinPlaySession = @MainActor @Sendable () -> String?
 
-/// Submit the request in the same actor turn as the permission check.
 @MainActor
 func submitWatchPlay(_ request: URLRequest, using session: URLSession, beginDispatch: WatchPlayDispatch)
+    async throws -> (Data, URLResponse) {
+    try await submitWatchPlay(using: session) { beginDispatch() ? request : nil }
+}
+
+/// Resolve the request and submit it in the same actor turn.
+@MainActor
+func submitWatchPlay(using session: URLSession, makeRequest: @MainActor () -> URLRequest?)
     async throws -> (Data, URLResponse) {
     let currentTask = OSAllocatedUnfairLock<URLSessionDataTask?>(initialState: nil)
     return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { @MainActor continuation in
-            guard !Task.isCancelled, beginDispatch() else {
+            guard !Task.isCancelled, let request = makeRequest() else {
                 continuation.resume(throwing: CancellationError())
                 return
             }
@@ -52,15 +59,17 @@ protocol WatchLibraryAPI: Sendable {
     func seasons(user: String, series: String) async throws -> [WatchItem]
     func episodes(user: String, series: String, season: String) async throws -> [WatchItem]
     func sessions(user: String) async throws -> [WatchPlayer]
-    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
-              deadline: ContinuousClock.Instant?, beginDispatch: WatchPlayDispatch?) async throws -> WatchPlayReceipt
 }
 
 protocol WatchSessionPlaybackAPI: WatchLibraryAPI {
+    func play(_ items: [String], command: WatchPlayCommand, startTicks: Int64?,
+              resolveSession: JellyfinPlaySession) async throws -> WatchPlayReceipt
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws
 }
 
 protocol WatchQueuePlaybackAPI: WatchLibraryAPI {
+    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
+              deadline: ContinuousClock.Instant?, beginDispatch: WatchPlayDispatch?) async throws -> WatchPlayReceipt
     func videoPlayback(on session: String) async throws -> PlexPlaybackRead
     func send(_ command: PlexTransportCommand, to player: String,
               isCurrent: @escaping @MainActor @Sendable () -> Bool) async throws
@@ -86,9 +95,11 @@ struct JellyfinAPI: WatchSessionPlaybackAPI {
         }
     }
 
+    static let requestTimeout: TimeInterval = 8
+
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForRequest = requestTimeout
         config.waitsForConnectivity = false
         return URLSession(configuration: config, delegate: LocalTrustDelegate(), delegateQueue: nil)
     }()
@@ -106,25 +117,30 @@ struct JellyfinAPI: WatchSessionPlaybackAPI {
         return "MediaBrowser " + fields.joined(separator: ", ")
     }
 
-    private func request(_ method: String, _ path: String, query: [String: String?] = [:],
-                         body: [String: Any]? = nil, beginDispatch: WatchPlayDispatch? = nil) async throws -> Data {
+    private func makeRequest(_ method: String, _ path: String, query: [String: String?]) -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         let items = query.compactMap { key, value in value.map { URLQueryItem(name: key, value: $0) } }
         if !items.isEmpty { components.queryItems = items.sorted { $0.name < $1.name } }
         var req = URLRequest(url: components.url!)
         req.httpMethod = method
         req.setValue(authorization, forHTTPHeaderField: "Authorization")
+        return req
+    }
+
+    private func request(_ method: String, _ path: String, query: [String: String?] = [:],
+                         body: [String: Any]? = nil) async throws -> Data {
+        var req = makeRequest(method, path, query: query)
         if let body {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        return try await responseData { try await Self.session.data(for: req) }
+    }
+
+    private func responseData(sending request: () async throws -> (Data, URLResponse)) async throws -> Data {
         let result: (Data, URLResponse)
         do {
-            if let beginDispatch {
-                result = try await submitWatchPlay(req, using: Self.session, beginDispatch: beginDispatch)
-            } else {
-                result = try await Self.session.data(for: req)
-            }
+            result = try await request()
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -247,11 +263,17 @@ struct JellyfinAPI: WatchSessionPlaybackAPI {
     }
 
     /// Shuffle takes a container (a series, a season) and plays everything in it in random order.
-    func play(_ items: [String], on session: String, command: WatchPlayCommand, startTicks: Int64?,
-              deadline: ContinuousClock.Instant? = nil, beginDispatch: WatchPlayDispatch? = nil) async throws -> WatchPlayReceipt {
-        _ = try await request("POST", "Sessions/\(session)/Playing", query: [
+    func play(_ items: [String], command: WatchPlayCommand, startTicks: Int64?,
+              resolveSession: JellyfinPlaySession) async throws -> WatchPlayReceipt {
+        let query: [String: String?] = [
             "playCommand": command.rawValue, "itemIds": items.joined(separator: ","), "startPositionTicks": startTicks.map(String.init),
-        ], beginDispatch: beginDispatch)
+        ]
+        _ = try await responseData {
+            try await submitWatchPlay(using: Self.session) {
+                guard let session = resolveSession() else { return nil }
+                return makeRequest("POST", "Sessions/\(session)/Playing", query: query)
+            }
+        }
         return .sent
     }
 
@@ -351,7 +373,6 @@ struct WatchPlayer: Decodable, Identifiable, Hashable, Sendable {
     let nowPlaying: WatchItem?
     let playState: PlayState?
     var userID: String? = nil
-
     struct PlayState: Decodable, Hashable, Sendable {
         let positionTicks: Int64?
         let isPaused: Bool?

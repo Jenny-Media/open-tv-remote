@@ -1,6 +1,8 @@
 import Foundation
 import Observation
 
+typealias WaitForJellyfinOpen = @MainActor () async -> ContinuousClock.Instant?
+
 @MainActor
 @Observable
 final class AppModel: TVDriverDelegate {
@@ -91,12 +93,29 @@ final class AppModel: TVDriverDelegate {
     let jellyfin = WatchLibraryStore()
     let plex = WatchLibraryStore(provider: .plex)
     private(set) var jellyfinRokuLaunchUnconfirmed = false
-    let preferredWatchPlaybackProvider = UserDefaults.standard.string(forKey: WatchProvider.browsePreferenceKey)
-        .flatMap(WatchProvider.init(rawValue:)) ?? .jellyfin
-    var watchPlaybackProvider: WatchProvider? {
+    private nonisolated static let watchControlPreferenceKey = "watch.controlProvider.v1"
+    var watchPlaybackProvider = UserDefaults.standard.string(forKey: AppModel.watchControlPreferenceKey)
+        .flatMap(WatchProvider.init(rawValue:)) {
         didSet {
-            if watchPlaybackProvider != oldValue { plex.invalidatePlexPlayback() }
+            guard watchPlaybackProvider != oldValue else { return }
+            #if DEBUG
+            let shouldSave = !DemoMode.isEnabled
+            #else
+            let shouldSave = true
+            #endif
+            if shouldSave {
+                UserDefaults.standard.set(watchPlaybackProvider?.rawValue, forKey: Self.watchControlPreferenceKey)
+            }
+            plex.invalidatePlexPlayback()
         }
+    }
+
+    var watchLibraries: [WatchLibraryStore] { [jellyfin, plex].filter(\.isReady) }
+
+    var watchPlaybackLibrary: WatchLibraryStore? {
+        let libraries = watchLibraries
+        let provider = watchPlaybackProvider ?? .jellyfin
+        return libraries.first { $0.provider == provider } ?? libraries.first
     }
 
     private func reconcileWatchTVs(_ changes: TVDeviceChanges) {
@@ -111,8 +130,23 @@ final class AppModel: TVDriverDelegate {
         }
     }
     @ObservationIgnored private var directLaunchID: UUID? {
-        didSet { awaitingRokuJellyfinLaunchResult = false }
+        didSet {
+            awaitingRokuJellyfinLaunchResult = false
+            jellyfinOpen = nil
+        }
     }
+    private struct JellyfinOpen {
+        let dispatchDeadline: ContinuousClock.Instant
+        let expiresWhileQueued: Bool
+        var dispatchedAt: ContinuousClock.Instant?
+
+        var joinUntil: ContinuousClock.Instant {
+            dispatchedAt.map { $0 + .seconds(JellyfinAPI.requestTimeout) } ?? dispatchDeadline
+        }
+
+        var hasExpired: Bool { expiresWhileQueued && ContinuousClock.now >= dispatchDeadline }
+    }
+    @ObservationIgnored private var jellyfinOpen: JellyfinOpen?
     @ObservationIgnored private var awaitingRokuJellyfinLaunchResult = false
     @ObservationIgnored private var relocateTask: Task<Void, Never>?
     @ObservationIgnored private var relocationAttempted = false
@@ -703,29 +737,52 @@ final class AppModel: TVDriverDelegate {
     }
 
     private func configureWatchPlayback() {
-        jellyfin.onPlaybackRequest = { [weak self] in
-            self?.directLaunchID = nil
-            self?.plex.cancelPlayback()
+        jellyfin.onPlaybackRequest = { [weak self] localTV in
+            guard let self else { return nil }
+            plex.cancelPlayback()
+            if let localTV, localTV.id == currentID, let id = directLaunchID,
+               let jellyfinOpen, ContinuousClock.now < jellyfinOpen.joinUntil {
+                return { [weak self] in
+                    await self?.waitForJellyfinOpen(id)
+                }
+            }
+            directLaunchID = nil
+            return nil
         }
-        plex.onPlaybackRequest = { [weak self] in
+        plex.onPlaybackRequest = { [weak self] _ in
             self?.directLaunchID = nil
             self?.jellyfin.cancelPlayback()
+            return nil
         }
-        jellyfin.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .jellyfin }
-        plex.onPlaybackStarted = { [weak self] in self?.watchPlaybackProvider = .plex }
     }
 
-    private static let rokuJellyfinApp = CatalogApp.all.first { $0.id == "jellyfin" }?.tvApp(for: .roku)
+    private func waitForJellyfinOpen(_ id: UUID) async -> ContinuousClock.Instant? {
+        let clock = ContinuousClock()
+        while directLaunchID == id, let jellyfinOpen, jellyfinOpen.dispatchedAt == nil,
+              clock.now < jellyfinOpen.dispatchDeadline {
+            do { try await clock.sleep(until: min(jellyfinOpen.dispatchDeadline, clock.now + .milliseconds(50))) }
+            catch { return nil }
+        }
+        guard !Task.isCancelled, directLaunchID == id else { return nil }
+        return jellyfinOpen?.dispatchedAt
+    }
 
-    func openJellyfinOnRoku() {
-        guard current?.brand == .roku, let app = Self.rokuJellyfinApp else { return }
-        launch(app)
+    @discardableResult
+    func openJellyfinOnTV() -> Bool {
+        guard let tv = current, let app = CatalogApp.jellyfin?.tvApp(for: tv.brand) else { return false }
+        return launch(app, expiresWhileQueued: true)
     }
 
     /// Returns false when there's no paired TV to send it to.
     @discardableResult
     func launch(_ app: TVApp) -> Bool {
-        if let tv = current, tv.brand == .roku, app.launchID == Self.rokuJellyfinApp?.launchID {
+        launch(app, expiresWhileQueued: false)
+    }
+
+    private func launch(_ app: TVApp, expiresWhileQueued: Bool) -> Bool {
+        guard let tv = current else { return false }
+        let opensJellyfin = app.launchID == CatalogApp.jellyfin?.launchID(for: tv.brand)
+        if tv.brand == .roku, opensJellyfin {
             jellyfin.supersedePlayback(on: tv)
             plex.supersedePlayback(on: tv)
             let queued = launchDirectly(app) { [weak self] accepted in
@@ -738,14 +795,23 @@ final class AppModel: TVDriverDelegate {
         }
         jellyfin.cancelPlayback()
         plex.cancelPlayback()
-        return launchDirectly(app)
+        let open = opensJellyfin ? JellyfinOpen(dispatchDeadline: ContinuousClock.now + .seconds(JellyfinAPI.requestTimeout),
+                                               expiresWhileQueued: expiresWhileQueued) : nil
+        return launchDirectly(app, jellyfinOpen: open)
     }
 
-    private func launchDirectly(_ app: TVApp, onRokuResult: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
+    private func launchDirectly(_ app: TVApp, jellyfinOpen open: JellyfinOpen? = nil,
+                                onRokuResult: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
         let id = UUID()
         directLaunchID = id
-        return launch(TVAppLaunch(app: app, isCurrent: { [weak self] in self?.directLaunchID == id },
-                                  onRokuResult: onRokuResult))
+        jellyfinOpen = open
+        let accepted = launch(TVAppLaunch(app: app, isCurrent: { [weak self] in
+            self?.directLaunchID == id && open?.hasExpired != true
+        }, onDispatch: { [weak self] in
+            self?.jellyfinOpen?.dispatchedAt = .now
+        }, onRokuResult: onRokuResult))
+        if !accepted { directLaunchID = nil }
+        return accepted
     }
 
     @discardableResult

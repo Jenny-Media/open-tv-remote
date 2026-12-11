@@ -39,6 +39,8 @@ extension CatalogApp {
         Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 
+    static let jellyfin = all.first { $0.id == "jellyfin" }
+
     static let all: [CatalogApp] = [
         CatalogApp(id: "netflix", name: "Netflix", iconName: "app-netflix", background: rgb(0x111111), foreground: rgb(0xE50914),
                    androidLink: "https://www.netflix.com/title", rokuID: "12", samsungID: "3201907018807", lgID: "netflix"),

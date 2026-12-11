@@ -46,7 +46,7 @@ struct RemoteDriverTests {
         let jellyfinCancellations = model.jellyfin.playbackCancellations
         let plexCancellations = model.plex.playbackCancellations
 
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
         LocalHTTP.complete("/launch/592369", status: 404)
         await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
@@ -127,7 +127,7 @@ struct RemoteDriverTests {
         model.select(saved)
         await waitUntil { model.state == .connected }
         model.discovery.completedResults = [found]
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
         LocalHTTP.complete("/launch/592369", status: nil)
         await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
@@ -135,7 +135,7 @@ struct RemoteDriverTests {
         #expect(model.jellyfinRokuLaunchUnconfirmed)
         #expect(LocalHTTP.started == ["/launch/592369"])
 
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         #expect(model.jellyfinRokuLaunchUnconfirmed)
         await waitUntil { LocalHTTP.completions["/launch/592369"] != nil }
         LocalHTTP.complete("/launch/592369", status: 200)
@@ -153,12 +153,12 @@ struct RemoteDriverTests {
         model.select(tv)
         await waitUntil { model.state == .connected }
         let path = "/launch/592369"
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions[path] != nil }
         LocalHTTP.complete(path, status: 404)
         await waitUntil { model.jellyfinRokuLaunchUnconfirmed }
 
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions[path] != nil }
         #expect(model.launch(TVApp(name: "Netflix", launchID: "12")))
         LocalHTTP.complete(path, status: 200)
@@ -184,7 +184,7 @@ struct RemoteDriverTests {
         model.select(saved)
         await waitUntil { model.state == .connected }
         let path = "/launch/592369"
-        model.openJellyfinOnRoku()
+        model.openJellyfinOnTV()
         await waitUntil { LocalHTTP.completions[path] != nil }
         #expect(!model.jellyfinRokuLaunchUnconfirmed)
 
@@ -413,6 +413,35 @@ struct RemoteDriverTests {
         #expect(model.submitKeyboardDraft("Z"))
         #expect(socket.sent.filter { $0.contains("insertText") }.count == 1)
         #expect(model.typed.isEmpty)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func jellyfinPlayWaitsForTheExplicitLGOpen(fromApps: Bool, superseded: Bool) async throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let tv = TVDevice(name: "LG TV", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(tv) }
+        #expect(model.select(tv))
+        let socket = try #require(LocalWebSocket.instances.first)
+        #expect(model.state == .connecting)
+        if fromApps {
+            let app = try #require(CatalogApp.jellyfin?.tvApp(for: .lg))
+            #expect(model.launch(app))
+        } else {
+            #expect(model.openJellyfinOnTV())
+        }
+        let waitForOpen = try #require(model.jellyfin.onPlaybackRequest?(tv))
+        let pendingPlay = Task { await waitForOpen() }
+        #expect(socket.sent.allSatisfy { !$0.contains("system.launcher") })
+
+        if superseded {
+            #expect(model.launch(TVApp(name: "Plex", launchID: "cdp-30")))
+        }
+        socket.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
+        #expect((await pendingPlay.value != nil) == !superseded)
+        let launches = socket.sent.filter { $0.contains("system.launcher") }
+        #expect(launches.count == 1)
+        #expect(launches.first?.contains(superseded ? "cdp-30" : "org.jellyfin.webos") == true)
     }
 
     @Test func quickKeyboardOnIdleSamsungReconnectsAndWaitsForExplicitRetry() throws {

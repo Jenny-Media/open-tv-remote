@@ -3,20 +3,12 @@ import SwiftUI
 extension EnvironmentValues {
     @Entry var watchPath: Binding<[WatchLibraryRoute]> = .constant([])
     @Entry var watchBrowserIsActive = true
-    @Entry var watchNeedsManualRokuPlayback = false
+    @Entry var watchJellyfinPlaybackGuidance: WatchLibraryStore.JellyfinPlaybackGuidance? = nil
 }
 
 extension AppModel {
-    var watchLibraries: [WatchLibraryStore] { [jellyfin, plex].filter(\.isReady) }
-
-    var watchPlaybackLibrary: WatchLibraryStore? {
-        let libraries = watchLibraries
-        let playing = libraries.filter { $0.target(for: current)?.nowPlaying != nil }
-        return libraries.first { $0.provider == watchPlaybackProvider }
-            ?? playing.first { $0.provider == preferredWatchPlaybackProvider }
-            ?? playing.first
-            ?? libraries.first { $0.provider == preferredWatchPlaybackProvider }
-            ?? libraries.first
+    func selectWatchControls(_ library: WatchLibraryStore) {
+        watchPlaybackProvider = library.provider
     }
 
     func selectWatchPlayback(_ library: WatchLibraryStore, player: WatchPlayer?) {
@@ -127,7 +119,7 @@ struct WatchScreen: View {
     private var home: some View {
         let libraries = model.watchLibraries
         let library = libraries.first { $0.provider == provider } ?? libraries.first
-        let needsManualRokuPlayback = library?.needsManualRokuPlayback(for: model.current) == true
+        let playbackGuidance = library?.jellyfinPlaybackGuidance(for: model.current)
         return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
@@ -140,8 +132,8 @@ struct WatchScreen: View {
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("watchBrowseProvider")
                 }
-                if let library, needsManualRokuPlayback {
-                    WatchRokuPlaybackGuidance().environment(library)
+                if let library {
+                    WatchJellyfinPlaybackActions(guidance: playbackGuidance).environment(library)
                 }
                 if let library, !library.pins.isEmpty {
                     WatchPinnedGrid().environment(library)
@@ -160,7 +152,7 @@ struct WatchScreen: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.background)
-        .environment(\.watchNeedsManualRokuPlayback, needsManualRokuPlayback)
+        .environment(\.watchJellyfinPlaybackGuidance, playbackGuidance)
     }
 
     private var header: some View {
