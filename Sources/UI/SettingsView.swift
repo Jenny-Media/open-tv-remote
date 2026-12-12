@@ -112,8 +112,15 @@ struct SettingsView: View {
                             })
                         }
                     } header: {
+                        #if os(iOS)
+                        Text("Favorite TV Apps")
+                        #else
                         Text("Apps on the Watch page")
+                        #endif
                     } footer: {
+                        #if os(iOS)
+                        Text("Other apps you open appear in Recent apps. Touch and hold an app there to remove it.")
+                        #endif
                         Text(model.installedApps == nil
                              ? "Your TV doesn't share its app list, so these are popular apps."
                              : "These are the apps installed on your TV.")

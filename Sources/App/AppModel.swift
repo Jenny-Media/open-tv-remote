@@ -744,7 +744,7 @@ final class AppModel: TVDriverDelegate {
     var canSendTVDelete: Bool { !isConnectionPaused && supports(.backspace) }
     var canReturnOnTV: Bool { typesLive && canSendKeyboardPadText && supports(.enter) }
 
-    private var canSendKeyboardPadText: Bool { state == .connected && !isConnectionPaused }
+    var canSendKeyboardPadText: Bool { state == .connected && !isConnectionPaused }
 
     func submitKeyboardDraft(_ text: String) -> Bool {
         guard canSendKeyboardPadText else {
@@ -958,6 +958,10 @@ final class AppModel: TVDriverDelegate {
 
     private func recordRecentApp(_ id: String) {
         recentAppIDs = [id] + recentAppIDs.filter { $0 != id }.prefix(3)
+    }
+
+    func removeRecentApp(_ id: String) {
+        recentAppIDs.removeAll { $0 == id }
     }
 
     var recentApps: [(app: TVApp, style: CatalogApp?)] {

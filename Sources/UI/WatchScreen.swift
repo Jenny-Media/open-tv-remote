@@ -303,7 +303,9 @@ struct WatchScreen: View {
                     SectionTitle(String(localized: "Recent apps"))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
                         ForEach(recent, id: \.app.id) { entry in
-                            AppTile(app: entry.app, style: entry.style, height: 56) { model.launch(entry.app) }
+                            AppTile(app: entry.app, style: entry.style, height: 56, isRecent: true) {
+                                model.launch(entry.app)
+                            }
                         }
                     }
                 }

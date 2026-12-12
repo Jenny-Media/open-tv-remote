@@ -47,6 +47,17 @@ struct RemoteWindowLayoutTests {
         #expect(!fits(920, 500, division: CGRect(x: 800, y: 0, width: 40, height: 500)))
     }
 
+    @Test func aShortOrNarrowKeyboardNeedsTheFullLandscapeWidth() {
+        func fits(_ width: CGFloat, _ visibleHeight: CGFloat) -> Bool {
+            let size = CGSize(width: width, height: visibleHeight)
+            return RemoteWindowLayout(size: size, division: nil).fitsLandscapeKeyboardColumn
+        }
+        #expect(!fits(667, 151))
+        #expect(!fits(667, 220))
+        #expect(!fits(956, 180))
+        #expect(fits(956, 216))
+    }
+
     @Test func tabletPanelsRequireRoomForBothControlGroups() {
         let wide = RemoteWindowLayout(size: CGSize(width: 760, height: 640), division: nil)
         let narrow = RemoteWindowLayout(size: CGSize(width: 759, height: 640), division: nil)

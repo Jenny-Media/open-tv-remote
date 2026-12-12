@@ -72,6 +72,30 @@ struct TVDeviceSyncTests {
         }
     }
 
+    @Test func sharedRemovalClearsAllPreferencesBeforeAHostIsReused() {
+        withPreferences { modes, _ in
+            let old = TVDevice(name: "Bedroom", brand: .roku, host: "192.0.2.10",
+                               rokuIdentity: .init(serialNumber: "OLD10", deviceID: "A10"))
+            let kept = TVDevice(name: "Den", brand: .roku, host: "192.0.2.20")
+            let new = TVDevice(name: "Office", brand: .roku, host: old.host,
+                               rokuIdentity: .init(serialNumber: "NEW10", deviceID: "B10"))
+            for tv in [old, kept] {
+                modes.save(.eyesFree, for: tv.id)
+                modes.setStartupTool(.keyboard, for: tv.id)
+                modes.setKeyboardMode(.compose, for: tv.id)
+            }
+
+            let local = TVDeviceSync.merge([kept], preserving: [old, kept], modes: modes)
+            _ = TVDeviceSync.merge([kept, new], preserving: local, modes: modes)
+            #expect(modes.mode(for: new.id) == .standard)
+            #expect(modes.startupTool(for: new.id) == nil)
+            #expect(modes.keyboardMode(for: new.id, supportsLiveTyping: true) == .live)
+            #expect(modes.mode(for: kept.id) == .eyesFree)
+            #expect(modes.startupTool(for: kept.id) == .keyboard)
+            #expect(modes.keyboardMode(for: kept.id, supportsLiveTyping: true) == .compose)
+        }
+    }
+
     @Test func unmatchedTVsDoNotTakeOtherModesOrCredentials() {
         withPreferences { modes, _ in
             let local = TVDevice(name: "Room", brand: .lg, host: "192.0.2.10", token: "local-test-token")
@@ -82,7 +106,7 @@ struct TVDeviceSyncTests {
             #expect(adopted.allSatisfy { $0.token == nil })
             #expect(modes.mode(for: differentBrand.id) == .standard)
             #expect(modes.mode(for: differentName.id) == .standard)
-            #expect(modes.mode(for: local.id) == .eyesFree)
+            #expect(modes.mode(for: local.id) == .standard)
         }
     }
 

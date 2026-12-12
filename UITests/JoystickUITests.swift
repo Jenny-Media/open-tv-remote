@@ -325,6 +325,8 @@ final class JoystickUITests: XCTestCase {
         assertRestored()
 
         device.orientation = .portrait
+        // Wait for the portrait header before tapping the menu at its new position.
+        XCTAssertTrue(app.buttons["Settings"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         toolsMenu.tap()
         XCTAssertTrue(app.buttons["Watch"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Side by Side"].exists)
@@ -658,6 +660,10 @@ final class JoystickUITests: XCTestCase {
     }
 
     func testWatchSetupAndRecentLaunch() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
         launch(openMode: false)
         openTool("TV Apps")
         app.buttons["Open YouTube"].tap()
@@ -677,6 +683,13 @@ final class JoystickUITests: XCTestCase {
         captureKeyboard("Watch library setup")
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["All apps"].isHittable)
+        app.buttons["Open Hulu"].press(forDuration: 1)
+        app.buttons["Remove from Recents"].tap()
+        XCTAssertTrue(app.buttons["Open Hulu"].waitForNonExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["RECENT APPS"].exists)
+        XCTAssertTrue(app.buttons["Open YouTube"].isHittable)
+        app.buttons["All apps"].tap()
+        XCTAssertTrue(app.buttons["Open Hulu"].waitForExistence(timeout: 5))
     }
 
     func testHapticFeedbackSettingReflectsTheConfiguredPreference() {
@@ -1296,10 +1309,98 @@ final class JoystickUITests: XCTestCase {
         device.orientation = .portrait
         launch(openMode: false, additionalArguments: ["-padMode", "keyboard", "-demoUnpaired", "YES"])
         XCTAssertTrue(app.buttons["Pair"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["keyboardInput-live"].isEnabled)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        app.buttons["Pair"].tap()
+        XCTAssertTrue(app.textFields["Pairing code"].waitForExistence(timeout: 5))
+    }
+
+    func testLandscapeKeyboardKeepsRecoveryAndDraftAvailable() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeRight
+        for (flag, title) in [("-demoUnpaired", "Pair"), ("-demoUnreachableTV", "Try again")] {
+            launch(openMode: false, additionalArguments: ["-padMode", "keyboard", flag, "YES"])
+            let retry = app.buttons[title]
+            XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let live = app.buttons["keyboardInput-live"]
+            XCTAssertFalse(live.isEnabled)
+            let keyboard = app.keyboards.firstMatch
+            XCTAssertFalse(keyboard.exists)
+            captureKeyboard("offline-" + title)
+            app.buttons["keyboardInput-compose"].tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            tapSystemKey("d", on: keyboard)
+            let field = app.textFields["Search or type…"]
+            let text = field.value as? String
+            XCTAssertEqual(text?.lowercased(), "d")
+            XCTAssertTrue(retry.isHittable)
+            app.buttons["Send text"].tap()
+            let message = app.staticTexts["Couldn’t send text. Check your TV connection and try again."]
+            XCTAssertTrue(message.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertLessThanOrEqual(message.frame.maxY, keyboard.frame.minY + 1)
+            XCTAssertEqual(field.value as? String, text)
+            XCTAssertEqual(keyboardLog.label, "0:None")
+            captureKeyboard("draft-" + title)
+            app.terminate()
+        }
+    }
+
+    func testLandscapeNumberPadCanReachTVControls() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
+        openTool("Number pad")
+        XCTAssertTrue(app.buttons["2"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Volume up"].exists)
+        openTool("TV Controls")
+        XCTAssertTrue(app.buttons["Volume up"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.buttons["Volume up"].tap()
+        XCTAssertEqual(keyboardLog.label, "1:Volume up")
+        captureKeyboard("numbers-controls")
+        app.buttons["Close TV Controls"].tap()
+        XCTAssertTrue(app.buttons["2"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["OK"].isHittable)
+    }
+
+    func testCompactComposeKeepsEditingAndNavigationSeparate() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeRight
+        launch(openMode: false, additionalArguments: ["-padMode", "keyboard"])
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        keyboard.keys["z"].tap()
-        XCTAssertEqual(app.staticTexts["demoPadInputLog"].label, "0:None")
+        let compose = app.buttons["keyboardInput-compose"]
+        compose.tap()
+        let field = app.textFields["Search or type…"]
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        tapSystemKey("a", on: keyboard)
+        let controls = ["Left", "Up", "OK", "Down", "Right", "Clear typed text", "Hide keyboard"]
+        let picker = app.buttons["keyboardInput-live"].frame.union(compose.frame)
+        captureKeyboard("compact-compose")
+        for title in controls {
+            let button = app.buttons[title]
+            XCTAssertTrue(button.isHittable, title)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 43.9, title)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 43.9, title)
+            XCTAssertFalse(button.frame.intersects(picker), title)
+            XCTAssertFalse(button.frame.intersects(field.frame), title)
+            XCTAssertLessThanOrEqual(button.frame.maxY, keyboard.frame.minY + 1, title)
+        }
+        app.buttons["Clear typed text"].tap()
+        XCTAssertFalse(app.buttons["Send text"].isEnabled)
+        if !app.buttons["Play or pause"].exists {
+            openTool("TV Controls")
+            XCTAssertTrue(app.buttons["Volume up"].waitForExistence(timeout: 5))
+            app.buttons["Close TV Controls"].tap()
+        }
     }
 
     func testNativeKeyboardKeepsNavigationReachableInLandscape() throws {
@@ -1362,27 +1463,25 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
     }
 
-    func testNativeKeyboardPreservesInputWhileResumingAPausedConnection() throws {
+    func testLiveTypingWaitsForAConnectionAndResumesAfterRetry() throws {
         try requireStandardIPhone()
-        let device = XCUIDevice.shared
-        let original = device.orientation
-        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
-        device.orientation = .portrait
         launch(openMode: false, additionalArguments: [
             "-padMode", "keyboard", "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "2200",
         ])
-
         let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        let input = app.staticTexts["demoPadInputLog"]
-        keyboard.keys["z"].tap()
-        keyboard.keys["x"].tap()
-        XCTAssertEqual(input.label, "0:None")
-        let delivered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "2:x"), object: input)
-        XCTAssertEqual(XCTWaiter.wait(for: [delivered], timeout: 5), .completed)
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(keyboard.exists)
+        retry.tap()
+        XCTAssertFalse(app.buttons["keyboardInput-live"].isEnabled)
+        XCTAssertFalse(keyboard.exists)
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["keyboardInput-live"].isEnabled)
+        tapSystemKey("z", on: keyboard)
+        XCTAssertEqual(keyboardLog.label, "1:z")
     }
 
-    func testNativeKeyboardDropsPendingInputWhenHidden() throws {
+    func testLeavingLiveTypingDuringRetryDoesNotReopenKeyboard() throws {
         try requireStandardIPhone()
         let device = XCUIDevice.shared
         let original = device.orientation
@@ -1391,14 +1490,14 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, additionalArguments: [
             "-padMode", "keyboard", "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "2200",
         ])
-
-        let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        keyboard.keys["z"].tap()
-        app.buttons["Hide keyboard"].tap()
-        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Connected"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.staticTexts["demoPadInputLog"].label, "0:None")
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        retry.tap()
+        app.buttons["closeRemoteTool"].tap()
+        let picker = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "Connected")).firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertEqual(keyboardLog.label, "0:None")
     }
 
     func testBufferedIPhoneUsesTheSystemKeyboardAndPreservesDraftOnRotation() throws {
@@ -1429,6 +1528,7 @@ final class JoystickUITests: XCTestCase {
         captureKeyboard(capture)
         app.buttons["Done"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Home"].isHittable)
         XCTAssertTrue(app.buttons["OK"].isHittable)
         XCTAssertEqual(keyboardLog.label, "0:None")
@@ -1438,6 +1538,9 @@ final class JoystickUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertEqual(keyboardLog.label, "1:Nature documentaries")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        app.buttons["OK"].tap()
+        XCTAssertEqual(keyboardLog.label, "2:OK")
     }
 
     private func requireStandardIPhone() throws {
@@ -1834,7 +1937,7 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
-    func testTabletopNavigationKeepsFollowingLiveTextInOrderDuringReconnect() throws {
+    func testTabletopNavigationKeepsFollowingLiveTextInOrderAfterReconnect() throws {
         try requireDuoPosture("tabletop")
         for title in ["Back", "Home"] {
             launch(openMode: false, additionalArguments: [
@@ -1843,12 +1946,14 @@ final class JoystickUITests: XCTestCase {
             ])
             let keyboard = app.keyboards.firstMatch
             let picker = app.buttons["tabletopTVSelection"]
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-            app.buttons[title].tap()
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertFalse(keyboard.exists)
+            app.buttons["Try again"].tap()
             XCTAssertTrue(picker.label.contains("Connecting"))
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+            app.buttons[title].tap()
             tapSystemKey("z", on: keyboard)
             tapSystemKey("x", on: keyboard)
-            XCTAssertEqual(keyboardLog.label, "0:None")
 
             let dispatched = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "value == %@", "\(title), z, x"), object: keyboardLog)
@@ -2088,7 +2193,7 @@ final class JoystickUITests: XCTestCase {
         assertTabletopNavigationUnchanged(from: navigation)
     }
 
-    func testTabletopKeyboardKeepsOKAndClearInOrderWithReconnectingText() throws {
+    func testTabletopKeyboardKeepsOKAndClearInOrderAfterRetry() throws {
         try requireStandardIPhone()
         let device = XCUIDevice.shared
         let original = device.orientation
@@ -2101,7 +2206,10 @@ final class JoystickUITests: XCTestCase {
                 "-demoConnectionPaused", "YES", "-demoConnectionDelayMS", "3000",
             ])
             let keyboard = app.keyboards.firstMatch
-            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 5))
+            XCTAssertFalse(keyboard.exists)
+            app.buttons["Try again"].tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
             tapSystemKey("q", on: keyboard)
             let button = app.buttons[buttonID]
             XCTAssertTrue(button.isHittable)

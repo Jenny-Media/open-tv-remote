@@ -34,9 +34,10 @@ enum TVDeviceSync {
             tv.rokuIdentity = tv.rokuIdentity?.preservingMissingFields(from: previous.rokuIdentity) ?? previous.rokuIdentity
             return tv
         }
-        modes.apply(moves: moves, clearing: replaced, keepingDestinationModes: duplicates)
-        let removed = Set(local.map(\.id)).subtracting(merged.map(\.id))
-        didReconcile(TVDeviceChanges(removed: removed.union(replaced), moves: moves, duplicates: duplicates))
+        let removed = Set(local.map(\.id)).subtracting(merged.map(\.id)).union(replaced)
+        // Snapshot move sources before forgetting old addresses, including nonselected TVs.
+        modes.apply(moves: moves, clearing: removed, keepingDestinationModes: duplicates)
+        didReconcile(TVDeviceChanges(removed: removed, moves: moves, duplicates: duplicates))
         return merged
     }
 

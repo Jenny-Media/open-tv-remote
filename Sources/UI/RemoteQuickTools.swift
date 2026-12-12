@@ -34,6 +34,8 @@ struct KeyboardInputPicker: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(mode == .live && !model.canSendKeyboardPadText)
+        .opacity(mode == .live && !model.canSendKeyboardPadText ? 0.45 : 1)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("keyboardInput-" + mode.rawValue)
     }
@@ -45,6 +47,7 @@ struct RemoteToolActions {
     let apps: () -> Void
     let watch: () -> Void
     var fullWidth: Binding<Bool>?
+    var offersTVControls = false
     var showPanelHeader = false
     var usesSystemToolbar = false
 }
@@ -68,6 +71,9 @@ struct RemoteToolsMenu: View {
                 } else {
                     Button("Full Width", systemImage: "arrow.left.and.right") { fullWidth.wrappedValue = true }
                 }
+                Divider()
+            } else if actions.offersTVControls {
+                Button("TV Controls", systemImage: "av.remote.fill") { showingControls = true }
                 Divider()
             }
             Button("Keyboard", systemImage: "keyboard", action: actions.keyboard)

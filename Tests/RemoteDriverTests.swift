@@ -62,6 +62,9 @@ struct RemoteDriverTests {
         await waitUntil { LocalHTTP.completions[path] != nil }
         LocalHTTP.complete(path, status: 200)
         #expect(model.recentApps.map { $0.app.id } == [2, 4, 3].map { others[$0].id })
+        model.removeRecentApp(others[4].id)
+        #expect(model.recentApps.map { $0.app.id } == [2, 3].map { others[$0].id })
+        #expect(model.allApps.contains { $0.app.id == others[4].id })
         #expect(model.watchApps.map { $0.app.id } == choices)
         model.forget(tv)
         #expect(model.recentApps.isEmpty)

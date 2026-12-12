@@ -256,7 +256,8 @@ struct KeyboardSheet: View {
     #if os(iOS)
     private var liveKeyboardIsActive: Bool {
         if case .pairing = model.state { return false }
-        return tracksLiveText && model.showingKeyboard && scenePhase == .active && UIApplication.shared.applicationState == .active
+        return tracksLiveText && model.canSendKeyboardPadText && model.showingKeyboard &&
+            scenePhase == .active && UIApplication.shared.applicationState == .active
     }
 
     private var liveNavigation: some View {
