@@ -385,6 +385,23 @@ struct TVDeviceSyncTests {
         }
     }
 
+    @Test func selectedDuplicateKeepsItsStartupToolWhenPairingMovesToIt() {
+        withPreferences { modes, _ in
+            let paired = TVDevice(name: "Den", brand: .samsung, host: "192.0.2.1", token: "token",
+                                  macAddress: "02:00:00:00:00:01")
+            var selected = paired.withoutCredentials
+            selected.host = "192.0.2.2"
+            modes.setStartupTool(.keyboard, for: paired.id)
+            modes.setStartupTool(.keypad, for: selected.id)
+            modes.save(.eyesFree, for: paired.id)
+            let result = TVDeviceSync.merge([selected], preserving: [paired, selected], modes: modes,
+                                            selectedID: selected.id)
+            #expect(result.first?.token == paired.token)
+            #expect(modes.startupTool(for: selected.id) == .keypad)
+            #expect(modes.mode(for: selected.id) == .eyesFree)
+        }
+    }
+
     @Test func incomingPlaceholderMACPreservesTheLastValidLocalAddress() {
         withPreferences { modes, _ in
             let local = TVDevice(name: "Samsung TV", brand: .samsung, host: "192.0.2.1", token: "local",

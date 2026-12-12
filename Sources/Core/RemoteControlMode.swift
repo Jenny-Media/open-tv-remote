@@ -98,7 +98,8 @@ struct RemoteModePreferences {
     }
 
     /// Read all source modes before changing any destination, including during an address swap.
-    func apply(moves: [String: String], clearing replaced: Set<String>, keepingDestinationModes: Set<String> = []) {
+    func apply(moves: [String: String], clearing replaced: Set<String>, keepingDestinationModes: Set<String> = [],
+               selection: (source: String, destination: String)? = nil) {
         guard !moves.isEmpty || !replaced.isEmpty else { return }
         for key in [Self.key, Self.startupKey, Self.keyboardKey] {
             let original = defaults.dictionary(forKey: key) as? [String: String] ?? [:]
@@ -106,6 +107,9 @@ struct RemoteModePreferences {
             for id in replaced.union(moves.keys) { modes.removeValue(forKey: id) }
             for (source, destination) in moves {
                 modes[destination] = original[source] ?? (keepingDestinationModes.contains(destination) ? original[destination] : nil)
+            }
+            if let selection, let value = original[selection.source] {
+                modes[selection.destination] = value
             }
             defaults.set(modes, forKey: key)
         }

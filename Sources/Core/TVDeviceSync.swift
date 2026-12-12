@@ -36,21 +36,16 @@ enum TVDeviceSync {
             return tv
         }
         let removed = Set(local.map(\.id)).subtracting(merged.map(\.id)).union(replaced)
-        // Pairing can stay at an already saved address even when the active session
-        // follows a duplicate there. Carry its choices without moving pairing or Watch data.
-        var modeMoves = moves
-        var modeDuplicates = duplicates
-        if let selected = local.first(where: { $0.id == selectedID }),
-           !matches.values.contains(where: { $0.id == selected.id }) {
+        // Pairing and the selected TV's explicit choices can come from different
+        // copies of the same hardware. Only follow an unambiguous match.
+        var selection: (source: String, destination: String)?
+        if let selected = local.first(where: { $0.id == selectedID }) {
             let survivors = hardwareMatches(selected, in: merged)
-            if survivors.count == 1, let survivor = survivors.first, !moves.values.contains(survivor.id) {
-                modeMoves[selected.id] = survivor.id
-                if let existing = matches[survivor.id], selected.hardwareMatches(existing) == true {
-                    modeDuplicates.insert(survivor.id)
-                }
+            if survivors.count == 1, let survivor = survivors.first {
+                selection = (selected.id, survivor.id)
             }
         }
-        modes.apply(moves: modeMoves, clearing: removed, keepingDestinationModes: modeDuplicates)
+        modes.apply(moves: moves, clearing: removed, keepingDestinationModes: duplicates, selection: selection)
         didReconcile(TVDeviceChanges(removed: removed, moves: moves, duplicates: duplicates))
         return merged
     }
