@@ -83,21 +83,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage private var firstGuideState: FirstGuideState
     @State private var watchPath: [WatchLibraryRoute] = []
-    private enum SheetDestination { case numbers, keyboard, apps }
-    @State private var nextTool: SheetDestination?
-
-    private func finishToolSheet() {
-        // Let the previous sheet finish dismissing before presenting a new one.
-        let destination = nextTool
-        nextTool = nil
-        switch destination {
-        case .numbers: model.selectRemoteMode(.keypad)
-        case .keyboard: model.selectRemoteMode(.keyboard)
-        case .apps: model.showingApps = true
-        case nil: break
-        }
-        model.presentPendingRemoteShortcut()
-    }
+    @State private var watchSearch = WatchSearchState()
 
     private enum FirstGuideState: String {
         case unclassified, pending, handled
@@ -122,6 +108,11 @@ struct RootView: View {
                 remoteTabs
             }
             .environment(\.watchPath, $watchPath)
+            .environment(\.watchSearch, $watchSearch)
+            .onChange(of: watchPath) { _, path in
+                watchSearch.queries = watchSearch.queries.filter { path.contains($0.key) }
+                watchSearch.focused = nil
+            }
         }
             .onChange(of: model.jellyfin.server) { _, server in
                 watchPath.removeAll { $0.provider == .jellyfin && $0.server != server }
@@ -163,18 +154,14 @@ struct RootView: View {
             .frame(minWidth: 380, minHeight: 760)
             #endif
             .sheet(isPresented: $model.showingDevices, onDismiss: model.presentPendingRemoteShortcut) { DevicesSheet() }
-            .sheet(isPresented: $model.showingKeyboard, onDismiss: finishToolSheet) {
-                KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing,
-                              openNumbers: { nextTool = .numbers }, openApps: { nextTool = .apps })
-            }
-            .sheet(isPresented: $model.showingApps, onDismiss: finishToolSheet) {
-                AppsSheet(openKeyboard: { nextTool = .keyboard }, openNumbers: { nextTool = .numbers })
-            }
             .sheet(isPresented: $model.showingRemoteGuide, onDismiss: model.presentPendingRemoteShortcut) {
                 RemoteGuideSheet(showsCursor: model.supportsCursor)
             }
             #if os(iOS)
             .sheet(isPresented: $model.showingSettings, onDismiss: model.presentPendingRemoteShortcut) { SettingsView() }
+            .sheet(isPresented: $model.showingLibrarySetup, onDismiss: model.presentPendingRemoteShortcut) {
+                WatchLibrarySetupSheet()
+            }
             .onOpenURL { model.handleRemoteShortcut($0) }
             #endif
             .sheet(isPresented: pairingPresented) { PairingSheet() }
@@ -272,6 +259,8 @@ private struct RemoteTabs: View {
     @Environment(\.watchPath) private var watchPath
     @AppStorage("page") private var storedTab = RemoteTab.remote.rawValue
     @State private var tab = RemoteTab.remote
+    private enum SheetDestination { case numbers, keyboard, apps }
+    @State private var nextTool: SheetDestination?
     #if os(iOS)
     @State private var showsBookApps = false
     @State private var wideWindow = false
@@ -315,6 +304,7 @@ private struct RemoteTabs: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         Group {
             #if os(iOS)
             mobileTabs
@@ -332,7 +322,24 @@ private struct RemoteTabs: View {
             }
         }
         .background(Theme.background.ignoresSafeArea())
-        .onAppear { tab = RemoteTab(rawValue: storedTab) ?? .remote }
+        .sheet(isPresented: $model.showingKeyboard, onDismiss: finishToolSheet) {
+            KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing,
+                          openNumbers: { nextTool = .numbers }, openApps: { nextTool = .apps })
+        }
+        .sheet(isPresented: $model.showingApps, onDismiss: finishToolSheet) {
+            AppsSheet(openKeyboard: { nextTool = .keyboard }, openNumbers: { nextTool = .numbers })
+        }
+        .onAppear {
+            #if os(iOS)
+            // Activation restores an explicit startup tool before these observers run.
+            if model.remoteControlMode.isTool {
+                tab = .remote
+                storedTab = tab.rawValue
+                return
+            }
+            #endif
+            tab = RemoteTab(rawValue: storedTab) ?? .remote
+        }
         .onChange(of: tab) { _, new in storedTab = new.rawValue }
         .onChange(of: storedTab) { _, new in tab = RemoteTab(rawValue: new) ?? .remote }
         #if os(iOS)
@@ -352,7 +359,10 @@ private struct RemoteTabs: View {
         }
         .onChange(of: model.currentID) { _, _ in showsBookApps = false }
         .onChange(of: usesCompanion) { _, split in
-            if !split && showsBookApps {
+            if split && model.showingApps {
+                model.showingApps = false
+                showsBookApps = true
+            } else if !split && showsBookApps {
                 showsBookApps = false
                 model.showingApps = true
             }
@@ -378,13 +388,28 @@ private struct RemoteTabs: View {
         #endif
     }
 
+    private func finishToolSheet() {
+        // Use the current layout after dismissal, even if the device rotated with a sheet open.
+        #if os(iOS)
+        let destination = nextTool
+        nextTool = nil
+        switch destination {
+        case .keyboard: toolActions.keyboard()
+        case .numbers: toolActions.numbers()
+        case .apps: toolActions.apps()
+        case nil: break
+        }
+        #endif
+        model.presentPendingRemoteShortcut()
+    }
+
     private var remote: some View {
         #if os(iOS)
         RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive },
                      selectedTab: $tab, showsBookApps: $showsBookApps, usesCompanion: usesCompanion,
                      windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard.wrappedValue,
                      showsTabletopWatchShortcut: showsTabletopWatchShortcut,
-                     openKeyboardShortcut: openKeyboardShortcut,
+                     toolActions: toolActions,
                      hidesNativeKeyboard: $hidesNativeKeyboard)
         #else
         RemoteScreen(pageIsActive: { remoteIsActive })
@@ -392,13 +417,25 @@ private struct RemoteTabs: View {
     }
 
     #if os(iOS)
-    private func openKeyboardShortcut() {
-        if model.remoteControlMode != .keyboard {
+    private var toolActions: RemoteToolActions {
+        RemoteToolActions(keyboard: {
+            showsBookApps = false
+            tab = .remote
+            hidesNativeKeyboard = false
             model.selectRemoteMode(.keyboard)
-        } else if !model.supportsLiveTyping && !isTabletop {
-            model.showKeyboard(continuingPadEditing: true)
-        }
-        hidesNativeKeyboard = false
+        }, numbers: {
+            showsBookApps = false
+            tab = .remote
+            model.selectRemoteMode(.keypad)
+        }, apps: {
+            model.closeRemoteTool()
+            if usesCompanion { showsBookApps = true }
+            else { model.showingApps = true }
+        }, watch: {
+            model.closeRemoteTool()
+            showsBookApps = false
+            tab = .watch
+        })
     }
 
     private var mobileTabs: some View {
@@ -410,7 +447,7 @@ private struct RemoteTabs: View {
                 .allowsHitTesting(remoteIsActive)
                 .accessibilityHidden(!remoteIsActive || coveredBySheet)
             if !usesCompanion {
-                WatchScreen(isActive: tab == .watch)
+                WatchScreen(isActive: tab == .watch, openApps: toolActions.apps)
                     .opacity(tab == .watch ? 1 : 0)
                     .allowsHitTesting(tab == .watch)
                     .accessibilityHidden(tab != .watch || coveredBySheet)

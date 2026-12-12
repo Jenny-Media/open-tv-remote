@@ -9,6 +9,7 @@ private extension WatchLibraryStore {
 // MARK: - Settings (in the TV list)
 
 struct JellyfinSettingsSection: View {
+    var setupFocus: FocusState<LibrarySetupField?>.Binding? = nil
     @Environment(AppModel.self) private var model
     @State private var manualURL = ""
     @State private var username = ""
@@ -52,6 +53,7 @@ struct JellyfinSettingsSection: View {
             }
             HStack {
                 TextField("Server address (e.g. 192.168.1.10:8096)", text: $manualURL)
+                    .librarySetupField(.jellyfinAddress, focus: setupFocus)
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -82,11 +84,13 @@ struct JellyfinSettingsSection: View {
             Button("Cancel") { jellyfin.cancelSignIn() }
         } else if jellyfin.passwordOnly {
             TextField("Username", text: $username)
+                .librarySetupField(.username, focus: setupFocus)
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
             SecureField("Password", text: $password)
+                .librarySetupField(.password, focus: setupFocus)
             Button("Sign in") { jellyfin.signIn(to: url, username: username, password: password) }
                 .disabled(username.isEmpty)
             Button("Cancel") { jellyfin.cancelSignIn() }
@@ -340,7 +344,7 @@ struct WatchLibraryPage: View {
                     if isSeries {
                         SeriesView(series: route.item, server: route.server)
                     } else {
-                        LibraryGallery(folder: route.item, server: route.server)
+                        LibraryGallery(route: route)
                     }
                 }
                 .environment(library)
@@ -372,14 +376,17 @@ private struct LibraryGallery: View {
         let retryCount: Int
     }
 
-    let folder: WatchItem
-    let server: WatchLibraryStore.Server
+    let route: WatchLibraryRoute
+    private var folder: WatchItem { route.item }
+    private var server: WatchLibraryStore.Server { route.server }
+    @Environment(\.watchSearch) private var search
     @State private var loadState: LoadState = .loading
-    @State private var query = ""
     @State private var retryCount = 0
 
     var body: some View {
-        let request = LoadRequest(search: query.trimmingCharacters(in: .whitespacesAndNewlines), retryCount: retryCount)
+        let query = Binding(get: { search.wrappedValue.queries[route] ?? "" },
+                            set: { search.wrappedValue.queries[route] = $0 })
+        let request = LoadRequest(search: query.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines), retryCount: retryCount)
         ScrollView {
             if playbackGuidance != nil || library.canOpenJellyfinOnTV(model.current) {
                 WatchJellyfinPlaybackActions(guidance: playbackGuidance)
@@ -414,14 +421,14 @@ private struct LibraryGallery: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Theme.secondary)
                     .accessibilityHidden(true)
-                TextField("Search \(folder.name)", text: $query)
+                TextField("Search \(folder.name)", text: query)
                     .textFieldStyle(.plain)
                     .focused($searching)
                     .onSubmit { searching = false }
                     .accessibilityIdentifier("watchLibrarySearch")
-                if !query.isEmpty {
+                if !query.wrappedValue.isEmpty {
                     Button {
-                        query = ""
+                        query.wrappedValue = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(Theme.secondary)
@@ -443,7 +450,15 @@ private struct LibraryGallery: View {
         .background(Theme.background)
         .onChange(of: path.wrappedValue) { searching = false }
         .onChange(of: browserIsActive) { _, active in if !active { searching = false } }
-        .onDisappear { searching = false }
+        .onAppear {
+            if browserIsActive && path.wrappedValue.last == route && search.wrappedValue.focused == route {
+                searching = true
+            }
+        }
+        .onChange(of: searching) { _, focused in
+            if focused { search.wrappedValue.focused = route }
+            else if search.wrappedValue.focused == route { search.wrappedValue.focused = nil }
+        }
         .task(id: request) { await load(request) }
     }
 

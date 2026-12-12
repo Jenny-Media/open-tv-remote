@@ -13,9 +13,9 @@ final class JoystickUITests: XCTestCase {
     }
 
     private func launch(openMode: Bool = true, logInput: Bool = true, sideBySide: Bool = false,
-                        additionalArguments: [String] = []) {
+                        watch: Bool = false, additionalArguments: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-demo", "-jellyfin.enabled", "NO", "-page", "0",
+        app.launchArguments = ["-demo", "-jellyfin.enabled", "NO", "-page", watch ? "1" : "0",
                                "-demoInputLog", logInput ? "YES" : "NO", "-demoEyesFree", openMode ? "YES" : "NO"]
         if sideBySide {
             // Exercise the companion pane without changing the user's saved layout.
@@ -408,9 +408,9 @@ final class JoystickUITests: XCTestCase {
         let home = app.buttons["Home"]
         let tabletop = app.buttons["tabletopTVSelection"].exists
         let panel = cursor.frame
-        // The UIKit cursor surface can still exist behind full-screen Watch.
-        let middle = app.windows.firstMatch.frame.midX
-        let hasCompanion = tabletop || backPosition.minX > middle || backPosition.maxX < middle
+        // The system toolbar can push one edge of a half-width bar across the window midpoint.
+        let window = app.windows.firstMatch.frame
+        let hasCompanion = tabletop || abs(backPosition.midX - window.midX) > window.width * 0.15
         if selection.exists { XCTAssertTrue(selection.isSelected) }
 
         let flatLandscape = hasCompanion && !tabletop && !app.buttons["bookSwapSides"].exists
@@ -466,7 +466,7 @@ final class JoystickUITests: XCTestCase {
 
         openTool("Number pad")
         capture("numbers", showing: app.buttons["0"])
-        if hasCompanion && !tabletop {
+        if hasCompanion {
             assertGestureBack("lgCursorBack", below: cursor)
             XCTAssertEqual(app.buttons["lgCursorBack"].frame, backPosition)
         }
@@ -504,6 +504,10 @@ final class JoystickUITests: XCTestCase {
     }
 
     func testQuickToolsDirectSwitching() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
         launch(openMode: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor"])
         openTool("Number pad")
         app.buttons["remoteKeyboardShortcut"].tap()
@@ -524,6 +528,133 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 6))
         app.buttons["closeRemoteTool"].tap()
         XCTAssertTrue(app.buttons["lgCursorTouchpad"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    func testWatchSetupSurvivesRotation() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, watch: true, additionalArguments: ["-plex.enabled", "YES"])
+        let setup = app.buttons["watchLibrarySetup"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 5))
+        setup.tap()
+        let address = app.textFields["plexServerAddress"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("192.0.2.8")
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(address.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(address.value as? String, "192.0.2.8")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                address.frame.maxY <= keyboard.frame.minY && address.frame.minY >= self.app.navigationBars.firstMatch.frame.maxY
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed)
+        }
+        captureKeyboard("rotated-setup")
+        app.navigationBars["Media servers"].buttons["Done"].tap()
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+    }
+
+    func testStartupToolWinsOverRememberedWatchPage() {
+        launch(openMode: false, watch: true, additionalArguments: ["-padMode", "keypad"])
+        let zero = app.buttons["0"]
+        XCTAssertTrue(zero.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        captureKeyboard("restored-numbers")
+        app.buttons["closeRemoteTool"].tap()
+        XCTAssertTrue(app.buttons["OK"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        openTool("Watch")
+        app.buttons["Remote"].tap()
+        XCTAssertFalse(zero.exists)
+    }
+
+    func testWatchAppsSheetReturnsToKeyboardOnRemote() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, watch: true, additionalArguments: ["-padMode", "standard"])
+        let apps = app.buttons["All apps"]
+        XCTAssertTrue(apps.waitForExistence(timeout: 5))
+        apps.tap()
+        let keyboard = app.buttons["appsKeyboardShortcut"]
+        XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        keyboard.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["closeRemoteTool"].isHittable)
+        XCTAssertFalse(apps.isHittable)
+        captureKeyboard("keyboard-from-watch")
+    }
+
+    func testLandscapeBufferedKeyboardSwitchesToCompanionApps() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(openMode: false, additionalArguments: ["-demoBufferedKeyboard", "YES", "-padMode", "standard"])
+        openTool("Keyboard")
+        let field = app.textFields["Search or type…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["keyboardInput-live"].exists)
+        field.typeText("Nature")
+        app.buttons["TV Apps"].tap()
+        let youtube = app.buttons["Open YouTube"]
+        XCTAssertTrue(youtube.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let ok = app.buttons["OK"]
+        XCTAssertTrue(ok.isHittable)
+        XCTAssertFalse(ok.frame.intersects(youtube.frame))
+        captureKeyboard("apps-from-keyboard")
+        app.buttons["appsKeyboardShortcut"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Nature")
+        app.buttons["closeRemoteTool"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(keyboardLog.label, "0:None")
+    }
+
+    func testFoldedDuoDoneAfterRotatingKeyboardSheet() throws {
+        try requireDuoPosture("closed")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
+        openTool("Keyboard")
+        XCTAssertTrue(app.buttons["liveKeyboardSheetOK"].waitForExistence(timeout: 5))
+        device.orientation = .portrait
+        let done = app.buttons["closeRemoteTool"].firstMatch
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["remoteMode-standard"].isSelected)
+        captureKeyboard("after-done")
+    }
+
+    func testTabletopBufferedWatchRotationKeepsLiveTypingHidden() throws {
+        try requireDuoPosture("tabletop")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(openMode: false, additionalArguments: ["-padMode", "keyboard", "-demoBufferedKeyboard", "YES"])
+        let field = app.textFields["Search or type…"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Documentaries")
+        app.buttons["tabletopKeyboardWatch"].tap()
+        device.orientation = .portrait
+        XCTAssertTrue(app.buttons["All apps"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["keyboardInput-live"].exists)
+        XCTAssertTrue(app.buttons["OK"].isHittable)
+        captureKeyboard("book-watch")
+        app.buttons["All apps"].tap()
+        app.buttons["appsKeyboardShortcut"].tap()
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(field.value as? String, "Documentaries")
+        XCTAssertFalse(app.buttons["keyboardInput-live"].exists)
+        captureKeyboard("book-buffered")
     }
 
     func testWatchSetupAndRecentLaunch() {
@@ -1853,6 +1984,10 @@ final class JoystickUITests: XCTestCase {
 
     func testTabletopNavigationStaysFixedAcrossModes() throws {
         try requireDuoPosture("tabletop")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
         launch(openMode: false, logInput: false, additionalArguments: [
             "-demoLGCursor", "YES", "-padMode", "standard",
         ])
@@ -2017,6 +2152,10 @@ final class JoystickUITests: XCTestCase {
 
     func testTabletopClearsTheFailedSendMessageWhenLeavingKeyboardMode() throws {
         try requireDuoPosture("tabletop")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
         launch(openMode: false, additionalArguments: [
             "-padMode", "keyboard", "-demoBufferedKeyboard", "YES", "-demoConnectionPaused", "YES",
             "-demoConnectionDelayMS", "5500",
@@ -2034,8 +2173,10 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         selectMode("keyboard", title: "Keyboard")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(field.value as? String, "A draft")
+        XCTAssertTrue(send.isEnabled)
         XCTAssertFalse(error.exists)
+        XCTAssertEqual(keyboardLog.label, "0:None")
     }
 
     func testBufferedTabletopDisablesNavigationDuringReconnectButKeepsClearAvailable() throws {

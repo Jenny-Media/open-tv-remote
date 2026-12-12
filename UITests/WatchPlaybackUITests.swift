@@ -512,6 +512,31 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(pinned.waitForExistence(timeout: 5))
     }
 
+    func testLandscapeWatchSearchSurvivesKeyboardAndRotation() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        openLibrary(provider: "plex", additionalArguments: ["-padMode", "standard"])
+        let search = app.textFields["watchLibrarySearch"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.typeText("North")
+        XCTAssertEqual(search.value as? String, "North")
+        capture("landscape-search")
+        device.orientation = .portrait
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(search.value as? String, "North")
+        search.typeText("bound")
+        XCTAssertEqual(search.value as? String, "Northbound")
+        let grid = element("watchLibraryGrid")
+        XCTAssertTrue(button(containing: "Northbound", inside: grid).waitForExistence(timeout: 5))
+        XCTAssertTrue(button(containing: "After the Rain", inside: grid).waitForNonExistence(timeout: 5))
+        capture("rotated-search")
+    }
+
     func testBookSearchKeepsItsQueryWhenTheKeyboardOpens() throws {
         try requirePlacement("book")
         openLibrary(provider: "plex")
@@ -555,7 +580,10 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertLessThanOrEqual(searchFrame.maxX, window.maxX)
         XCTAssertGreaterThan(searchFrame.width, window.width * 0.75)
         XCTAssertTrue(search.isHittable)
-        XCTAssertFalse(app.buttons["OK"].isHittable)
+        let ok = app.buttons["OK"]
+        XCTAssertTrue(ok.isHittable)
+        XCTAssertGreaterThan(ok.frame.minY, window.midY)
+        XCTAssertGreaterThan(ok.frame.minY, miniPlayer.frame.maxY)
         XCTAssertTrue(miniPlayer.isHittable)
 
         device.orientation = .portrait
@@ -638,7 +666,7 @@ final class WatchPlaybackUITests: XCTestCase {
 
     private func capture(_ name: String) {
         guard ProcessInfo.processInfo.environment["OPEN_REMOTE_WATCH_SCREENSHOTS"] == "1" else { return }
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

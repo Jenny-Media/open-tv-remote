@@ -1,6 +1,13 @@
 import SwiftUI
 
+// The same library page can move between the main window and a companion pane.
+struct WatchSearchState {
+    var queries: [WatchLibraryRoute: String] = [:]
+    var focused: WatchLibraryRoute?
+}
+
 extension EnvironmentValues {
+    @Entry var watchSearch: Binding<WatchSearchState> = .constant(WatchSearchState())
     @Entry var watchPath: Binding<[WatchLibraryRoute]> = .constant([])
     @Entry var watchBrowserIsActive = true
     @Entry var watchJellyfinPlaybackGuidance: WatchLibraryStore.JellyfinPlaybackGuidance? = nil
@@ -18,6 +25,50 @@ extension AppModel {
     }
 }
 
+enum LibrarySetupField: Hashable {
+    case jellyfinAddress, username, password, plexAddress, token
+}
+
+extension View {
+    @ViewBuilder
+    func librarySetupField(_ field: LibrarySetupField, focus: FocusState<LibrarySetupField?>.Binding?) -> some View {
+        if let focus {
+            focused(focus, equals: field).id(field)
+        } else {
+            self
+        }
+    }
+}
+
+#if os(iOS)
+struct WatchLibrarySetupSheet: View {
+    @FocusState private var focusedField: LibrarySetupField?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                Form {
+                    JellyfinSettingsSection(setupFocus: $focusedField)
+                    PlexSettingsSection(setupFocus: $focusedField)
+                }
+                // A rotation can shrink the form without a new focus event.
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in
+                    if let focusedField { proxy.scrollTo(focusedField, anchor: .top) }
+                }
+            }
+            .navigationTitle("Media servers")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+#endif
+
 /// The second page: things to watch from media servers and TV apps.
 struct WatchScreen: View {
     @Environment(AppModel.self) private var model
@@ -31,7 +82,6 @@ struct WatchScreen: View {
     var inCompanionPane = false
     var showsSettings = true
     var compactLibrarySetup = false
-    @State private var settingUpLibrary = false
     var openApps: (() -> Void)?
 
     private struct PlexPoll: Equatable {
@@ -176,7 +226,7 @@ struct WatchScreen: View {
     #if os(iOS)
     private var librarySetup: some View {
         Button {
-            settingUpLibrary = true
+            model.showingLibrarySetup = true
         } label: {
             if compactLibrarySetup {
                 Label("Set up library", systemImage: "film.stack")
@@ -202,21 +252,6 @@ struct WatchScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("watchLibrarySetup")
-        .sheet(isPresented: $settingUpLibrary) {
-            NavigationStack {
-                Form {
-                    JellyfinSettingsSection()
-                    PlexSettingsSection()
-                }
-                .navigationTitle("Media servers")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { settingUpLibrary = false }
-                    }
-                }
-            }
-        }
     }
     #endif
 

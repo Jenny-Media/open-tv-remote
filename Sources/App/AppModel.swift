@@ -33,6 +33,7 @@ final class AppModel: TVDriverDelegate {
     private(set) var keyboardSheetContinuesPadEditing = false
     var showingApps = false
     var showingSettings = false
+    var showingLibrarySetup = false
     var showingRemoteGuide = false
     private(set) var remoteControlMode: RemoteControlMode = .standard
     private let remoteModes = RemoteModePreferences()
@@ -108,7 +109,7 @@ final class AppModel: TVDriverDelegate {
     private var inputAvailability: RemoteInputAvailability {
         RemoteInputAvailability(state: state, showingDevices: showingDevices,
                                 showingKeyboard: showingKeyboard, showingApps: showingApps,
-                                showingSettings: showingSettings || showingRemoteGuide)
+                                showingSettings: showingSettings || showingRemoteGuide || showingLibrarySetup)
     }
 
     var availableRemoteModes: [RemoteControlMode] {
@@ -341,7 +342,6 @@ final class AppModel: TVDriverDelegate {
             let originals = devices.filter { $0.brand == device.brand && $0.hardwareMatches(device) == true }
             if originals.count == 1, let original = originals.first,
                !devices.contains(where: { $0.host == device.host }) {
-                if currentID != original.id { resetKeyboardPad() }
                 move(original, to: selected)
                 return true
             }
@@ -385,9 +385,14 @@ final class AppModel: TVDriverDelegate {
         let retainsRokuLaunchWarning = isRelocation && device.brand == .roku
             && (jellyfinRokuLaunchUnconfirmed || awaitingRokuJellyfinLaunchResult)
             && (driver as? RokuDriver)?.device.hardwareMatches(device) == true
-        if isRelocation {
+        // An address change can also be a manual switch to another saved TV.
+        // Only an existing session with this TV can keep its active tool and draft.
+        let continuing = driver != nil && (isRelocation || currentID == device.id)
+        if continuing {
             cancelPendingTypeDelete()
-        } else if currentID != device.id {
+            // A replacement driver cannot know which text field now has focus.
+            liveText = ""
+        } else {
             resetKeyboardPad()
         }
         pairingFeedback.cancel()
@@ -412,7 +417,9 @@ final class AppModel: TVDriverDelegate {
         restoreKeyboardMode()
         startupTool = remoteModes.startupTool(for: device.id)
         remoteStyle = remoteModes.mode(for: device.id, available: availableRemoteModes)
-        remoteControlMode = startupTool ?? remoteStyle
+        if !continuing || !availableRemoteModes.contains(remoteControlMode) {
+            remoteControlMode = startupTool ?? remoteStyle
+        }
         #else
         remoteControlMode = remoteModes.mode(for: device.id, available: availableRemoteModes)
         #endif
@@ -522,11 +529,12 @@ final class AppModel: TVDriverDelegate {
             return
         }
         pendingRemoteShortcut = url
-        let dismissing = showingDevices || showingKeyboard || showingApps || showingSettings || showingRemoteGuide
+        let dismissing = showingDevices || showingKeyboard || showingApps || showingSettings || showingRemoteGuide || showingLibrarySetup
         showingDevices = false
         showingKeyboard = false
         showingApps = false
         showingSettings = false
+        showingLibrarySetup = false
         showingRemoteGuide = false
         if !dismissing { presentPendingRemoteShortcut() }
     }
@@ -535,7 +543,7 @@ final class AppModel: TVDriverDelegate {
     func presentPendingRemoteShortcut() {
         #if os(iOS)
         guard let url = pendingRemoteShortcut,
-              !showingDevices, !showingKeyboard, !showingApps, !showingSettings, !showingRemoteGuide else { return }
+              !showingDevices, !showingKeyboard, !showingApps, !showingSettings, !showingRemoteGuide, !showingLibrarySetup else { return }
         pendingRemoteShortcut = nil
         guard remoteActivity.accepts(url, selectedID: currentID) else { return }
         if case .pairing = state { return }
@@ -576,7 +584,7 @@ final class AppModel: TVDriverDelegate {
               let moved = recovered.first(where: { $0.id == match.id }) else { return }
         devices = recovered
         DeviceStore.save(devices)
-        activate(moved, isRelocation: true)
+        activate(moved, isRelocation: currentID == device.id)
     }
 
     /// Explicit user action — this is the only path that puts something on the TV screen.
@@ -701,6 +709,12 @@ final class AppModel: TVDriverDelegate {
         showingKeyboard = true
     }
 
+    func transferKeyboardToInlineEditor() {
+        guard showingKeyboard, keyboardSheetContinuesPadEditing else { return }
+        keyboardSheetContinuesPadEditing = false
+        showingKeyboard = false
+    }
+
     func showKeyboardShortcut() {
         #if os(iOS)
         showKeyboard(continuingPadEditing: remoteControlMode == .keyboard || !typesLive)
@@ -810,7 +824,7 @@ final class AppModel: TVDriverDelegate {
         cancelPendingTypeDelete()
         liveText = ""
         keyboardDraft = ""
-        if keyboardSheetContinuesPadEditing { showingKeyboard = false }
+        transferKeyboardToInlineEditor()
     }
 
     /// Deletes what's been typed since the last Return.

@@ -410,6 +410,39 @@ struct RemoteDriverTests {
         #expect(model.current?.rokuIdentity == shared.rokuIdentity)
     }
 
+    @Test(arguments: [false, true])
+    func replacingTheDriverKeepsOnlyTheSameTVsDraft(move: Bool) async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let identity = TVDevice.RokuIdentity(serialNumber: "LIVING10", deviceID: "DEV10")
+        let tv = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10", rokuIdentity: identity)
+        var selected = tv
+        if move { selected.host = "192.0.2.20" }
+        let other = TVDevice(name: "Other TV", brand: .samsung, host: "192.0.2.30")
+        defer {
+            model.forget(selected)
+            model.forget(other)
+            LocalHTTP.reset()
+        }
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>LIVING10</serial-number><device-id>DEV10</device-id></device-info>".utf8)
+        #expect(model.select(tv))
+        await waitUntil { model.state == .connected }
+        model.selectRemoteMode(.keyboard)
+        model.keyboardDraft = "A draft"
+        model.typed = "abc"
+        #expect(model.select(selected))
+        await waitUntil { model.state == .connected }
+        #expect(model.remoteControlMode == .keyboard)
+        #expect(model.keyboardDraft == "A draft")
+        #expect(model.typed.isEmpty)
+        model.typed = "x"
+        model.typeClear()
+        await waitUntil { LocalHTTP.started == ["/keypress/Backspace"] }
+        LocalHTTP.complete("/keypress/Backspace")
+        #expect(model.select(other))
+        #expect(model.keyboardDraft.isEmpty)
+    }
+
     @Test func quickKeyboardOnFailedRokuReconnectsWithoutDispatchingUntilRetry() async {
         LocalHTTP.reset()
         let model = AppModel()
