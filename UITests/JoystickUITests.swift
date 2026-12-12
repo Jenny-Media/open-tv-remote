@@ -1239,6 +1239,9 @@ final class JoystickUITests: XCTestCase {
             selectMode("keyboard", title: "Keyboard")
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.textFields.matching(identifier: "Search or type…").count, 1)
+            XCTAssertEqual(app.buttons.matching(identifier: "Send text").count, 1)
+            XCTAssertTrue(app.buttons["OK"].isHittable)
             XCTAssertFalse(send.isEnabled)
             field.typeText(text)
             XCTAssertEqual(field.value as? String, text)
@@ -1352,6 +1355,44 @@ final class JoystickUITests: XCTestCase {
             captureKeyboard("draft-" + title)
             app.terminate()
         }
+    }
+
+    func testLandscapeKeyboardKeepsTVHeaderReachable() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-demoLGCursor", "YES", "-padMode", "keyboard", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+        ])
+        let keyboard = app.keyboards.firstMatch
+        let picker = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Living Room LG")).firstMatch
+        let power = app.buttons["Turn off TV"]
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if !picker.isHittable {
+            openTool("TV Controls")
+            XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(settings.isHittable)
+            XCTAssertTrue(power.isHittable)
+            captureKeyboard("landscape-keyboard-panel")
+            app.buttons["Close TV Controls"].tap()
+        }
+        app.buttons["Hide keyboard"].tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        guard app.buttons["Mute"].exists else {
+            // Very narrow landscape phones keep the single-column keyboard.
+            openTool("TV Controls")
+            XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            return
+        }
+        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(settings.isHittable)
+        XCTAssertTrue(power.isHittable)
+        XCTAssertLessThanOrEqual(power.frame.maxY, app.buttons["Menu"].frame.minY)
+        XCTAssertTrue(app.buttons["Mute"].isHittable)
+        captureKeyboard("landscape-keyboard-header")
     }
 
     func testLandscapeNumberPadCanReachTVControls() {
@@ -2472,6 +2513,32 @@ final class JoystickUITests: XCTestCase {
         launch(logInput: false)
         assertTabletopBackBar("eyesFreeBack", below: stick)
         captureKeyboard("Duo Tabletop joystick with Back")
+    }
+
+    func testShortTabletopKeepsTVControlsWhileBrowsing() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-demoShortTabletop", "YES", "-demoLGCursor", "YES", "-padMode", "standard",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+        ])
+        let mute = app.buttons["Mute"]
+        for browser in ["Watch", "TV Apps"] {
+            XCTAssertTrue(mute.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            openTool(browser)
+            XCTAssertTrue(mute.waitForNonExistence(timeout: 5))
+            openTool("TV Controls")
+            XCTAssertTrue(mute.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            captureKeyboard("short-tabletop-" + browser)
+            app.buttons["Close TV Controls"].tap()
+            let close = app.buttons[browser == "Watch" ? "Remote" : "closeRemoteTool"]
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertFalse(mute.exists)
+            close.tap()
+        }
     }
 
     func testShortTabletopTrackpadsKeepBottomBack() throws {

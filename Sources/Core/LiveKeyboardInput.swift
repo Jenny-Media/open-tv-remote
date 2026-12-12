@@ -32,14 +32,20 @@ protocol LiveKeyboardSession: AnyObject {
 @MainActor
 @Observable
 final class LiveKeyboardInput {
+    private enum Step {
+        case command(LiveKeyboardCommand)
+        case draft((Bool) -> Void)
+    }
+
     private struct Batch {
         let id = UUID()
         let deviceID: String
         let deadline: ContinuousClock.Instant
-        var commands: [LiveKeyboardCommand]
+        var steps: [Step]
     }
 
     private var pending: Batch?
+    private var navigationFailed = false
     private let timeout: Duration
     @ObservationIgnored private var drainTask: Task<Void, Never>?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
@@ -50,7 +56,29 @@ final class LiveKeyboardInput {
 
     var hasPending: Bool { pending != nil }
 
+    /// Submit once, in tap order. A failed Back or Home requires an explicit retry
+    /// even if the pointer failed before the user tapped Send.
+    func afterNavigation(_ submit: @escaping (Bool) -> Void) {
+        guard let pending else {
+            let ready = !navigationFailed
+            navigationFailed = false
+            submit(ready)
+            return
+        }
+        for case .draft in pending.steps { return }
+        self.pending?.steps.append(.draft(submit))
+    }
+
+    /// Editing the draft withdraws its pending Send, but leaves deliberate navigation intact.
+    func discardPendingDraft() {
+        pending?.steps.removeAll {
+            if case .draft = $0 { return true }
+            return false
+        }
+    }
+
     func cancel() {
+        navigationFailed = false
         pending = nil
         drainTask?.cancel()
         drainTask = nil
@@ -68,7 +96,7 @@ final class LiveKeyboardInput {
         else { flush(to: session, isActive: isActive) }
 
         if let pending {
-            if pending.commands.count < 64 { self.pending?.commands.append(command) }
+            if pending.steps.count < 64 { self.pending?.steps.append(.command(command)) }
             return
         }
 
@@ -89,14 +117,17 @@ final class LiveKeyboardInput {
 
     func flush(to session: LiveKeyboardSession, isActive: @escaping () -> Bool) {
         guard let pending else { return }
-        guard isActive(), session.currentID == pending.deviceID, pending.deadline > .now,
-              !session.isConnectionPaused else {
+        guard isActive(), session.currentID == pending.deviceID else {
             cancel()
+            return
+        }
+        guard pending.deadline > .now, !session.isConnectionPaused else {
+            finish(pending.id, succeeded: false)
             return
         }
         if session.state == .connecting && drainTask == nil { return }
         guard session.state.isConnected else {
-            cancel()
+            finish(pending.id, succeeded: false)
             return
         }
         guard drainTask == nil else { return }
@@ -106,12 +137,13 @@ final class LiveKeyboardInput {
     }
 
     private func startBatch(with command: LiveKeyboardCommand, deviceID: String) {
-        let batch = Batch(deviceID: deviceID, deadline: .now + timeout, commands: [command])
+        navigationFailed = false
+        let batch = Batch(deviceID: deviceID, deadline: .now + timeout, steps: [.command(command)])
         pending = batch
         expiryTask = Task { [weak self] in
             do {
                 try await Task.sleep(until: batch.deadline, clock: .continuous)
-                self?.finish(batch.id)
+                self?.finish(batch.id, succeeded: false)
             } catch {
                 return
             }
@@ -123,18 +155,33 @@ final class LiveKeyboardInput {
             self?.pending?.id == batch.id && isActive() && session.currentID == batch.deviceID &&
                 session.state.isConnected && !session.isConnectionPaused
         }
-        defer { finish(batch.id) }
-        while request.canDispatch, let command = pending?.commands.first {
-            pending?.commands.removeFirst()
-            if session.keyboardNavigationUsesSeparateTransport, let key = command.navigationKey {
-                guard await session.sendKeyboardNavigation(key, request: request) else { return }
-            } else {
-                session.dispatchKeyboardInput(command)
+        while request.canDispatch, let step = pending?.steps.first {
+            pending?.steps.removeFirst()
+            switch step {
+            case .draft(let submit):
+                submit(true)
+            case .command(let command):
+                if session.keyboardNavigationUsesSeparateTransport, let key = command.navigationKey {
+                    guard await session.sendKeyboardNavigation(key, request: request) else {
+                        finish(batch.id, succeeded: false)
+                        return
+                    }
+                } else {
+                    session.dispatchKeyboardInput(command)
+                }
             }
         }
+        finish(batch.id, succeeded: request.canDispatch)
     }
 
-    private func finish(_ id: UUID) {
-        if pending?.id == id { cancel() }
+    private func finish(_ id: UUID, succeeded: Bool) {
+        guard let pending, pending.id == id else { return }
+        cancel()
+        guard !succeeded else { return }
+        for case .draft(let submit) in pending.steps {
+            submit(false)
+            return
+        }
+        navigationFailed = true
     }
 }

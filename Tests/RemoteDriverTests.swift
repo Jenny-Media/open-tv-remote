@@ -1647,6 +1647,111 @@ struct RemoteDriverTests {
         #expect(lgText(on: control) == ["z", "x"])
     }
 
+    @Test(arguments: [RemoteKey.back, .home])
+    func lgComposeWaitsForNavigationAndSendsOnlyOnce(_ key: RemoteKey) async {
+        LocalWebSocket.delayedOpenPaths = ["/pointer"]
+        let (driver, control, pointer) = connectLG()
+        defer {
+            driver.disconnect()
+            LocalWebSocket.delayedOpenPaths = []
+        }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        var draft = "draft"
+        input.send(.press(key), to: session, isActive: { true })
+        input.afterNavigation { ready in
+            #expect(ready)
+            #expect(pointer.sent.count == 1)
+            if ready && driver.sendText(draft) { draft = "" }
+        }
+        input.afterNavigation { _ in Issue.record("Duplicate Send") }
+        #expect(input.hasPending)
+        #expect(lgText(on: control).isEmpty)
+        #expect(draft == "draft")
+        pointer.completeHandshake()
+        await waitUntil { !input.hasPending }
+        #expect(session.completedNavigation == 1)
+        #expect(lgText(on: control) == ["draft"])
+        #expect(draft.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func lgComposeRetainsDraftForExplicitRetryAfterNavigationFailure(sendAfterFailure: Bool) async {
+        let (driver, control, pointer) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        pointer.sendSucceeds = false
+        var draft = "retry me"
+        var failures = 0
+        func send() {
+            input.afterNavigation { ready in
+                guard ready else { failures += 1; return }
+                if driver.sendText(draft) { draft = "" }
+            }
+        }
+        input.send(.press(.back), to: session, isActive: { true })
+        if sendAfterFailure { await waitUntil { !input.hasPending } }
+        send()
+        await waitUntil { !input.hasPending }
+        #expect(failures == 1)
+        #expect(draft == "retry me")
+        #expect(lgText(on: control).isEmpty)
+        send()
+        #expect(lgText(on: control) == ["retry me"])
+        #expect(draft.isEmpty)
+    }
+
+    @Test func lgComposeSendsOnlyTheResubmittedEditWhileNavigationIsPending() async {
+        let (driver, control, _) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        input.send(.press(.back), to: session, isActive: { true })
+        input.afterNavigation { _ in Issue.record("The user edited this draft") }
+        input.discardPendingDraft()
+        #expect(input.hasPending)
+        input.afterNavigation { ready in
+            if ready { driver.sendText("edited") }
+        }
+        await waitUntil { !input.hasPending }
+        #expect(session.completedNavigation == 1)
+        #expect(lgText(on: control) == ["edited"])
+    }
+
+    @Test func lgComposeReportsFailureIfTheControlSocketDisconnectsDuringNavigation() async {
+        let (driver, control, _) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        var result: Bool?
+        input.send(.press(.home), to: session, isActive: { true })
+        input.afterNavigation { result = $0 }
+        control.peerClosed()
+        input.flush(to: session, isActive: { true })
+        #expect(result == false)
+        #expect(!input.hasPending)
+        #expect(lgText(on: control).isEmpty)
+    }
+
+    @Test func lgComposeCancelsPendingSendWhenLeavingKeyboard() async {
+        let (driver, control, pointer) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        var resume: CheckedContinuation<Void, Never>?
+        pointer.waitForSendCompletion = { await withCheckedContinuation { resume = $0 } }
+        input.send(.press(.home), to: session, isActive: { true })
+        input.afterNavigation { ready in
+            if ready { driver.sendText("stale") }
+        }
+        await waitUntil { resume != nil }
+        input.cancel()
+        resume?.resume()
+        await waitUntil { session.completedNavigation == 1 }
+        #expect(lgText(on: control).isEmpty)
+    }
+
     @Test func lgKeyboardQueueReopensExpiredPointerOnRetry() async throws {
         LocalWebSocket.instances = []
         LocalWebSocket.delayedOpenPaths = ["/pointer"]
