@@ -12,6 +12,7 @@ final class AppModel: TVDriverDelegate {
         didSet {
             if currentID != oldValue {
                 directLaunchID = nil
+                recentAppIDs.removeAll()
                 jellyfinRokuLaunchUnconfirmed = false
                 jellyfin.cancelPlayback()
                 plex.cancelPlayback()
@@ -36,6 +37,66 @@ final class AppModel: TVDriverDelegate {
     private(set) var remoteControlMode: RemoteControlMode = .standard
     private let remoteModes = RemoteModePreferences()
 
+    #if os(iOS)
+    private(set) var remoteStyle: RemoteControlMode = .standard
+    private(set) var startupTool: RemoteControlMode?
+
+    private(set) var keyboardInputMode: KeyboardInputMode = .live
+    private(set) var supportsLiveTyping = false
+
+    private var keyboardPreferenceID: String? {
+        #if DEBUG
+        if DemoMode.isEnabled {
+            // Demo addresses can coincide with real TVs. Only a scoped UI test may persist a choice.
+            guard let profile = UserDefaults.standard.string(forKey: "demoKeyboardProfile"),
+                  let currentID else { return nil }
+            return "demo.\(profile).\(currentID)"
+        }
+        #endif
+        return currentID
+    }
+
+    private func restoreKeyboardMode() {
+        supportsLiveTyping = driver?.typesLive == true
+        keyboardInputMode = remoteModes.keyboardMode(for: keyboardPreferenceID, supportsLiveTyping: supportsLiveTyping)
+    }
+
+    func selectKeyboardMode(_ mode: KeyboardInputMode) {
+        guard supportsLiveTyping, mode != keyboardInputMode else { return }
+        cancelPendingTypeDelete()
+        liveText = ""
+        keyboardInputMode = mode
+        remoteModes.setKeyboardMode(mode, for: keyboardPreferenceID)
+    }
+
+    func setStartupTool(_ mode: RemoteControlMode?) {
+        startupTool = mode
+        #if DEBUG
+        if DemoMode.isEnabled { return }
+        #endif
+        remoteModes.setStartupTool(mode, for: currentID)
+    }
+
+    func closeRemoteTool() {
+        guard remoteControlMode.isTool else { return }
+        // Keep an unsent draft on the same TV. A TV switch always resets it.
+        if remoteControlMode == .keyboard {
+            cancelPendingTypeDelete()
+            if typesLive { typed = "" }
+        }
+        remoteControlMode = remoteStyle
+    }
+    #else
+    var remoteStyle: RemoteControlMode { remoteControlMode }
+    #endif
+
+    var navigationStyle: RemoteControlMode {
+        #if os(iOS)
+        if remoteControlMode == .keypad { return remoteStyle }
+        #endif
+        return remoteControlMode
+    }
+
     var remoteInputAvailable: Bool {
         inputAvailability.allowsGestures
     }
@@ -57,7 +118,14 @@ final class AppModel: TVDriverDelegate {
 
     func selectRemoteMode(_ mode: RemoteControlMode) {
         guard availableRemoteModes.contains(mode) else { return }
+        #if os(iOS)
+        if remoteControlMode == .keyboard && mode != .keyboard { closeRemoteTool() }
         remoteControlMode = mode
+        guard !mode.isTool else { return }
+        remoteStyle = mode
+        #else
+        remoteControlMode = mode
+        #endif
         #if DEBUG
         if DemoMode.isEnabled { return }
         #endif
@@ -171,6 +239,10 @@ final class AppModel: TVDriverDelegate {
             if UserDefaults.standard.bool(forKey: "demoEyesFree") { remoteControlMode = .eyesFree }
             else if let raw = UserDefaults.standard.string(forKey: "padMode"),
                     let mode = RemoteControlMode(rawValue: raw) { remoteControlMode = mode }
+            #if os(iOS)
+            restoreKeyboardMode()
+            if !remoteControlMode.isTool { remoteStyle = remoteControlMode }
+            #endif
             switch DemoMode.sheet {
             case "apps": showingApps = true
             case "devices": showingDevices = true
@@ -299,6 +371,9 @@ final class AppModel: TVDriverDelegate {
         currentID = nil
         remoteControlMode = .standard
         #if os(iOS)
+        remoteStyle = .standard
+        startupTool = nil
+        restoreKeyboardMode()
         remoteActivity.selectionChanged(to: nil)
         #endif
         DeviceStore.currentID = nil
@@ -333,7 +408,14 @@ final class AppModel: TVDriverDelegate {
         self.driver = driver
         state = driver.state
         remoteModes.migrateLegacy(for: device.id)
+        #if os(iOS)
+        restoreKeyboardMode()
+        startupTool = remoteModes.startupTool(for: device.id)
+        remoteStyle = remoteModes.mode(for: device.id, available: availableRemoteModes)
+        remoteControlMode = startupTool ?? remoteStyle
+        #else
         remoteControlMode = remoteModes.mode(for: device.id, available: availableRemoteModes)
+        #endif
         #if os(iOS)
         if isForeground && !isConnectionPaused {
             driver.connect()
@@ -593,10 +675,10 @@ final class AppModel: TVDriverDelegate {
 
     func sendCursor(_ command: CursorCommand, request: RemoteInputRequest) async -> Bool {
         guard remoteInputAvailable, !isConnectionPaused, !request.isCancelled, !Task.isCancelled,
-              let driver, driver.supportsCursor, remoteControlMode == .cursor else { return false }
+              let driver, driver.supportsCursor, navigationStyle == .cursor else { return false }
         let sent = await driver.sendCursor(command, request: request)
         guard self.driver === driver, !request.isCancelled, !Task.isCancelled,
-              remoteInputAvailable, remoteControlMode == .cursor else { return false }
+              remoteInputAvailable, navigationStyle == .cursor else { return false }
         #if os(iOS)
         if sent { remoteActivity.noteInteraction() }
         #endif
@@ -627,11 +709,24 @@ final class AppModel: TVDriverDelegate {
         #endif
     }
 
-    /// What's been typed on the keyboard pad since the last Return, for clear and for TVs that don't type live.
-    var typed = ""
+    // A native editor may still publish a final edit as focus moves. Bind it only to the draft.
+    // Live text tracks accepted characters for Clear and must never become a sendable draft.
+    var keyboardDraft = ""
+    private var liveText = ""
+    var typed: String {
+        get { typesLive ? liveText : keyboardDraft }
+        set {
+            if typesLive { liveText = newValue }
+            else { keyboardDraft = newValue }
+        }
+    }
     @ObservationIgnored private var pendingTypeDelete: RemoteInputRequest?
 
+    #if os(iOS)
+    var typesLive: Bool { keyboardInputMode == .live }
+    #else
     var typesLive: Bool { driver?.typesLive ?? true }
+    #endif
     var canSendTVDelete: Bool { !isConnectionPaused && supports(.backspace) }
     var canReturnOnTV: Bool { typesLive && canSendKeyboardPadText && supports(.enter) }
 
@@ -713,7 +808,8 @@ final class AppModel: TVDriverDelegate {
 
     private func resetKeyboardPad() {
         cancelPendingTypeDelete()
-        typed = ""
+        liveText = ""
+        keyboardDraft = ""
         if keyboardSheetContinuesPadEditing { showingKeyboard = false }
     }
 
@@ -809,6 +905,7 @@ final class AppModel: TVDriverDelegate {
             self?.directLaunchID == id && open?.hasExpired != true
         }, onDispatch: { [weak self] in
             self?.jellyfinOpen?.dispatchedAt = .now
+            self?.recordRecentApp(app.id)
         }, onRokuResult: onRokuResult))
         if !accepted { directLaunchID = nil }
         return accepted
@@ -825,15 +922,36 @@ final class AppModel: TVDriverDelegate {
         return true
     }
 
+    private var reportedApps: [TVApp]? {
+        guard let installedApps, !installedApps.isEmpty else { return nil }
+        return installedApps
+    }
+
+    var showsSuggestedApps: Bool { current != nil && reportedApps == nil }
+
     var allApps: [(app: TVApp, style: CatalogApp?)] {
         guard let brand = current?.brand else { return [] }
-        if let installedApps, !installedApps.isEmpty {
-            return installedApps.map { ($0, CatalogApp.match(name: $0.name)) }
+        if let reportedApps {
+            return reportedApps.map { ($0, CatalogApp.match(name: $0.name)) }
         }
         return CatalogApp.all.compactMap { c in c.tvApp(for: brand).map { ($0, Optional(c)) } }
     }
 
     // MARK: Watch page apps
+
+    // Keep only dispatched launch IDs for the current session and TV, never sync history.
+    private var recentAppIDs: [String] = []
+
+    private func recordRecentApp(_ id: String) {
+        recentAppIDs = [id] + recentAppIDs.filter { $0 != id }.prefix(3)
+    }
+
+    var recentApps: [(app: TVApp, style: CatalogApp?)] {
+        let catalog = allApps
+        // Re-evaluate membership when the user changes their favorites.
+        return recentAppIDs.compactMap { id in catalog.first { $0.app.id == id } }
+            .filter { !isShown($0.app) }
+    }
 
     private static let defaultAppIDs: Set<String> = ["youtube", "netflix", "prime", "disney", "appletv", "jellyfin"]
 

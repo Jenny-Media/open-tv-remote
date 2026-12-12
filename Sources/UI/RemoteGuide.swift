@@ -5,8 +5,15 @@ struct RemoteGuide: View {
 
     var body: some View {
         List {
+            #if os(iOS)
+            guideRow("Switch controls", symbol: RemoteControlMode.standard.symbol,
+                     text: "Choose D-pad or Joystick. Cursor is available on supported LG TVs.")
+            guideRow("Quick tools", symbol: "square.grid.2x2.fill",
+                     text: "Open Quick tools to choose Keyboard, Number pad, TV Apps or Watch.")
+            #else
             guideRow("Switch controls", symbol: RemoteControlMode.standard.symbol,
                      text: "Use the switcher between Back and Home to choose Directional pad, Keyboard, Number pad or Eyes-free.")
+            #endif
             guideRow("Use the joystick", symbol: RemoteControlMode.eyesFree.symbol,
                      text: joystickInstructions)
             if showsCursor {

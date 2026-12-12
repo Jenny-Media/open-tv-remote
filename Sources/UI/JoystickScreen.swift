@@ -4,7 +4,6 @@ struct JoystickScreen: View {
     @Environment(AppModel.self) private var model
 
     var compactHeight = false
-    var adaptiveBackBar = false
     var showsNavigation = true
     var navigationPress: RemoteNavigationPress?
     var pageIsActive: () -> Bool = { true }
@@ -12,11 +11,11 @@ struct JoystickScreen: View {
     var body: some View {
         JoystickControls(tvName: model.current?.name ?? String(localized: "No TV selected"), enabled: model.remoteInputAvailable && pageIsActive(),
                          sessionID: model.currentID, inputLog: inputLog, compactHeight: compactHeight,
-                         adaptiveBackBar: adaptiveBackBar, showsNavigation: showsNavigation,
+                         showsNavigation: showsNavigation,
                          navigationPress: navigationPress,
-                         mode: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
+                         mode: Binding(get: { model.remoteStyle }, set: model.selectRemoteMode),
                          modes: model.availableRemoteModes) { key, request in
-            guard model.remoteInputAvailable, pageIsActive(), model.remoteControlMode == .eyesFree,
+            guard model.remoteInputAvailable, pageIsActive(), model.navigationStyle == .eyesFree,
                   !request.isCancelled else { return }
             switch request.feedback {
             case .firm:
@@ -54,7 +53,6 @@ private struct JoystickControls: View {
     let sessionID: String?
     let inputLog: String?
     let compactHeight: Bool
-    let adaptiveBackBar: Bool
     let showsNavigation: Bool
     let navigationPress: RemoteNavigationPress?
     @Binding var mode: RemoteControlMode
@@ -65,7 +63,7 @@ private struct JoystickControls: View {
     @State private var ignoreUntilLift = false
 
     init(tvName: String, enabled: Bool, sessionID: String?, inputLog: String? = nil, compactHeight: Bool = false,
-         adaptiveBackBar: Bool = false, showsNavigation: Bool = true, navigationPress: RemoteNavigationPress? = nil,
+         showsNavigation: Bool = true, navigationPress: RemoteNavigationPress? = nil,
          mode: Binding<RemoteControlMode> = .constant(.eyesFree), modes: [RemoteControlMode] = RemoteControlMode.allCases,
          send: @escaping (RemoteKey, RemoteInputRequest) async -> Void) {
         self.tvName = tvName
@@ -73,7 +71,6 @@ private struct JoystickControls: View {
         self.sessionID = sessionID
         self.inputLog = inputLog
         self.compactHeight = compactHeight
-        self.adaptiveBackBar = adaptiveBackBar
         self.showsNavigation = showsNavigation
         self.navigationPress = navigationPress
         self._mode = mode
@@ -82,7 +79,7 @@ private struct JoystickControls: View {
     }
 
     var body: some View {
-        RemoteModeLayout(spacing: adaptiveBackBar ? 16 : 12) {
+        RemoteModeLayout(spacing: compactHeight ? 8 : 12) {
             if showsNavigation {
                 RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
                                     back: { press(.back) }, home: { press(.home) })
@@ -107,22 +104,22 @@ private struct JoystickControls: View {
     }
 
     @ViewBuilder private var joystickSurface: some View {
-        if adaptiveBackBar {
-            TrackpadWithBackBar(enabled: enabled, identifier: "eyesFreeBack", back: { press(.back) }) {
-                VStack(spacing: 6) {
-                    surface.frame(minHeight: compactHeight ? 108 : 160)
-                    inputLogView
-                }
-            }
-        } else {
-            VStack(spacing: compactHeight ? 6 : 16) {
-                surface.frame(minHeight: compactHeight ? 108 : 160)
+        #if os(iOS)
+        TrackpadWithBackBar(enabled: enabled, identifier: "eyesFreeBack", back: { press(.back) }) {
+            VStack(spacing: 6) {
+                surface
                 inputLogView
-                if !compactHeight {
-                    TrackpadBackButton(height: 80, enabled: enabled, identifier: "eyesFreeBack", back: { press(.back) })
-                }
             }
         }
+        #else
+        VStack(spacing: compactHeight ? 6 : 16) {
+            surface.frame(minHeight: compactHeight ? 108 : 160)
+            inputLogView
+            if !compactHeight {
+                TrackpadBackButton(height: 80, enabled: enabled, identifier: "eyesFreeBack", back: { press(.back) })
+            }
+        }
+        #endif
     }
 
     @ViewBuilder private var inputLogView: some View {

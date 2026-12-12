@@ -159,6 +159,8 @@ struct KeyboardSheet: View {
     @State private var sendFailed = false
     @FocusState private var focused: Bool
     var continuesPadEditing = false
+    var openNumbers: () -> Void = {}
+    var openApps: () -> Void = {}
 
     private var usesPadDraft: Bool { continuesPadEditing && !model.typesLive }
     private var tracksLiveText: Bool { continuesPadEditing && model.typesLive }
@@ -166,27 +168,57 @@ struct KeyboardSheet: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack {
-                Text("Type on your TV").font(.system(size: 18, weight: .bold, design: .rounded))
-                Spacer()
-                Button("Done") { closeKeyboard() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
+                #if os(iOS)
+                if continuesPadEditing && model.supportsLiveTyping {
+                    KeyboardInputPicker()
+                } else {
+                    keyboardTitle
+                }
+                #else
+                keyboardTitle
+                #endif
+                if !continuesPadEditing {
+                    Button("Done") { closeKeyboard() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
+                }
             }
             entry
+            #if os(iOS)
+            if continuesPadEditing {
+                RemoteQuickTools(keyboard: { focused = true },
+                                 numbers: { openNumbers(); closeKeyboard() },
+                                 apps: { openApps(); closeKeyboard() }, done: closeKeyboard)
+            }
+            #endif
         }
         .padding(20)
         .background(Theme.background.ignoresSafeArea())
         .onAppear { focused = true }
         #if os(iOS)
+        .onChange(of: tracksLiveText) { _, live in
+            liveKeyboardInput.cancel()
+            sendFailed = false
+            focused = !live
+        }
         .background {
             if tracksLiveText {
-                RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { liveKeyboardIsActive }, onDismiss: closeKeyboard)
+                RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { liveKeyboardIsActive }) {
+                    if tracksLiveText { closeKeyboard() }
+                }
             }
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize && continuesPadEditing
-                             ? [.large] : [.height(tracksLiveText ? 260 : 210)])
+                             ? [.large] : [.height(continuesPadEditing ? 290 : 210)])
         .presentationCompactAdaptation(continuesPadEditing ? .fullScreenCover : .automatic)
         #else
         .frame(width: 400, height: 180)
         #endif
+    }
+
+    private var keyboardTitle: some View {
+        HStack {
+            Text("Type on your TV").font(.system(size: 18, weight: .bold, design: .rounded))
+            Spacer()
+        }
     }
 
     private func closeKeyboard() {
@@ -224,7 +256,7 @@ struct KeyboardSheet: View {
     #if os(iOS)
     private var liveKeyboardIsActive: Bool {
         if case .pairing = model.state { return false }
-        return model.showingKeyboard && scenePhase == .active && UIApplication.shared.applicationState == .active
+        return tracksLiveText && model.showingKeyboard && scenePhase == .active && UIApplication.shared.applicationState == .active
     }
 
     private var liveNavigation: some View {
@@ -274,7 +306,7 @@ struct KeyboardSheet: View {
         let deviceID = model.currentID
         return VStack(spacing: 16) {
             HStack(spacing: 10) {
-                TextField("Search or type…", text: usesPadDraft ? $model.typed : $text)
+                TextField("Search or type…", text: usesPadDraft ? $model.keyboardDraft : $text)
                     .textFieldStyle(.plain)
                     .focused($focused)
                     .autocorrectionDisabled()
@@ -294,7 +326,7 @@ struct KeyboardSheet: View {
                 }
                 .frame(width: 52, height: 48)
                 .environment(\.remoteRepeatIsCurrent, { requiresCurrentConnection in
-                    model.showingKeyboard && model.currentID == deviceID &&
+                    model.showingKeyboard && !tracksLiveText && model.currentID == deviceID &&
                         (!requiresCurrentConnection || !model.isConnectionPaused)
                 })
                 Button {
@@ -350,22 +382,43 @@ struct KeyboardSheet: View {
 // MARK: - Apps
 
 struct AppsSheet: View {
+    let openKeyboard: () -> Void
+    let openNumbers: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            TVAppGrid { dismiss() }
+            VStack(spacing: 0) {
+                TVAppGrid { dismiss() }
+                #if os(iOS)
+                RemoteQuickTools(showingApps: true, keyboard: { openKeyboard(); dismiss() },
+                                 numbers: { openNumbers(); dismiss() }, apps: { dismiss() }, done: { dismiss() })
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                #endif
+            }
             .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Apps")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text("TV Apps").font(.headline)
+                        if let name = model.current?.name {
+                            Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+            }
+            #else
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 360, idealWidth: 380, maxWidth: 400, minHeight: 480)
@@ -375,6 +428,8 @@ struct AppsSheet: View {
 
 #if os(iOS)
 struct BookAppsPane: View {
+    @Environment(AppModel.self) private var model
+    var showsTVName: Bool
     var onClose: () -> Void
 
     var body: some View {
@@ -382,12 +437,17 @@ struct BookAppsPane: View {
             HStack {
                 Text("Apps").font(.system(size: 28, weight: .bold, design: .rounded))
                 Spacer()
-                Button("Done", action: onClose)
-                    .frame(minWidth: 44, minHeight: 44)
+                if showsTVName, let name = model.current?.name {
+                    Text(name).font(.subheadline.weight(.medium))
+                        .foregroundStyle(Theme.secondary).lineLimit(1)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
-            TVAppGrid(onLaunch: onClose)
+            GeometryReader { pane in
+                // Two 140-point tiles, their gap and both margins need 332 points.
+                TVAppGrid(compact: pane.size.width < 332, onLaunch: onClose)
+            }
         }
     }
 }
@@ -396,13 +456,27 @@ struct BookAppsPane: View {
 private struct TVAppGrid: View {
     @Environment(AppModel.self) private var model
     @State private var launchRejected = false
+    var compact = false
     var onLaunch: () -> Void
 
     var body: some View {
+        let gap: CGFloat = compact ? 10 : 12
+        let columns = [GridItem(.adaptive(minimum: compact ? 100 : 140), spacing: gap)]
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+            #if os(iOS)
+            if model.showsSuggestedApps {
+                Text("Suggested apps · May require installation")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, compact ? 8 : 20)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("suggestedAppsNotice")
+            }
+            #endif
+            LazyVGrid(columns: columns, spacing: gap) {
                 ForEach(model.allApps, id: \.app.id) { entry in
-                    AppTile(app: entry.app, style: entry.style, height: 72) {
+                    AppTile(app: entry.app, style: entry.style, height: compact ? 56 : 72) {
                         if model.launch(entry.app) {
                             onLaunch()
                         } else {
@@ -411,13 +485,21 @@ private struct TVAppGrid: View {
                     }
                 }
             }
+            #if os(iOS)
+            .padding(.horizontal, compact ? 12 : 20)
+            .padding(.top, model.showsSuggestedApps ? 4 : 16)
+            .padding(.bottom, 16)
+            #else
             .padding(20)
+            #endif
+            #if os(macOS)
             if model.installedApps == nil {
                 Text("Your TV doesn't share its app list, so these are popular apps. Ones that aren't installed won't open.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
                     .padding(.horizontal, 20)
             }
+            #endif
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if launchRejected {

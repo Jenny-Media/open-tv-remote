@@ -45,6 +45,14 @@ struct SettingsView: View {
                 }
 
                 #if os(iOS)
+                if model.current != nil {
+                    Picker("Open first on this TV", selection: Binding(get: { model.startupTool }, set: model.setStartupTool)) {
+                        Text("Last control style").tag(RemoteControlMode?.none)
+                        Text("Keyboard").tag(Optional(RemoteControlMode.keyboard))
+                        Text("Number pad").tag(Optional(RemoteControlMode.keypad))
+                    }
+                    .accessibilityIdentifier("remoteStartupTool")
+                }
                 if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
                     Section {
                         Link(destination: settingsURL) {

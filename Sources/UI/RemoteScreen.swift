@@ -25,6 +25,7 @@ struct RemoteScreen: View {
     var pageIsActive: () -> Bool = { true }
     var selectedTab: Binding<RemoteTab> = .constant(.remote)
     var showsBookApps: Binding<Bool> = .constant(false)
+    var usesCompanion = false
     var windowLayoutWithoutKeyboard: RemoteWindowLayout?
     private var mode: PadMode {
         switch model.remoteControlMode {
@@ -39,11 +40,25 @@ struct RemoteScreen: View {
     #if os(iOS)
     @AppStorage("duo.bookRemoteOnRight") private var bookRemoteOnRight = false
     @AppStorage("ipad.remoteOnRight") private var tabletRemoteOnRight = false
+    // Layout follows this device and navigation style, independently of the selected TV.
+    private static let layoutKey: String = {
+        #if DEBUG
+        if DemoMode.isEnabled {
+            let profile = UserDefaults.standard.string(forKey: "demoLayoutProfile") ?? "default"
+            return "demo.\(profile).remote.fullWidth."
+        }
+        #endif
+        return "remote.fullWidth."
+    }()
+    @AppStorage(layoutKey + "standard") private var fullWidthDPad = true
+    @AppStorage(layoutKey + "eyesFree") private var fullWidthJoystick = true
+    @AppStorage(layoutKey + "cursor") private var fullWidthCursor = true
+    @State private var tabletShowsFullControls = false
     @State private var tabletopHeaderHeight: CGFloat = 64
     @State private var tabletopControlsHeight: CGFloat = 0
     @State private var tabletopNavigationPress: RemoteNavigationPress?
-    @FocusState private var tabletopDraftFocused: Bool
-    @State private var tabletopDraftSendFailed = false
+    @FocusState private var draftFocused: Bool
+    @State private var draftSendFailed = false
     var showsTabletopWatchShortcut = false
     var openKeyboardShortcut: () -> Void
     @Binding var hidesNativeKeyboard: Bool
@@ -52,7 +67,6 @@ struct RemoteScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private let tabletColumnSpacing: CGFloat = 24
-
     #endif
 
     var body: some View {
@@ -61,6 +75,7 @@ struct RemoteScreen: View {
         Group {
             #if os(iOS)
             adaptiveRemote
+                .environment(\.remoteTools, toolActions)
             #else
             remote(showHeader: true)
             #endif
@@ -83,10 +98,11 @@ struct RemoteScreen: View {
         }
         .onDisappear { model.typed = "" }
         .onChange(of: mode) { oldMode, newMode in
+            #if os(macOS)
             if oldMode == .keyboard { model.typed = "" }
-            #if os(iOS)
+            #else
             if oldMode == .keyboard {
-                tabletopDraftSendFailed = false
+                draftSendFailed = false
                 focused = pageIsActive()
             } else if newMode == .keyboard {
                 focused = false
@@ -106,8 +122,14 @@ struct RemoteScreen: View {
         .onChange(of: model.state) { _, state in
             if state == .connecting && usesBufferedTabletopKeyboard { heldHardwareKeys.removeAll() }
         }
-        .onChange(of: model.typed) { _, _ in tabletopDraftSendFailed = false }
-        .onChange(of: model.currentID) { _, _ in tabletopDraftSendFailed = false }
+        .onChange(of: model.keyboardInputMode) { _, _ in
+            liveKeyboardInput.cancel()
+            heldHardwareKeys.removeAll()
+            draftSendFailed = false
+            hidesNativeKeyboard = false
+        }
+        .onChange(of: model.keyboardDraft) { _, _ in draftSendFailed = false }
+        .onChange(of: model.currentID) { _, _ in draftSendFailed = false }
         #endif
         .onChange(of: model.remoteCommandsAvailable) { _, _ in heldHardwareKeys.removeAll() }
     }
@@ -123,12 +145,12 @@ struct RemoteScreen: View {
     #if os(iOS)
     private var nativeKeyboardIsActive: Bool {
         if case .pairing = model.state { return false }
-        return mode == .keyboard && pageIsActive() && scenePhase == .active &&
+        return mode == .keyboard && selectedTab.wrappedValue == .remote && pageIsActive() && scenePhase == .active &&
             UIApplication.shared.applicationState == .active &&
             model.remoteCommandsAvailable && !hidesNativeKeyboard
     }
 
-    private func nativeKeyboardControls(maximumPadSize: CGFloat = 176) -> some View {
+    private func nativeKeyboardControls(maximumPadSize: CGFloat) -> some View {
         GeometryReader { geometry in
             let buttonWidth: CGFloat = 68
             let buttonSpacing: CGFloat = 8
@@ -165,18 +187,20 @@ struct RemoteScreen: View {
                     }
                 }
             } else {
-                let size = min(maximumPadSize, geometry.size.height, max(0, geometry.size.width - 2 * (buttonWidth + 20)))
-                DPadView { sendNativeKeyboardControl(.press($0)) }
-                    .frame(width: size, height: size)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .trailing) {
-                        VStack(spacing: buttonSpacing) {
-                            nativeKeyboardEditingButtons(width: buttonWidth)
-                        }
+                // Reserve one editing column and the six-point backing around the pad.
+                let size = max(0, min(maximumPadSize, geometry.size.height - 12,
+                                      geometry.size.width - buttonWidth - 28))
+                HStack(spacing: 16) {
+                    DPadView { sendNativeKeyboardControl(.press($0)) }
+                        .frame(width: size, height: size)
+                    VStack(spacing: buttonSpacing) {
+                        nativeKeyboardEditingButtons(width: buttonWidth)
                     }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(maxWidth: max(440, maximumPadSize + 176))
+        .frame(maxWidth: maximumPadSize + 112)
     }
 
     private func nativeKeyboardDirectionButton(_ key: RemoteKey, symbol: String, size: CGFloat) -> some View {
@@ -187,7 +211,9 @@ struct RemoteScreen: View {
     @ViewBuilder private func nativeKeyboardEditingButtons(width: CGFloat, iconOnly: Bool = false) -> some View {
         KeyboardClearButton(iconOnly: iconOnly) { sendNativeKeyboardControl(.clear) }
             .frame(width: width, height: 44)
-        nativeKeyboardToggle(width: width, hidden: hidesNativeKeyboard) { setNativeKeyboardHidden(!hidesNativeKeyboard) }
+        nativeKeyboardToggle(width: width, hidden: hidesNativeKeyboard) {
+            setNativeKeyboardHidden(!hidesNativeKeyboard)
+        }
     }
 
     private func nativeKeyboardToggle(width: CGFloat, hidden: Bool, action: @escaping () -> Void) -> some View {
@@ -206,11 +232,12 @@ struct RemoteScreen: View {
     private func setNativeKeyboardHidden(_ hidden: Bool) {
         if hidden { liveKeyboardInput.cancel() }
         hidesNativeKeyboard = hidden
+        if !model.typesLive { draftFocused = !hidden }
     }
 
     private func sendNativeKeyboardControl(_ command: LiveKeyboardCommand) {
         if model.typesLive && nativeKeyboardIsActive {
-            liveKeyboardInput.send(command, to: model, isActive: { nativeKeyboardIsActive })
+            liveKeyboardInput.send(command, to: model, isActive: { model.typesLive && nativeKeyboardIsActive })
         } else {
             model.dispatchKeyboardInput(command)
         }
@@ -223,33 +250,52 @@ struct RemoteScreen: View {
             let tabletop = layout.arrangement == .tabletop
             let book = layout.arrangement == .book
             let tablet = UIDevice.current.userInterfaceIdiom == .pad
-            let tabletopTyping = tabletop && mode == .keyboard
+            let split = usesCompanion && !book && !tabletop
+            let windowHeight = windowLayoutWithoutKeyboard?.controls.height ?? layout.controls.height
+            let tabletopTyping = tabletop && mode == .keyboard && selectedTab.wrappedValue == .remote
             let availableHeight = geometry.size.height
             // Keep inline typing where the remote has room above the system keyboard.
             let shortDuoLandscape = usesSystemToolbar && !book &&
                 verticalSizeClass == .compact && geometry.size.width < 640
             let compactTablet = tablet && geometry.size.width < 640
-            let usesKeyboardSheet = mode == .keyboard && !tabletop &&
-                (!model.typesLive || shortDuoLandscape || compactTablet)
-            let showsNativeKeyboard = mode == .keyboard && model.typesLive && !usesKeyboardSheet
+            let usesKeyboardSheet = mode == .keyboard && !tabletop && selectedTab.wrappedValue == .remote &&
+                (!model.supportsLiveTyping || shortDuoLandscape || compactTablet)
+            let showsInlineKeyboard = mode == .keyboard && !usesKeyboardSheet
             let wide = UIDevice.current.userInterfaceIdiom == .phone && usesSystemToolbar && layout.hasWideFlatSurface
-            let showsBookPlayback = book && mode != .keyboard && !dynamicTypeSize.isAccessibilitySize && layout.controls.height >= 460
+            let showsBookPlayback = book && !model.navigationStyle.isGestureMode && mode != .keyboard &&
+                !dynamicTypeSize.isAccessibilitySize && layout.controls.height >= 460
 
             ZStack {
                 VStack(spacing: 0) {
+                    if tabletop && !tabletopTyping && layout.controls.height >= 250 {
+                        tabletopNavigation(bufferedTyping: false)
+                    }
                     HStack(alignment: .top, spacing: 0) {
-                        if tablet {
-                            tabletRemote(width: layout.controls.width, showsNativeKeyboard: showsNativeKeyboard)
+                        if split {
+                            landscapeRemote(showsInlineKeyboard: showsInlineKeyboard,
+                                            compact: windowHeight < 480)
+                                .environment(\.remoteControlScale, min(1.32, max(1, layout.controls.width / 960)))
+                        } else if tablet {
+                            tabletRemote(width: layout.controls.width, showsInlineKeyboard: showsInlineKeyboard)
                         } else if tabletop {
                             tabletopInputPane
                         } else {
                             remote(showHeader: !book, book: book, wide: wide, compactHeight: layout.usesTrailingShortcuts,
                                    showsShortcuts: !usesSystemToolbar && !book && !layout.usesTrailingShortcuts,
-                                   showsNativeKeyboard: showsNativeKeyboard)
+                                   showsInlineKeyboard: showsInlineKeyboard)
                             if !usesSystemToolbar && layout.usesTrailingShortcuts {
                                 shortcutColumn
                             }
                         }
+                    }
+                    if !usesCompanion {
+                        if tablet && showsInlineKeyboard {
+                            // The tablet's tool strip spans both columns, so center its editor there too.
+                            inlineKeyboardEditor
+                                .padding(.vertical, 8)
+                        }
+                        quickTools
+                            .padding(.horizontal, 16)
                     }
                     if showsBookPlayback && selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue {
                         WatchPlaybackDock(placement: .book)
@@ -259,7 +305,9 @@ struct RemoteScreen: View {
                     // navigation page, and mode live above this view.
                     .id(layout.arrangement)
                     .id(usesSystemToolbar)
-                    .id([layout.controls.minX, layout.controls.minY, layout.controls.width, layout.controls.height])
+                    // Keep the native draft field alive while the software keyboard changes the viewport.
+                    .id(mode == .keyboard ? [] : [layout.controls.minX, layout.controls.minY,
+                                                   layout.controls.width, layout.controls.height])
                     .frame(width: layout.controls.width, height: layout.controls.height)
                     .position(x: layout.controls.midX, y: layout.controls.midY)
 
@@ -267,8 +315,23 @@ struct RemoteScreen: View {
                     let visibleHeight = tabletopTyping ? min(companion.height, max(0, availableHeight - companion.minY)) : companion.height
                     Group {
                         if tabletop {
-                            tabletopCompanion(keyboard: tabletopTyping)
-                                .id([companion.minX, companion.minY, companion.width, companion.height])
+                            VStack(spacing: 0) {
+                                tabletopHeader
+                                // Typing occupies the lower pane with the system keyboard.
+                                if tabletopTyping || layout.controls.height < 250 {
+                                    tabletopNavigation(bufferedTyping: tabletopTyping && !model.typesLive)
+                                }
+                                if showsBookApps.wrappedValue {
+                                    BookAppsPane(showsTVName: false) { showsBookApps.wrappedValue = false }
+                                } else if selectedTab.wrappedValue == .watch {
+                                    companionWatch(showsPlaybackDock: false, showsSettings: false, compactLibrarySetup: true)
+                                } else {
+                                    tabletopCompanion(keyboard: tabletopTyping)
+                                }
+                                quickTools.padding(.horizontal, 16)
+                                companionTabs
+                            }
+                            .id([companion.minX, companion.minY, companion.width, companion.height])
                         } else {
                             bookCompanion(showsPlaybackDock: showsBookPlayback)
                                 .clipped()
@@ -280,8 +343,10 @@ struct RemoteScreen: View {
             }
             // The keyboard changes the available height. Keep its responder outside the layout's identity.
             .background(alignment: .topLeading) {
-                if showsNativeKeyboard {
-                    RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { nativeKeyboardIsActive }) { setNativeKeyboardHidden(true) }
+                if showsInlineKeyboard && model.typesLive {
+                    RemoteLiveKeyboardInput(input: liveKeyboardInput, isActive: { model.typesLive && nativeKeyboardIsActive }) {
+                        if model.typesLive { setNativeKeyboardHidden(true) }
+                    }
                 }
             }
             .onChange(of: geometry.size.width > 0 && usesKeyboardSheet && pageIsActive(), initial: true) { _, isActive in
@@ -289,19 +354,22 @@ struct RemoteScreen: View {
                 if case .pairing = model.state { return }
                 model.showKeyboard(continuingPadEditing: true)
             }
+            .onChange(of: model.showingKeyboard) { _, presented in
+                // Moving an open sheet into Tabletop keeps the draft and the tool active.
+                if !presented && usesKeyboardSheet && model.keyboardSheetContinuesPadEditing {
+                    model.closeRemoteTool()
+                }
+            }
             .onChange(of: tabletopTyping && pageIsActive(), initial: true) { _, active in
                 if active && model.showingKeyboard && model.keyboardSheetContinuesPadEditing {
                     model.showingKeyboard = false
                 }
             }
-            .onChange(of: tabletopTyping && !model.typesLive && nativeKeyboardIsActive, initial: true) { _, active in
-                tabletopDraftFocused = active
-            }
-            .onChange(of: tabletopDraftFocused) { _, focused in
+            .onChange(of: draftFocused) { _, focused in
                 if focused { hidesNativeKeyboard = false }
-                else if tabletopTyping && !model.typesLive && nativeKeyboardIsActive { hidesNativeKeyboard = true }
+                else if showsInlineKeyboard && !model.typesLive && nativeKeyboardIsActive { hidesNativeKeyboard = true }
             }
-            .preference(key: RemotePaneControlsKey.self, value: book || tabletop || tablet)
+            .preference(key: RemotePaneControlsKey.self, value: usesCompanion || tablet)
             .onChange(of: layout.controls) { _, _ in heldHardwareKeys.removeAll() }
             .onChange(of: layout.arrangement) { _, _ in heldHardwareKeys.removeAll() }
             .onChange(of: usesSystemToolbar) { _, _ in heldHardwareKeys.removeAll() }
@@ -326,84 +394,199 @@ struct RemoteScreen: View {
         return RemoteWindowLayout(size: geometry.size, division: nil)
     }
 
-    private func bookCompanion(showsPlaybackDock: Bool) -> some View {
+    private var toolActions: RemoteToolActions {
+        RemoteToolActions(keyboard: {
+            showsBookApps.wrappedValue = false
+            selectedTab.wrappedValue = .remote
+            openKeyboardShortcut()
+        }, numbers: {
+            showsBookApps.wrappedValue = false
+            selectedTab.wrappedValue = .remote
+            model.selectRemoteMode(.keypad)
+        }, apps: {
+            model.closeRemoteTool()
+            if usesCompanion { showsBookApps.wrappedValue = true }
+            else { model.showingApps = true }
+        }, watch: {
+            model.closeRemoteTool()
+            showsBookApps.wrappedValue = false
+            selectedTab.wrappedValue = .watch
+        })
+    }
+
+    @ViewBuilder private var quickTools: some View {
+        let showingApps = showsBookApps.wrappedValue
+        if showingApps || (selectedTab.wrappedValue == .remote && model.remoteControlMode.isTool) {
+            let actions = toolActions
+            RemoteQuickTools(showingApps: showingApps, coveredBySheet: model.showingApps || model.showingKeyboard,
+                             keyboard: actions.keyboard, numbers: actions.numbers, apps: actions.apps) {
+                if showingApps { showsBookApps.wrappedValue = false }
+                else { model.closeRemoteTool() }
+            }
+        }
+    }
+
+    @ViewBuilder private var companionTabs: some View {
+        if selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue {
+            PageSwitcher(tab: selectedTab)
+        }
+    }
+
+    private func companionWatch(showsPlaybackDock: Bool, showsSettings: Bool, compactLibrarySetup: Bool = false) -> some View {
+        WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true, showsSettings: showsSettings,
+                    compactLibrarySetup: compactLibrarySetup, openApps: { showsBookApps.wrappedValue = true })
+    }
+
+    // A temporary tool can use both panes without overwriting the underlying mode's choice.
+    private var landscapePreference: Binding<Bool>? {
+        guard selectedTab.wrappedValue == .remote, !showsBookApps.wrappedValue else { return nil }
+        switch model.remoteControlMode {
+        case .standard: return $fullWidthDPad
+        case .eyesFree: return $fullWidthJoystick
+        case .cursor: return $fullWidthCursor
+        case .keyboard, .keypad: return nil
+        }
+    }
+
+    private func landscapeRemote(showsInlineKeyboard: Bool, compact: Bool) -> some View {
+        let preference = landscapePreference
+        let fullWidth = preference?.wrappedValue == true
+        var actions = toolActions
+        actions.fullWidth = preference
+        actions.showPanelHeader = compact
+        actions.usesSystemToolbar = usesSystemToolbar
+        return VStack(spacing: compact ? 4 : 12) {
+            if !compact || (fullWidth && StatusBanner.content(for: model) != nil) {
+                remoteHeader(showTV: true, showsShortcuts: !usesSystemToolbar)
+                    .padding(.horizontal, 20)
+            }
+            HStack(spacing: 0) {
+                primaryPane(compact: compact, showsInlineKeyboard: showsInlineKeyboard, fullWidth: fullWidth)
+                    .environment(\.remoteTools, actions)
+                    .environment(\.layoutDirection, layoutDirection)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(fullWidth)
+                if !fullWidth {
+                    Divider()
+                    bookCompanion(showsPlaybackDock: false, flat: true, compact: compact)
+                        .environment(\.layoutDirection, layoutDirection)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .environment(\.layoutDirection, tabletRemoteOnRight ? .rightToLeft : .leftToRight)
+            .id(tabletRemoteOnRight)
+        }
+        .padding(.top, compact ? 2 : 8)
+        .overlay(alignment: .bottomTrailing) { inputLog }
+    }
+
+    private func primaryPane(compact: Bool, showsInlineKeyboard: Bool, fullWidth: Bool) -> some View {
+        VStack(spacing: compact && mode == .keyboard ? 4 : 8) {
+            switch model.navigationStyle {
+            case .eyesFree:
+                JoystickScreen(compactHeight: compact, pageIsActive: pageIsActive)
+            case .cursor:
+                CursorScreen(compactHeight: compact, wide: true, scrollStripOnLeading: tabletPadOnLeading,
+                             swapSides: { tabletRemoteOnRight.toggle() }, pageIsActive: pageIsActive)
+            case .keyboard:
+                navigationRow(enabled: model.remoteCommandsAvailable, compact: compact) { sendNavigation($0) }
+                keyboardControls(showsInlineKeyboard: showsInlineKeyboard, maximumPadSize: 420)
+            case .standard, .keypad:
+                navRow
+                DPadView()
+                    .frame(maxWidth: fullWidth ? .infinity : 440, maxHeight: fullWidth ? .infinity : 440)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(.horizontal, compact ? 8 : 16)
+        .padding(.bottom, compact ? 2 : 10)
+    }
+
+    private func bookCompanion(showsPlaybackDock: Bool, flat: Bool = false, compact: Bool = false) -> some View {
         VStack(spacing: 0) {
             if showsBookApps.wrappedValue {
-                BookAppsPane { showsBookApps.wrappedValue = false }
+                BookAppsPane(showsTVName: !flat || compact) { showsBookApps.wrappedValue = false }
+                quickTools.padding(.horizontal, 12)
             } else if selectedTab.wrappedValue == .watch {
-                WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true,
-                            openApps: { showsBookApps.wrappedValue = true })
+                companionWatch(showsPlaybackDock: showsPlaybackDock,
+                               showsSettings: !usesSystemToolbar && (!flat || compact))
             } else {
-                bookControls
-            }
-            PageSwitcher(tab: Binding {
-                showsBookApps.wrappedValue ? .watch : selectedTab.wrappedValue
-            } set: { tab in
-                showsBookApps.wrappedValue = false
-                selectedTab.wrappedValue = tab
-            })
-        }
-    }
-
-    private var bookControls: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                remoteHeader(showTV: true, showsShortcuts: false)
-                if !usesSystemToolbar {
-                    let openApps = { showsBookApps.wrappedValue = true }
-                    ViewThatFits(in: .horizontal) {
-                        TopBar(showsTVSelection: false, openApps: openApps)
-                            .fixedSize(horizontal: true, vertical: false)
-                        TopBar(showsTVSelection: false, vertical: true, openApps: openApps)
+                if (!flat || compact) && !(compact && model.remoteControlMode.isTool) {
+                    remoteHeader(showTV: true, showsShortcuts: !usesSystemToolbar,
+                                 powerOnRight: compact && !tabletRemoteOnRight)
+                        .padding(.horizontal, 12)
+                }
+                if mode == .keypad {
+                    KeypadView()
+                        .frame(maxWidth: 380, maxHeight: 380)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    GeometryReader { viewport in
+                        ScrollView {
+                            VStack(spacing: 14) {
+                                if compact && mode == .keyboard {
+                                    // The native suggestion bar can leave room for just two rows.
+                                    let twoRows = viewport.size.height < 160 && viewport.size.width >= 338
+                                    let available = twoRows ? (viewport.size.height - 18) / 2 : (viewport.size.height - 28) / 3
+                                    TVControls(twoRows: twoRows)
+                                        .environment(\.remoteControlScale, min(48, max(44, available)) / 48)
+                                } else {
+                                    TVControls()
+                                }
+                                if !compact {
+                                    swapSidesButton(remoteOnRight: flat ? $tabletRemoteOnRight : $bookRemoteOnRight,
+                                                    identifier: flat ? "ipadSwapSides" : "bookSwapSides")
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, compact ? 4 : 14)
+                            .frame(maxWidth: 504)
+                            .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
                     }
                 }
-                TVControls()
-                swapSidesButton(remoteOnRight: $bookRemoteOnRight, identifier: "bookSwapSides")
+                quickTools.padding(.horizontal, 12)
             }
-            .frame(maxWidth: 300)
-            .padding(16)
-            .frame(maxWidth: .infinity)
+            companionTabs
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
-    private func tabletRemote(width: CGFloat, showsNativeKeyboard: Bool) -> some View {
+    private func tabletRemote(width: CGFloat, showsInlineKeyboard: Bool) -> some View {
         // The system keyboard changes the available height. Keep header and navigation sizing stable.
         let scale = min(1.32, max(1, width / 640))
         return VStack(spacing: 12) {
-            if width < 380 {
-                TVSelectionButton().frame(minHeight: 44)
-                TopBar(showsTVSelection: false, showsTVControls: model.current != nil)
-                    .environment(\.remoteControlScale, 44.0 / 48.0)
-            } else {
-                TopBar(showsTVControls: model.current != nil)
-            }
+            TopBar(showsTVControls: model.current != nil && !tabletShowsFullControls)
             StatusBanner()
             switch model.remoteControlMode {
             case .eyesFree:
-                JoystickScreen(compactHeight: true, adaptiveBackBar: true, pageIsActive: pageIsActive)
+                JoystickScreen(compactHeight: true, pageIsActive: pageIsActive)
             case .cursor:
-                CursorScreen(wide: true, adaptiveBackBar: true, scrollStripOnLeading: tabletPadOnLeading,
+                CursorScreen(wide: true, scrollStripOnLeading: tabletPadOnLeading,
                              swapSides: { tabletRemoteOnRight.toggle() }, pageIsActive: pageIsActive)
             case .standard, .keypad, .keyboard:
                 RemoteModeLayout {
                     navRow
                 } controls: {
-                    tabletPadContent(showsNativeKeyboard: showsNativeKeyboard)
+                    tabletPadContent(showsInlineKeyboard: showsInlineKeyboard)
                         .id(tabletRemoteOnRight)
                 }
             }
         }
+        .onPreferenceChange(RemotePaneControlsKey.self) { tabletShowsFullControls = $0 }
         .padding(.horizontal, width >= 760 ? 24 : 20)
         .padding(.top, 8)
         .environment(\.remoteControlScale, scale)
         .overlay(alignment: .bottomTrailing) { inputLog }
     }
 
-    private func tabletPadContent(showsNativeKeyboard: Bool) -> some View {
+    private func tabletPadContent(showsInlineKeyboard: Bool) -> some View {
         GeometryReader { viewport in
             let twoColumns = viewport.size.width >= 640 && !dynamicTypeSize.isAccessibilitySize &&
-                (viewport.size.width > viewport.size.height || showsNativeKeyboard)
+                (viewport.size.width > viewport.size.height || showsInlineKeyboard)
             if twoColumns && model.current != nil {
                 let companionWidth = min(420, viewport.size.width * 0.35)
                 let primaryWidth = viewport.size.width - companionWidth - tabletColumnSpacing
@@ -416,7 +599,7 @@ struct RemoteScreen: View {
                 let volumeKeyHeight = min(64, max(44, viewport.size.height - (showsVolumeTitle ? 32 : 8)))
                 tabletColumns(companionWidth: companionWidth, showsSwap: showsFullControls, primary: {
                     if mode == .keyboard {
-                        keyboardControls(showsNativeKeyboard: showsNativeKeyboard, maximumPadSize: min(320, padSize))
+                        keyboardControls(showsInlineKeyboard: showsInlineKeyboard, maximumPadSize: padSize)
                     } else {
                         ScrollView {
                             pad.frame(width: padSize, height: padSize)
@@ -429,9 +612,10 @@ struct RemoteScreen: View {
                     TVControls(content: showsFullControls ? .all : .volume, showsSectionTitles: showsVolumeTitle)
                         .environment(\.remoteControlScale, (gridKeyHeight ?? volumeKeyHeight) / 48)
                 })
+                .preference(key: RemotePaneControlsKey.self, value: showsFullControls)
             } else if mode == .keyboard {
                 VStack(spacing: 12) {
-                    keyboardControls(showsNativeKeyboard: showsNativeKeyboard, maximumPadSize: 300)
+                    keyboardControls(showsInlineKeyboard: showsInlineKeyboard, maximumPadSize: 420)
                     if viewport.size.height >= 300 {
                         TVControls(content: .volume)
                             .frame(maxWidth: 410)
@@ -463,6 +647,7 @@ struct RemoteScreen: View {
                 } else {
                     tabletStackedPad(padSize: padSize, gridWidth: gridWidth, gridKeyHeight: gridKeyHeight,
                                      height: viewport.size.height)
+                        .preference(key: RemotePaneControlsKey.self, value: gridKeyHeight != nil)
                 }
             }
         }
@@ -488,7 +673,7 @@ struct RemoteScreen: View {
                     }
                     .padding(8)
                     .frame(maxWidth: 600)
-                    .frame(maxWidth: .infinity, minHeight: gridKeyHeight != nil ? nil : height * 0.60)
+                    .frame(maxWidth: .infinity, minHeight: gridKeyHeight != nil ? height : height * 0.60)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
@@ -540,55 +725,66 @@ struct RemoteScreen: View {
             remoteOnRight.wrappedValue.toggle()
         } label: {
             Label("Swap Sides", systemImage: "arrow.left.arrow.right")
-                .font(.subheadline.weight(.semibold))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Theme.secondary)
+                .padding(.horizontal, 12)
                 .frame(minHeight: 44)
-                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
         .accessibilityHint(remoteOnRight.wrappedValue ? "Move the main remote to the left" : "Move the main remote to the right")
         .accessibilityIdentifier(identifier)
+    }
+
+    private var tabletopHeader: some View {
+        let recovery = StatusBanner.content(for: model)
+        let pickerLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return pickerLayout {
+            HStack(spacing: 8) {
+                if !usesSystemToolbar { RemotePowerButton().frame(width: 44, height: 44) }
+                tabletopTVPicker
+                if !usesSystemToolbar { SettingsButton(diameter: 44) }
+            }
+            if let action = recovery?.action {
+                StatusBanner.actionButton(action, minimumHeight: 44)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 16)
+        .padding(.top, mode == .keyboard ? 4 : 8)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func tabletopNavigation(bufferedTyping: Bool) -> some View {
+        navigationRow(enabled: model.remoteControlMode.isGestureMode
+                      ? model.remoteInputAvailable && pageIsActive()
+                      : model.remoteCommandsAvailable && (!bufferedTyping || model.state != .connecting),
+                      compact: mode == .keyboard && selectedTab.wrappedValue == .remote) { key in
+            if model.remoteControlMode.isGestureMode {
+                tabletopNavigationPress = RemoteNavigationPress(key: key)
+            } else {
+                guard !bufferedTyping || acceptBufferedTabletopNavigation() else { return }
+                sendNavigation(key, queuesWhileTyping: true)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
     }
 
     private func tabletopCompanion(keyboard: Bool) -> some View {
         let recovery = StatusBanner.content(for: model)
         let bufferedTyping = keyboard && !model.typesLive
-        let pickerLayout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
         return VStack(spacing: 0) {
-            pickerLayout {
-                tabletopTVPicker
-                if let action = recovery?.action {
-                    StatusBanner.actionButton(action, minimumHeight: 44)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-            .frame(maxWidth: 440)
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
-            .frame(maxWidth: .infinity)
-            .fixedSize(horizontal: false, vertical: true)
-
-            navigationRow(enabled: model.remoteControlMode.isGestureMode
-                          ? model.remoteInputAvailable && pageIsActive()
-                          : model.remoteCommandsAvailable && (!bufferedTyping || model.state != .connecting)) { key in
-                if model.remoteControlMode.isGestureMode {
-                    tabletopNavigationPress = RemoteNavigationPress(key: key)
-                } else {
-                    guard !bufferedTyping || acceptBufferedTabletopNavigation() else { return }
-                    sendNavigation(key, queuesWhileTyping: true)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 4)
-
             GeometryReader { geometry in
                 let height = geometry.size.height
-                let contentOverflows = tabletopHeaderHeight + 8 + tabletopControlsHeight + 12 > height
-                // When the draft crowds the shortcuts, align the input controls at a whole row.
-                let bottomPadding = bufferedTyping && recovery == nil && contentOverflows
-                    ? max(12, height - tabletopControlsHeight) : 12
+                // Scroll past optional status text before clipping the first row of controls.
+                let bottomPadding: CGFloat = keyboard && recovery == nil
+                    ? max(6, min(12, height - tabletopControlsHeight - 6)) : 12
                 ScrollView {
                     VStack(spacing: 8) {
                         tabletopTVStatus(recovering: recovery != nil)
@@ -607,19 +803,22 @@ struct RemoteScreen: View {
                         }
                     }
                     .padding(.bottom, bottomPadding)
-                    // Keep the connected TV controls near the hinge even when the status changes.
+                    // Pin playback when the reported app changes, center the editing controls.
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height,
-                           alignment: recovery == nil ? .bottom : .top)
+                           alignment: recovery == nil ? (keyboard ? .center : .bottom) : .top)
                 }
                 .defaultScrollAnchor(recovery == nil ? .bottom : .top)
                 .scrollBounceBehavior(.basedOnSize)
                 .id(recovery != nil)
             }
-            if bufferedTyping {
-                tabletopDraftEntry
-                    .frame(maxWidth: 480)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
+            if keyboard {
+                HStack(spacing: 12) {
+                    if model.supportsLiveTyping { KeyboardInputPicker() }
+                    if bufferedTyping { draftEntry.frame(maxWidth: 480) }
+                }
+                .frame(maxWidth: 640)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
             }
         }
         .overlay(alignment: .bottomTrailing) {
@@ -635,18 +834,22 @@ struct RemoteScreen: View {
         #else
         let width = viewport.width
         #endif
-        let minimumGap: CGFloat = 24
+        let minimumGap: CGFloat = width >= 640 ? 60 : 24
         let compactSize: CGFloat = 156
         let minimumPadSize: CGFloat = 128
-        let controlsWidth = min(520, max(0, width - 40))
+        let controlsWidth = min(600, max(0, width - 40))
         let tvControlsWidth = min(220, max(0, controlsWidth - compactSize - minimumGap))
         let fitsSideBySide = !dynamicTypeSize.isAccessibilitySize
             && tvControlsWidth >= TVControls.minimumGridWidth(supports: model.supports)
         // Keep the TV picker and Clear visible when the upper pane has room for them.
-        let heightForPad = viewport.height - tabletopHeaderHeight - 72
-        let sideBySideSize = max(minimumPadSize, min(210, controlsWidth - tvControlsWidth - minimumGap, heightForPad))
+        let sideButtons = controlsWidth >= 528 && fitsSideBySide
+        let heightForPad = viewport.height - tabletopHeaderHeight - (sideButtons ? 32 : 82)
+        let sideBySideSize = max(minimumPadSize, min(280, controlsWidth - tvControlsWidth
+                                                      - minimumGap - (sideButtons ? 84 : 0), heightForPad))
         let stackedSize = min(210, controlsWidth, max(minimumPadSize, heightForPad - (model.current == nil ? 0 : 176)))
+        let keyHeight = min(48, max(44, (viewport.height - 32) / 3))
         let tvControls = TVControls(blocksMenuAndInputDuringReconnect: !model.typesLive)
+            .environment(\.remoteControlScale, keyHeight / 48)
         return VStack(spacing: 12) {
             if model.current != nil {
                 if fitsSideBySide {
@@ -656,7 +859,7 @@ struct RemoteScreen: View {
                             .environment(\.layoutDirection, layoutDirection)
                         Spacer(minLength: minimumGap)
                             .frame(maxWidth: 64)
-                        tabletopDirectionPad(size: sideBySideSize)
+                        tabletopDirectionPad(size: sideBySideSize, sideButtons: sideButtons)
                             .environment(\.layoutDirection, layoutDirection)
                     }
                     // Keep the D-pad on the physical right in every language.
@@ -675,28 +878,24 @@ struct RemoteScreen: View {
         .padding(.horizontal, 20)
     }
 
-    private func tabletopDirectionPad(size: CGFloat) -> some View {
-        VStack(spacing: 8) {
+    private func tabletopDirectionPad(size: CGFloat, sideButtons: Bool = false) -> some View {
+        let layout = sideButtons ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 8))
+        let actions = sideButtons ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             DPadView(enabled: model.typesLive || model.state != .connecting) { key in
                 guard model.typesLive || acceptBufferedTabletopNavigation() else { return }
                 sendNativeKeyboardControl(.press(key))
             }
             .frame(width: size, height: size)
-            KeyboardClearButton { sendNativeKeyboardControl(.clear) }
-                .frame(width: 64, height: 44)
-                .frame(width: max(168, size))
-                .overlay(alignment: .leading) {
-                    if showsTabletopWatchShortcut {
-                        tabletopWatchShortcut
-                    }
+            actions {
+                if showsTabletopWatchShortcut { tabletopWatchShortcut }
+                KeyboardClearButton { sendNativeKeyboardControl(.clear) }
+                    .frame(width: 64, height: 44)
+                let hidden = model.typesLive ? hidesNativeKeyboard : !draftFocused
+                nativeKeyboardToggle(width: 44, hidden: hidden) {
+                    setNativeKeyboardHidden(!hidden)
                 }
-                .overlay(alignment: .trailing) {
-                    let hidden = model.typesLive ? hidesNativeKeyboard : !tabletopDraftFocused
-                    nativeKeyboardToggle(width: 44, hidden: hidden) {
-                        setNativeKeyboardHidden(!hidden)
-                        if !model.typesLive { tabletopDraftFocused = hidden }
-                    }
-                }
+            }
         }
     }
 
@@ -728,22 +927,28 @@ struct RemoteScreen: View {
         mode == .keyboard && !model.typesLive && windowLayoutWithoutKeyboard?.arrangement == .tabletop
     }
 
-    private var tabletopDraftEntry: some View {
+    private var draftEntry: some View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                TextField("Search or type…", text: $model.typed)
+                TextField("Search or type…", text: $model.keyboardDraft)
                     .textFieldStyle(.plain)
-                    .focused($tabletopDraftFocused)
+                    .focused($draftFocused)
+                    .task(id: nativeKeyboardIsActive) {
+                        // Let the live responder resign before requesting the draft's insertion point.
+                        await Task.yield()
+                        guard !Task.isCancelled, !model.typesLive else { return }
+                        draftFocused = nativeKeyboardIsActive
+                    }
                     .autocorrectionDisabled()
                     .submitLabel(.send)
-                    .onSubmit { sendTabletopDraft() }
+                    .onSubmit { sendDraft() }
                     .padding(.horizontal, 12)
                     .frame(minHeight: 44)
                     .background(Theme.well, in: RoundedRectangle(cornerRadius: 12))
                 Button {
                     Haptics.tap()
-                    sendTabletopDraft()
+                    sendDraft()
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 17, weight: .bold))
@@ -752,10 +957,11 @@ struct RemoteScreen: View {
                         .background(Theme.accent, in: Circle())
                 }
                 .buttonStyle(PressScaleStyle())
-                .disabled(model.typed.isEmpty)
+                .disabled(model.keyboardDraft.isEmpty)
+                .opacity(model.keyboardDraft.isEmpty ? 0.45 : 1)
                 .accessibilityLabel("Send text")
             }
-            if tabletopDraftSendFailed {
+            if draftSendFailed {
                 Text("Couldn’t send text. Check your TV connection and try again.")
                     .font(.footnote)
                     .foregroundStyle(Theme.power)
@@ -763,12 +969,12 @@ struct RemoteScreen: View {
         }
     }
 
-    private func sendTabletopDraft() {
-        guard !model.typed.isEmpty else { return }
-        tabletopDraftSendFailed = !model.submitKeyboardPadText(model.typed)
-        if !tabletopDraftSendFailed {
+    private func sendDraft() {
+        guard !model.typesLive, !model.keyboardDraft.isEmpty else { return }
+        draftSendFailed = !model.submitKeyboardPadText(model.keyboardDraft)
+        if !draftSendFailed {
             hidesNativeKeyboard = true
-            tabletopDraftFocused = false
+            draftFocused = false
         }
     }
 
@@ -787,9 +993,6 @@ struct RemoteScreen: View {
                     .accessibilityIdentifier("tabletopForegroundApp")
             }
             if recovering { StatusBanner(showsAction: false) }
-            if !usesSystemToolbar {
-                TopBar(showsTVSelection: false, openKeyboard: openKeyboardShortcut)
-            }
         }
         .frame(maxWidth: 440)
         .padding(.horizontal, 16)
@@ -800,11 +1003,13 @@ struct RemoteScreen: View {
         Group {
             switch model.remoteControlMode {
             case .keyboard:
-                EmptyView()
+                if selectedTab.wrappedValue == .watch {
+                    DPadView().padding(12)
+                }
             case .standard, .keypad:
                 GeometryReader { viewport in
                     let height = viewport.size.height - 16
-                    let padHeight = mode == .dpad ? min(340, max(156, height)) : max(206, height)
+                    let padHeight = mode == .dpad ? min(340, max(156, height)) : max(KeypadView.minimumHeight, height)
                     ScrollView {
                         pad.frame(maxWidth: 440)
                             .frame(height: padHeight)
@@ -814,11 +1019,11 @@ struct RemoteScreen: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
             case .eyesFree:
-                JoystickScreen(compactHeight: true, adaptiveBackBar: true, showsNavigation: false,
+                JoystickScreen(compactHeight: true, showsNavigation: false,
                                navigationPress: tabletopNavigationPress, pageIsActive: pageIsActive)
             case .cursor:
                 CursorScreen(compactHeight: true, surfaceOnly: true, tabletop: true,
-                             navigationPress: tabletopNavigationPress, adaptiveBackBar: true, pageIsActive: pageIsActive)
+                             navigationPress: tabletopNavigationPress, pageIsActive: pageIsActive)
             }
         }
         .padding(.horizontal, 20)
@@ -846,7 +1051,7 @@ struct RemoteScreen: View {
     #endif
 
     private func remote(showHeader: Bool, book: Bool = false, wide: Bool = false, compactHeight: Bool = false,
-                        showsShortcuts: Bool = true, showsNativeKeyboard: Bool = false) -> some View {
+                        showsShortcuts: Bool = true, showsInlineKeyboard: Bool = false) -> some View {
         #if os(iOS)
         let phoneKeyboard = mode == .keyboard
         let inlineTVSelection = phoneKeyboard && compactHeight
@@ -854,13 +1059,14 @@ struct RemoteScreen: View {
         let phoneKeyboard = false
         let inlineTVSelection = false
         #endif
-        return VStack(spacing: compactHeight ? 6 : 12) {
+        let shortKeyboard = phoneKeyboard && usesSystemToolbar && !book && !wide
+        return VStack(spacing: compactHeight || shortKeyboard ? 6 : 12) {
             if !inlineTVSelection {
                 remoteHeader(showTV: showHeader, showsShortcuts: showsShortcuts)
             }
-            switch model.remoteControlMode {
+            switch book ? model.navigationStyle : model.remoteControlMode {
             case .keyboard where phoneKeyboard:
-                RemoteModeLayout(spacing: compactHeight ? 8 : 12) {
+                RemoteModeLayout(spacing: compactHeight || shortKeyboard ? 8 : 12) {
                     if inlineTVSelection {
                         HStack(spacing: 12) {
                             TVSelectionButton()
@@ -870,15 +1076,20 @@ struct RemoteScreen: View {
                         }
                         StatusBanner()
                     } else {
-                        navRow
+                        navigationRow(enabled: model.remoteCommandsAvailable, compact: shortKeyboard) { sendNavigation($0) }
                     }
                 } controls: {
                     #if os(iOS)
-                    keyboardControls(showsNativeKeyboard: showsNativeKeyboard, maximumPadSize: 176)
+                    keyboardControls(showsInlineKeyboard: showsInlineKeyboard, maximumPadSize: book || wide ? 380 : 340)
                     #endif
                 }
             case .standard, .keyboard, .keypad:
-                standardMode(compactHeight: compactHeight, book: book, wide: wide)
+                if book && mode == .keypad {
+                    navRow
+                    DPadView().padding(8)
+                } else {
+                    standardMode(compactHeight: compactHeight, book: book, wide: wide)
+                }
             case .eyesFree:
                 JoystickScreen(compactHeight: compactHeight, pageIsActive: pageIsActive)
             case .cursor:
@@ -892,9 +1103,9 @@ struct RemoteScreen: View {
         .overlay(alignment: .bottomTrailing) { inputLog }
     }
 
-    @ViewBuilder private func remoteHeader(showTV: Bool, showsShortcuts: Bool) -> some View {
+    @ViewBuilder private func remoteHeader(showTV: Bool, showsShortcuts: Bool, powerOnRight: Bool = false) -> some View {
         if showsShortcuts {
-            TopBar(showsTVSelection: showTV)
+            TopBar(showsTVSelection: showTV, powerOnRight: powerOnRight)
         } else if showTV {
             TVSelectionButton().frame(minHeight: 40)
         }
@@ -929,7 +1140,7 @@ struct RemoteScreen: View {
             } else if usesCompactPad {
                 ScrollView {
                     HStack(alignment: .top, spacing: 16) {
-                        pad.frame(height: 192)
+                        pad.frame(height: mode == .keypad ? KeypadView.minimumHeight : 192)
                         if !book {
                             TVControls()
                         }
@@ -945,10 +1156,22 @@ struct RemoteScreen: View {
     }
 
     #if os(iOS)
+    private var inlineKeyboardEditor: some View {
+        VStack(spacing: 6) {
+            KeyboardInputPicker()
+            if !model.typesLive { draftEntry.frame(maxWidth: 420) }
+        }
+    }
+
     @ViewBuilder
-    private func keyboardControls(showsNativeKeyboard: Bool, maximumPadSize: CGFloat) -> some View {
-        if showsNativeKeyboard {
-            nativeKeyboardControls(maximumPadSize: maximumPadSize)
+    private func keyboardControls(showsInlineKeyboard: Bool, maximumPadSize: CGFloat) -> some View {
+        if showsInlineKeyboard {
+            VStack(spacing: 6) {
+                nativeKeyboardControls(maximumPadSize: maximumPadSize)
+                if UIDevice.current.userInterfaceIdiom != .pad || usesCompanion {
+                    inlineKeyboardEditor
+                }
+            }
         } else {
             VStack(spacing: 12) {
                 GeometryReader { viewport in
@@ -986,15 +1209,16 @@ struct RemoteScreen: View {
             let controlsHeight: CGFloat = book ? 0 : 184
             let padHeight = mode == .keyboard ? max(300, geo.size.height - 28)
                 : min(340, max(170, geo.size.height - controlsHeight - spacing - 28))
+            let compactNumbers = mode == .keypad && padHeight < KeypadView.minimumHeight
             ScrollView {
                 VStack(spacing: spacing) {
-                    pad.frame(height: padHeight)
+                    pad.frame(height: compactNumbers ? KeypadView.minimumHeight : padHeight)
                         .padding(.vertical, 4)
                     if mode != .keyboard && !book {
                         TVControls()
                     }
                 }
-                .padding(.bottom, 20)
+                .padding(.bottom, compactNumbers ? 4 : 20)
                 .frame(maxWidth: wide ? geo.size.width * 0.88 : 440)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
@@ -1006,10 +1230,13 @@ struct RemoteScreen: View {
         navigationRow(enabled: model.remoteCommandsAvailable) { sendNavigation($0) }
     }
 
-    private func navigationRow(enabled: Bool, send: @escaping (RemoteKey) -> Void) -> some View {
-        RemoteNavigationRow(selection: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
+    private func navigationRow(enabled: Bool, compact: Bool = false, send: @escaping (RemoteKey) -> Void) -> some View {
+        let showsStyle = mode == .dpad || (mode == .keypad && usesCompanion &&
+            windowLayoutWithoutKeyboard?.arrangement != .tabletop)
+        return RemoteNavigationRow(selection: Binding(get: { model.remoteStyle }, set: model.selectRemoteMode),
                             modes: model.availableRemoteModes, enabled: enabled,
-                            back: { send(.back) }, home: { send(.home) })
+                            back: { send(.back) }, home: { send(.home) },
+                            showsSelection: showsStyle, compact: compact)
     }
 
     private func sendNavigation(_ key: RemoteKey, queuesWhileTyping: Bool = false) {
@@ -1057,6 +1284,9 @@ struct RemoteScreen: View {
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
         guard pageIsActive(), model.remoteCommandsAvailable,
               press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        #if os(iOS)
+        if mode == .keyboard && selectedTab.wrappedValue != .remote { return .ignored }
+        #endif
         if mode == .keyboard, let result = typeKey(press) { return result }
         let key: RemoteKey? = switch press.key {
         case .upArrow: .up
@@ -1133,39 +1363,57 @@ private struct TVControlsButton: View {
         KeyCap(shape: Circle(), accessibilityLabel: String(localized: "TV Controls")) {
             showingControls = true
         } label: {
-            Image(systemName: "slider.horizontal.3")
+            Image(systemName: "av.remote.fill")
                 .font(.system(size: 16 * controlScale, weight: .semibold))
         }
         .frame(width: 48 * controlScale, height: 48 * controlScale)
         .popover(isPresented: $showingControls) {
-            ScrollView {
-                VStack(spacing: 16) {
-                    HStack {
-                        Text("TV Controls").font(.headline)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Button {
-                            showingControls = false
-                        } label: {
-                            Image(systemName: "xmark")
-                                .frame(width: 44, height: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Close TV Controls")
-                    }
-                    TVControls()
-                }
-                .foregroundStyle(Theme.label)
-                .padding(20)
-                .frame(maxWidth: 360)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(idealWidth: 340, idealHeight: 420)
-            #if os(iOS)
-            .presentationCompactAdaptation(prefersPopover ? .popover : .automatic)
-            #endif
+            TVControlsPanel()
+                .frame(idealWidth: 340, idealHeight: 420)
+                #if os(iOS)
+                .presentationCompactAdaptation(prefersPopover ? .popover : .automatic)
+                #endif
         }
+    }
+}
+
+struct TVControlsPanel: View {
+    @Environment(\.dismiss) private var dismiss
+    var showsHeader = false
+    var usesSystemToolbar = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                HStack {
+                    Text("TV Controls").font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close TV Controls")
+                }
+                if showsHeader {
+                    if usesSystemToolbar {
+                        TVSelectionButton().frame(minHeight: 44)
+                    } else {
+                        TopBar(powerOnRight: true)
+                    }
+                }
+                TVControls()
+            }
+            .foregroundStyle(Theme.label)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 360)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 
@@ -1197,6 +1445,7 @@ private struct TVControls: View {
     var content: Content = .all
     var showsSectionTitles = true
     var blocksMenuAndInputDuringReconnect = false
+    var twoRows = false
 
     private static let menu = Control(key: .menu, symbol: "line.3.horizontal")
     private static let input = Control(key: .input, symbol: "rectangle.portrait.and.arrow.right")
@@ -1259,10 +1508,21 @@ private struct TVControls: View {
         let showsVolume = !supported(Self.volumeRocker).isEmpty
         let bottomKeys = supported(Self.bottomRow)
         return VStack(spacing: gap) {
-            if !leadingUtilities.isEmpty || !trailingUtilities.isEmpty || showsChannel || showsVolume {
+            if !leadingUtilities.isEmpty || !trailingUtilities.isEmpty || showsChannel || showsVolume ||
+                (twoRows && !bottomKeys.isEmpty) {
                 HStack(spacing: gap) {
-                    utilityColumn(leadingUtilities, spacing: gap)
-                    utilityColumn(trailingUtilities, spacing: gap)
+                    if twoRows {
+                        let utilities = supported([Self.menu, Self.input, Self.info, Self.search])
+                        let columns = max(utilities.count, bottomKeys.count)
+                        VStack(spacing: gap) {
+                            HStack(spacing: gap) { buttons(utilities) }
+                            HStack(spacing: gap) { buttons(bottomKeys) }
+                        }
+                        .frame(minWidth: CGFloat(columns) * Self.minimumKeyWidth + CGFloat(max(0, columns - 1)) * gap)
+                    } else {
+                        utilityColumn(leadingUtilities, spacing: gap)
+                        utilityColumn(trailingUtilities, spacing: gap)
+                    }
                     if showsChannel {
                         Rocker(label: String(localized: "CH"), up: .channelUp, down: .channelDown, upSymbol: "chevron.up", downSymbol: "chevron.down")
                             .frame(minWidth: Self.minimumKeyWidth, maxWidth: .infinity)
@@ -1274,7 +1534,7 @@ private struct TVControls: View {
                 }
                 .frame(height: 96 * controlScale + gap)
             }
-            if !bottomKeys.isEmpty {
+            if !twoRows && !bottomKeys.isEmpty {
                 HStack(spacing: gap) { buttons(bottomKeys) }
             }
         }
@@ -1348,14 +1608,17 @@ private struct TopBar: View {
     var showsTVSelection = true
     var vertical = false
     var showsTVControls = false
-    var openApps: (() -> Void)?
-    var openKeyboard: (() -> Void)?
+    var powerOnRight = false
 
     var body: some View {
         let buttonSize = 48 * controlScale
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
-            RemotePowerButton().frame(width: buttonSize, height: buttonSize)
+            if powerOnRight {
+                SettingsButton(diameter: buttonSize)
+            } else {
+                RemotePowerButton().frame(width: buttonSize, height: buttonSize)
+            }
 
             if showsTVSelection {
                 TVSelectionButton()
@@ -1363,26 +1626,20 @@ private struct TopBar: View {
                 Spacer(minLength: 0)
             }
 
+            #if os(macOS)
             KeyCap(shape: Circle(), accessibilityLabel: String(localized: "Keyboard")) {
-                (openKeyboard ?? model.showKeyboardShortcut)()
+                model.showKeyboardShortcut()
             } label: {
                 Image(systemName: "keyboard").font(.system(size: 16 * controlScale, weight: .semibold))
             }
             .frame(width: buttonSize, height: buttonSize)
             .accessibilityIdentifier("remoteKeyboardShortcut")
-
-            #if os(iOS)
-            if model.current != nil {
-                KeyCap(shape: Circle(), accessibilityLabel: String(localized: "TV Apps")) {
-                    if let openApps { openApps() }
-                    else { model.showingApps = true }
-                } label: {
-                    Image(systemName: "square.grid.2x2.fill").font(.system(size: 16 * controlScale, weight: .semibold))
-                }
-                .frame(width: buttonSize, height: buttonSize)
-            }
             #endif
-            SettingsButton(diameter: buttonSize)
+            if powerOnRight {
+                RemotePowerButton().frame(width: buttonSize, height: buttonSize)
+            } else {
+                SettingsButton(diameter: buttonSize)
+            }
             if showsTVControls { TVControlsButton() }
         }
     }
@@ -1601,6 +1858,7 @@ private struct Rocker: View {
 }
 
 struct AppTile: View {
+    @Environment(AppModel.self) private var model
     let app: TVApp
     let style: CatalogApp?
     let height: CGFloat
@@ -1656,6 +1914,15 @@ struct AppTile: View {
         }
         .buttonStyle(PressScaleStyle())
         .accessibilityLabel("Open \(app.name)")
+        #if os(iOS)
+        .contextMenu {
+            if model.isShown(app) {
+                Button("Remove from Favorites", systemImage: "star.slash") { model.setShown(app, false) }
+            } else {
+                Button("Add to Favorites", systemImage: "star") { model.setShown(app, true) }
+            }
+        }
+        #endif
     }
 
     private var appName: some View {

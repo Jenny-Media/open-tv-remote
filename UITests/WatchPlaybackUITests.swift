@@ -289,6 +289,7 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "Pause").firstMatch.isEnabled)
         app.buttons["Remote"].tap()
         XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        app.buttons["remoteToolsMenu"].tap()
         app.buttons["Watch"].tap()
         XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 5))
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
@@ -360,6 +361,7 @@ final class WatchPlaybackUITests: XCTestCase {
         app.buttons["Remote"].tap()
         XCTAssertTrue(app.buttons["Dismiss Plex message"].isHittable)
         XCTAssertTrue(app.staticTexts["watchPlaybackFeedbackTarget"].label.contains("Living Room TV"))
+        app.buttons["remoteToolsMenu"].tap()
         app.buttons["Watch"].tap()
         XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 8), app.debugDescription)
         let target = app.staticTexts["watchPlaybackFeedbackTarget"]
@@ -487,6 +489,7 @@ final class WatchPlaybackUITests: XCTestCase {
         let switchedToRemote = NSPredicate(format: "hittable == false")
         let transition = XCTNSPredicateExpectation(predicate: switchedToRemote, object: pause)
         XCTAssertEqual(XCTWaiter.wait(for: [transition], timeout: 5), .completed)
+        app.buttons["remoteToolsMenu"].tap()
         app.buttons["Watch"].tap()
         XCTAssertFalse(pause.exists && pause.isEnabled)
         XCTAssertTrue(play.waitForExistence(timeout: 10), app.debugDescription)

@@ -65,7 +65,9 @@ final class DemoDriver: TVDriver {
         if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
     }
     func sendText(_ text: String) -> Bool { state == .connected }
-    func launch(_ request: TVAppLaunch) {}
+    func launch(_ request: TVAppLaunch) {
+        if state == .connected { _ = request.beginDispatch() }
+    }
     func installedApps() async -> [TVApp]? { DemoMode.artworkApps }
 }
 

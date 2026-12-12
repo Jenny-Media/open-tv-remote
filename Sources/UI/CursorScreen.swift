@@ -11,7 +11,6 @@ struct CursorScreen: View {
     var surfaceOnly = false
     var tabletop = false
     var navigationPress: RemoteNavigationPress?
-    var adaptiveBackBar = false
     var scrollStripOnLeading = false
     var swapSides: (() -> Void)?
     var pageIsActive: () -> Bool = { true }
@@ -20,10 +19,9 @@ struct CursorScreen: View {
         CursorControls(enabled: model.supportsCursor && model.remoteInputAvailable && pageIsActive(),
                        sessionID: model.currentID, compactHeight: compactHeight, wide: wide,
                        surfaceOnly: surfaceOnly, tabletop: tabletop, navigationPress: navigationPress,
-                       adaptiveBackBar: adaptiveBackBar,
                        scrollStripOnLeading: scrollStripOnLeading,
                        swapSides: swapSides,
-                       mode: Binding(get: { model.remoteControlMode }, set: model.selectRemoteMode),
+                       mode: Binding(get: { model.remoteStyle }, set: model.selectRemoteMode),
                        modes: model.availableRemoteModes) { command, request in
             guard pageIsActive() else { return false }
             let sent = await model.sendCursor(command, request: request)
@@ -56,7 +54,6 @@ private struct CursorControls: View {
     let surfaceOnly: Bool
     let tabletop: Bool
     let navigationPress: RemoteNavigationPress?
-    let adaptiveBackBar: Bool
     let scrollStripOnLeading: Bool
     let swapSides: (() -> Void)?
     @Binding var mode: RemoteControlMode
@@ -66,7 +63,7 @@ private struct CursorControls: View {
 
     init(enabled: Bool, sessionID: String?, compactHeight: Bool = false,
          wide: Bool = false, surfaceOnly: Bool = false, tabletop: Bool = false,
-         navigationPress: RemoteNavigationPress? = nil, adaptiveBackBar: Bool = false,
+         navigationPress: RemoteNavigationPress? = nil,
          scrollStripOnLeading: Bool = false,
          swapSides: (() -> Void)? = nil,
          mode: Binding<RemoteControlMode> = .constant(.cursor), modes: [RemoteControlMode] = RemoteControlMode.allCases,
@@ -78,7 +75,6 @@ private struct CursorControls: View {
         self.surfaceOnly = surfaceOnly
         self.tabletop = tabletop
         self.navigationPress = navigationPress
-        self.adaptiveBackBar = adaptiveBackBar
         self.scrollStripOnLeading = scrollStripOnLeading
         self.swapSides = swapSides
         self._mode = mode
@@ -89,21 +85,20 @@ private struct CursorControls: View {
     }
 
     var body: some View {
-        RemoteModeLayout(spacing: adaptiveBackBar ? 16 : 12) {
+        RemoteModeLayout(spacing: compactHeight ? 8 : wide ? 16 : 12) {
             if !tabletop {
                 HStack(spacing: 8) {
                     RemoteNavigationRow(selection: $mode, modes: modes, enabled: enabled,
                                         back: { press(.back) }, home: { press(.home) })
-                    if surfaceOnly { cursorSettingsButton }
                 }
             }
         } controls: {
-            if adaptiveBackBar {
-                TrackpadWithBackBar(reservedWidth: scrollStripWidth + scrollStripSpacing, enabled: inputEnabled,
-                                   identifier: "lgCursorBack", back: { press(.back) }) {
-                    controlSurface
-                }
-            } else if surfaceOnly || tabletop {
+            #if os(iOS)
+            TrackpadWithBackBar(enabled: inputEnabled, identifier: "lgCursorBack", back: { press(.back) }) {
+                controlSurface
+            }
+            #else
+            if surfaceOnly || tabletop {
                 controlSurface
             } else if compactHeight {
                 HStack(spacing: 16) {
@@ -125,10 +120,13 @@ private struct CursorControls: View {
                     }
                 }
             }
+            #endif
         }
         .foregroundStyle(Theme.label)
         .padding(.bottom, 12)
-        .frame(maxWidth: wide || tabletop || adaptiveBackBar ? .infinity : 600, maxHeight: .infinity)
+        #if os(macOS)
+        .frame(maxWidth: wide || tabletop ? .infinity : 600, maxHeight: .infinity)
+        #endif
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background.ignoresSafeArea())
         .onChange(of: enabled) { _, _ in sender.stop() }
@@ -188,16 +186,20 @@ private struct CursorControls: View {
             if !scrollStripOnLeading || tabletop { scrollColumn }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
         .frame(minHeight: compactHeight ? 108 : dynamicTypeSize.isAccessibilitySize ? 220 : 180)
+        #endif
     }
 
     private let scrollStripSpacing: CGFloat = 12
     private var scrollStripWidth: CGFloat { dynamicTypeSize.isAccessibilitySize ? 140 : 56 * controlScale }
 
     private var scrollColumn: some View {
-        VStack(spacing: 8) {
-            if tabletop || adaptiveBackBar { cursorSettingsButton }
-            CursorScrollStrip(enabled: inputEnabled, activity: sender.scrollActivity,
+        VStack(spacing: 6) {
+            #if os(iOS)
+            cursorSettingsButton
+            #endif
+            CursorScrollStrip(enabled: inputEnabled, compact: tabletop, activity: sender.scrollActivity,
                               scroll: { scroll(0, $0) }, release: { sender.release() })
                 .id(sessionID)
         }
@@ -209,10 +211,13 @@ private struct CursorControls: View {
             sender.stop()
             showingCursorSettings = true
         } label: {
-            Image(systemName: "gearshape")
+            Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 18 * controlScale, weight: .semibold))
-                .frame(width: tabletop || adaptiveBackBar ? scrollStripWidth : 52 * controlScale,
-                       height: (adaptiveBackBar && !tabletop ? 54 : 56) * controlScale)
+                #if os(iOS)
+                .frame(width: scrollStripWidth, height: (compactHeight ? 44 : 54) * controlScale)
+                #else
+                .frame(width: 52 * controlScale, height: 56 * controlScale)
+                #endif
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
         }
         .buttonStyle(.plain)
@@ -289,15 +294,16 @@ private struct CursorControls: View {
                            scroll: { dx, dy in scroll(dx, dy) },
                            click: { press(.click) }, release: { sender.release() })
                 .id(sessionID)
+                .accessibilityIdentifier("lgCursorTouchpad")
             #else
             MacCursorTouchpad(enabled: inputEnabled,
                               move: { dx, dy in move(dx, dy) },
                               click: { press(.click) }, release: { sender.release() })
                 .id(sessionID)
+                .accessibilityIdentifier("lgCursorTouchpad")
             #endif
         }
         .clipShape(RoundedRectangle(cornerRadius: 30))
-        .accessibilityIdentifier("lgCursorTouchpad")
     }
 
     private var touchpadHint: some View {
@@ -350,6 +356,7 @@ private struct CursorControls: View {
 
 private struct CursorScrollStrip: View {
     let enabled: Bool
+    let compact: Bool
     let activity: Int
     let scroll: (Double) -> Void
     let release: () -> Void
@@ -367,17 +374,21 @@ private struct CursorScrollStrip: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "chevron.up").font(.system(size: 16, weight: .semibold))
-            Spacer(minLength: 0)
-            Capsule().fill(Theme.accent.opacity(highlighting && enabled ? 0.9 : 0.35))
-                .frame(width: 8, height: 50)
-            Text("Scroll").font(.caption2.weight(.semibold))
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: compact ? 6 : 12) {
+                Image(systemName: "chevron.up").font(.system(size: 16, weight: .semibold))
+                Spacer(minLength: 0)
+                Capsule().fill(Theme.accent.opacity(highlighting && enabled ? 0.9 : 0.35))
+                    .frame(width: 8, height: 50)
+                Text("Scroll").font(.caption2.weight(.semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
+            }
+            .padding(.vertical, compact ? 10 : 20)
+            Image(systemName: "arrow.up.and.down")
+                .foregroundStyle(highlighting && enabled ? Theme.accent : Theme.secondary)
         }
         .foregroundStyle(Theme.secondary)
-        .padding(.vertical, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 25).fill(Theme.well))
         .overlay(RoundedRectangle(cornerRadius: 25).strokeBorder(Theme.accent.opacity(highlighting && enabled ? 0.4 : 0.12)))

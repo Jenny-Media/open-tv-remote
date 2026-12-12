@@ -33,6 +33,40 @@ private func waitUntil(_ condition: () -> Bool) async {
 struct RemoteDriverTests {
     enum RokuRelocationCase: CaseIterable { case alreadySaved, unsavedLookalike, moved }
 
+    @Test func recentAppsFollowDispatchedLaunchesAndClearWhenLeavingTV() async throws {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let tv = TVDevice(name: "Fixture", brand: .roku, host: "192.0.2.10")
+        defer {
+            model.forget(tv)
+            LocalHTTP.reset()
+        }
+        model.select(tv)
+        await waitUntil { model.state == .connected }
+        let choices = model.watchApps.map { $0.app.id }
+        let available = model.allApps.map(\.app)
+        let others = available.filter { !model.isShown($0) }
+        try #require(others.count >= 5)
+        #expect(model.showsSuggestedApps)
+        for index in [0, 1, 2, 3, 4, 2] {
+            let app = others[index]
+            #expect(model.launch(app))
+            let path = "/launch/" + app.id
+            await waitUntil { LocalHTTP.completions[path] != nil }
+            LocalHTTP.complete(path, status: 200)
+        }
+        #expect(model.recentApps.map { $0.app.id } == [2, 4, 3, 1].map { others[$0].id })
+        let favorite = try #require(model.watchApps.first?.app)
+        #expect(model.launch(favorite))
+        let path = "/launch/" + favorite.id
+        await waitUntil { LocalHTTP.completions[path] != nil }
+        LocalHTTP.complete(path, status: 200)
+        #expect(model.recentApps.map { $0.app.id } == [2, 4, 3].map { others[$0].id })
+        #expect(model.watchApps.map { $0.app.id } == choices)
+        model.forget(tv)
+        #expect(model.recentApps.isEmpty)
+    }
+
     @Test func rokuJellyfinTileSharesLaunchFeedbackAndTargetsOnlyTheSelectedTV() async {
         LocalHTTP.reset()
         let model = AppModel()

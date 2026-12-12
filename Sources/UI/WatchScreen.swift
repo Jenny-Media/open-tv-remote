@@ -29,6 +29,9 @@ struct WatchScreen: View {
     var isActive = true
     var playbackInRemotePane = false
     var inCompanionPane = false
+    var showsSettings = true
+    var compactLibrarySetup = false
+    @State private var settingUpLibrary = false
     var openApps: (() -> Void)?
 
     private struct PlexPoll: Equatable {
@@ -121,7 +124,7 @@ struct WatchScreen: View {
         let library = libraries.first { $0.provider == provider } ?? libraries.first
         let playbackGuidance = library?.jellyfinPlaybackGuidance(for: model.current)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: compactLibrarySetup ? 10 : 24) {
                 header
                 if libraries.count > 1, let library {
                     Picker("Media servers", selection: Binding(get: { library.provider }, set: { provider = $0 })) {
@@ -138,12 +141,15 @@ struct WatchScreen: View {
                 if let library, !library.pins.isEmpty {
                     WatchPinnedGrid().environment(library)
                 }
-                apps
                 if let library {
                     WatchLibraryRows()
                         .environment(library)
                         .id(library.provider)
                 }
+                apps
+                #if os(iOS)
+                if library == nil && !compactLibrarySetup { librarySetup }
+                #endif
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -159,23 +165,89 @@ struct WatchScreen: View {
         HStack {
             Text("Watch").font(.system(size: 28, weight: .bold, design: .rounded))
             Spacer()
-            SettingsButton()
+            #if os(iOS)
+            if compactLibrarySetup && model.watchLibraries.isEmpty { librarySetup }
+            #endif
+            if showsSettings { SettingsButton() }
         }
         .frame(height: 48)
     }
 
+    #if os(iOS)
+    private var librarySetup: some View {
+        Button {
+            settingUpLibrary = true
+        } label: {
+            if compactLibrarySetup {
+                Label("Set up library", systemImage: "film.stack")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 14) {
+                    Image(systemName: "film.stack").font(.title2).foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Set up a media library").font(.headline)
+                        Text("Connect Jellyfin or Plex to continue watching movies and shows.")
+                            .font(.subheadline).foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.secondary)
+                }
+                .padding(16)
+                .background(Theme.well, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("watchLibrarySetup")
+        .sheet(isPresented: $settingUpLibrary) {
+            NavigationStack {
+                Form {
+                    JellyfinSettingsSection()
+                    PlexSettingsSection()
+                }
+                .navigationTitle("Media servers")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { settingUpLibrary = false }
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
     @ViewBuilder private var apps: some View {
         if model.current != nil {
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(String(localized: "Apps"))
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
-                    ForEach(model.watchApps, id: \.app.id) { entry in
-                        AppTile(app: entry.app, style: entry.style, height: 56) { model.launch(entry.app) }
-                    }
+                #if os(iOS)
+                HStack {
+                    if !model.watchApps.isEmpty { SectionTitle(String(localized: "Favorites")) }
+                    Spacer()
                     Button {
                         if let openApps { openApps() }
                         else { model.showingApps = true }
                     } label: {
+                        Label("All apps", systemImage: "square.grid.2x2.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                #else
+                SectionTitle(String(localized: "Apps"))
+                #endif
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+                    ForEach(model.watchApps, id: \.app.id) { entry in
+                        AppTile(app: entry.app, style: entry.style, height: 56) { model.launch(entry.app) }
+                    }
+                    #if os(macOS)
+                    Button { model.showingApps = true } label: {
                         VStack(spacing: 2) {
                             Image(systemName: "square.grid.2x2.fill").font(.system(size: 16, weight: .semibold))
                             Text("All apps").font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -186,8 +258,22 @@ struct WatchScreen: View {
                         .background(KeySurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
                     }
                     .buttonStyle(.plain)
+                    #endif
                 }
             }
+            #if os(iOS)
+            let recent = model.recentApps
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle(String(localized: "Recent apps"))
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+                        ForEach(recent, id: \.app.id) { entry in
+                            AppTile(app: entry.app, style: entry.style, height: 56) { model.launch(entry.app) }
+                        }
+                    }
+                }
+            }
+            #endif
         }
     }
 }
