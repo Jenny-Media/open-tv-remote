@@ -1222,18 +1222,15 @@ final class JoystickUITests: XCTestCase {
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
-        device.orientation = .portrait
-        launch(openMode: false, additionalArguments: ["-padMode", "standard", "-demoBufferedKeyboard", "YES"])
-
-        let field = app.textFields["Search or type…"]
-        let keyboard = app.keyboards.firstMatch
-        let send = app.buttons["Send text"]
-        let input = app.staticTexts["demoPadInputLog"]
-        let portraitFrame = app.frame
-        let text = "Nature documentaries"
-        for (index, orientation) in [UIDeviceOrientation.portrait, .landscapeRight].enumerated() {
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
             device.orientation = orientation
-            if orientation.isLandscape { waitForLandscapeIfExpected(portraitFrame) }
+            launch(openMode: false, additionalArguments: ["-padMode", "standard", "-demoBufferedKeyboard", "YES"])
+            XCTAssertEqual(app.frame.width > app.frame.height, orientation.isLandscape)
+            let field = app.textFields["Search or type…"]
+            let keyboard = app.keyboards.firstMatch
+            let send = app.buttons["Send text"]
+            let input = app.staticTexts["demoPadInputLog"]
+            let text = "Nature documentaries"
             let homeFrame = app.buttons["Home"].frame
             let previousInput = input.label
             selectMode("keyboard", title: "Keyboard")
@@ -1259,14 +1256,14 @@ final class JoystickUITests: XCTestCase {
             captureKeyboard("iPad buffered system keyboard \(view)")
             send.tap()
             XCTAssertTrue(field.waitForNonExistence(timeout: 5))
-            XCTAssertEqual(input.label, "\(index + 1):\(text)")
+            XCTAssertEqual(input.label, "1:\(text)")
 
             openTool("Keyboard")
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             XCTAssertFalse(send.isEnabled)
             app.buttons["Done"].tap()
             XCTAssertTrue(field.waitForNonExistence(timeout: 5))
-            selectMode("standard", title: "D-pad")
+            app.terminate()
         }
     }
 
@@ -1574,6 +1571,20 @@ final class JoystickUITests: XCTestCase {
         assertBufferedDraftThroughLayoutChange(changeLayout: {
             device.orientation = .landscapeRight
         }, capture: "iPhone landscape buffered keyboard")
+    }
+
+    func testIPadPreservesTheBufferedDraftOnRotation() throws {
+        try requireIPad()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, additionalArguments: ["-padMode", "keyboard", "-demoBufferedKeyboard", "YES"])
+        let portrait = app.frame
+        assertBufferedDraftThroughLayoutChange(changeLayout: {
+            device.orientation = .landscapeRight
+            waitForLandscapeIfExpected(portrait)
+        }, capture: "iPad rotated buffered keyboard")
     }
 
     private func assertBufferedDraftThroughLayoutChange(changeLayout: () -> Void, capture: String) {

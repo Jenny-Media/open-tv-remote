@@ -1647,7 +1647,7 @@ struct RemoteDriverTests {
         #expect(lgText(on: control) == ["z", "x"])
     }
 
-    @Test(arguments: [RemoteKey.back, .home])
+    @Test(arguments: [RemoteKey.up, .down, .left, .right, .select, .back, .home])
     func lgComposeWaitsForNavigationAndSendsOnlyOnce(_ key: RemoteKey) async {
         LocalWebSocket.delayedOpenPaths = ["/pointer"]
         let (driver, control, pointer) = connectLG()
@@ -1659,12 +1659,12 @@ struct RemoteDriverTests {
         let input = LiveKeyboardInput()
         var draft = "draft"
         input.send(.press(key), to: session, isActive: { true })
-        input.afterNavigation { ready in
+        input.afterNavigation(on: session) { ready in
             #expect(ready)
             #expect(pointer.sent.count == 1)
             if ready && driver.sendText(draft) { draft = "" }
         }
-        input.afterNavigation { _ in Issue.record("Duplicate Send") }
+        input.afterNavigation(on: session) { _ in Issue.record("Duplicate Send") }
         #expect(input.hasPending)
         #expect(lgText(on: control).isEmpty)
         #expect(draft == "draft")
@@ -1675,8 +1675,38 @@ struct RemoteDriverTests {
         #expect(draft.isEmpty)
     }
 
-    @Test(arguments: [false, true])
-    func lgComposeRetainsDraftForExplicitRetryAfterNavigationFailure(sendAfterFailure: Bool) async {
+    @Test func lgComposeRequiresAnotherTapIfSendWasPressedDuringReconnect() async {
+        LocalWebSocket.instances = []
+        let driver = LGDriver(device: TVDevice(name: "Test LG", brand: .lg, host: "192.0.2.20", token: "test"))
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver, isPaused: true)
+        let input = LiveKeyboardInput()
+        var draft = "retry me"
+        func send() {
+            input.afterNavigation(on: session) { ready in
+                if ready && driver.sendText(draft) { draft = "" }
+            }
+        }
+        input.send(.press(.up), to: session, isActive: { true })
+        #expect(session.state == .connecting)
+        send()
+        let control = LocalWebSocket.instances[0]
+        control.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
+        input.flush(to: session, isActive: { true })
+        // Start draining before the pointer socket is available.
+        await Task.yield()
+        respondToPointerRequest(control)
+        await waitUntil { !input.hasPending }
+        #expect(LocalWebSocket.instances.last?.sent == ["type:button\nname:UP\n\n"])
+        #expect(draft == "retry me")
+        #expect(lgText(on: control).isEmpty)
+        send()
+        #expect(lgText(on: control) == ["retry me"])
+        #expect(draft.isEmpty)
+    }
+
+    @Test(arguments: [RemoteKey.back, .select, .right], [false, true])
+    func lgComposeRetainsDraftForExplicitRetryAfterNavigationFailure(_ key: RemoteKey, sendAfterFailure: Bool) async {
         let (driver, control, pointer) = connectLG()
         defer { driver.disconnect() }
         let session = LGKeyboardSession(driver)
@@ -1685,12 +1715,12 @@ struct RemoteDriverTests {
         var draft = "retry me"
         var failures = 0
         func send() {
-            input.afterNavigation { ready in
+            input.afterNavigation(on: session) { ready in
                 guard ready else { failures += 1; return }
                 if driver.sendText(draft) { draft = "" }
             }
         }
-        input.send(.press(.back), to: session, isActive: { true })
+        input.send(.press(key), to: session, isActive: { true })
         if sendAfterFailure { await waitUntil { !input.hasPending } }
         send()
         await waitUntil { !input.hasPending }
@@ -1708,10 +1738,10 @@ struct RemoteDriverTests {
         let session = LGKeyboardSession(driver)
         let input = LiveKeyboardInput()
         input.send(.press(.back), to: session, isActive: { true })
-        input.afterNavigation { _ in Issue.record("The user edited this draft") }
+        input.afterNavigation(on: session) { _ in Issue.record("The user edited this draft") }
         input.discardPendingDraft()
         #expect(input.hasPending)
-        input.afterNavigation { ready in
+        input.afterNavigation(on: session) { ready in
             if ready { driver.sendText("edited") }
         }
         await waitUntil { !input.hasPending }
@@ -1726,7 +1756,7 @@ struct RemoteDriverTests {
         let input = LiveKeyboardInput()
         var result: Bool?
         input.send(.press(.home), to: session, isActive: { true })
-        input.afterNavigation { result = $0 }
+        input.afterNavigation(on: session) { result = $0 }
         control.peerClosed()
         input.flush(to: session, isActive: { true })
         #expect(result == false)
@@ -1742,7 +1772,7 @@ struct RemoteDriverTests {
         var resume: CheckedContinuation<Void, Never>?
         pointer.waitForSendCompletion = { await withCheckedContinuation { resume = $0 } }
         input.send(.press(.home), to: session, isActive: { true })
-        input.afterNavigation { ready in
+        input.afterNavigation(on: session) { ready in
             if ready { driver.sendText("stale") }
         }
         await waitUntil { resume != nil }

@@ -24,9 +24,6 @@ struct RemoteLiveKeyboardInput: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .id(deviceID)
-        .onChange(of: model.state) { _, _ in
-            input.flush(to: model, isActive: isActive)
-        }
         .onChange(of: isActive()) { _, active in
             if !active { input.cancel() }
         }

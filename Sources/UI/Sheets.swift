@@ -194,6 +194,9 @@ struct KeyboardSheet: View {
         .background(Theme.background.ignoresSafeArea())
         .onAppear { focused = true }
         #if os(iOS)
+        .onChange(of: model.state) { _, _ in
+            liveKeyboardInput.flush(to: model, isActive: { liveKeyboardIsActive })
+        }
         .onChange(of: tracksLiveText) { _, live in
             liveKeyboardInput.cancel()
             sendFailed = false

@@ -243,12 +243,12 @@ final class LGDriver: TVDriver {
     }
 
     func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
-        guard key == .back || key == .home else { return false }
-        return await sendPointerButton(key, request: request, replacesStalledHandshake: true)
+        guard key.isKeyboardNavigation else { return false }
+        return await sendPointerButton(key, request: request, keyboardNavigation: true)
     }
 
     private func sendPointerButton(_ key: RemoteKey, request: RemoteInputRequest,
-                                   replacesStalledHandshake: Bool = false) async -> Bool {
+                                   keyboardNavigation: Bool = false) async -> Bool {
         guard state == .connected, request.canDispatch, let controlSocket = socket,
               let name = Self.buttonName(key) else { return false }
         let packet = "type:button\nname:\(name)\n\n"
@@ -257,7 +257,7 @@ final class LGDriver: TVDriver {
             guard let pointer else { return false }
             return await pointer.sendReportingResult(packet, beginDispatch: request.beginDispatch)
         }
-        let deliberate = key == .select || key == .back || key == .home
+        let deliberate = keyboardNavigation || key == .select || key == .back || key == .home
         let deadline = ContinuousClock.now + .seconds(4)
         enum Acquisition { case notAttempted, waiting, requested }
         var acquisition = Acquisition.notAttempted
@@ -267,7 +267,7 @@ final class LGDriver: TVDriver {
                 guard !discardRecoveryDirection else { return false }
                 let sent = await pointer.sendReportingResult(packet, beginDispatch: request.beginDispatch)
                 return sent && socket === controlSocket && self.pointer === pointer && request.canDispatch
-            } else if pointer == nil || replacesStalledHandshake {
+            } else if pointer == nil || keyboardNavigation {
                 if !deliberate { discardRecoveryDirection = true }
                 if acquisition != .requested, acquisition != .waiting || !requestingPointer,
                    ContinuousClock.now < deadline {

@@ -9,11 +9,8 @@ enum LiveKeyboardCommand: Equatable {
     case press(RemoteKey)
 
     var navigationKey: RemoteKey? {
-        switch self {
-        case .press(.back): .back
-        case .press(.home): .home
-        default: nil
-        }
+        guard case let .press(key) = self, key.isKeyboardNavigation else { return nil }
+        return key
     }
 }
 
@@ -56,9 +53,14 @@ final class LiveKeyboardInput {
 
     var hasPending: Bool { pending != nil }
 
-    /// Submit once, in tap order. A failed Back or Home requires an explicit retry
-    /// even if the pointer failed before the user tapped Send.
-    func afterNavigation(_ submit: @escaping (Bool) -> Void) {
+    /// Compose may wait for navigation on an active connection. A reconnect
+    /// or failed navigation requires another explicit tap on Send.
+    func afterNavigation(on session: LiveKeyboardSession, _ submit: @escaping (Bool) -> Void) {
+        guard session.state.isConnected, !session.isConnectionPaused else {
+            if session.isConnectionPaused || session.state != .connecting { session.reconnect(explicit: true) }
+            submit(false)
+            return
+        }
         guard let pending else {
             let ready = !navigationFailed
             navigationFailed = false
