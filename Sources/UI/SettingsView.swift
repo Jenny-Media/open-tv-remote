@@ -45,6 +45,14 @@ struct SettingsView: View {
                 }
 
                 #if os(iOS)
+                if model.current != nil {
+                    Picker("Open first on this TV", selection: Binding(get: { model.startupTool }, set: model.setStartupTool)) {
+                        Text("Last control style").tag(RemoteControlMode?.none)
+                        Text("Keyboard").tag(Optional(RemoteControlMode.keyboard))
+                        Text("Number pad").tag(Optional(RemoteControlMode.keypad))
+                    }
+                    .accessibilityIdentifier("remoteStartupTool")
+                }
                 if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
                     Section {
                         Link(destination: settingsURL) {
@@ -104,8 +112,15 @@ struct SettingsView: View {
                             })
                         }
                     } header: {
+                        #if os(iOS)
+                        Text("Favorite TV Apps")
+                        #else
                         Text("Apps on the Watch page")
+                        #endif
                     } footer: {
+                        #if os(iOS)
+                        Text("Other apps you open appear in Recent apps. Touch and hold an app there to remove it.")
+                        #endif
                         Text(model.installedApps == nil
                              ? "Your TV doesn't share its app list, so these are popular apps."
                              : "These are the apps installed on your TV.")

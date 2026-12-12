@@ -13,6 +13,13 @@ enum RemoteKey: Hashable, Sendable {
     case backspace, enter, exit
     case digit(Int)
 
+    var isKeyboardNavigation: Bool {
+        switch self {
+        case .up, .down, .left, .right, .select, .back, .home: true
+        default: false
+        }
+    }
+
     var accessibilityName: String {
         switch self {
         case .power: String(localized: "Power")

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PlexSettingsSection: View {
+    var setupFocus: FocusState<LibrarySetupField?>.Binding? = nil
     @Environment(AppModel.self) private var model
     @State private var address = ""
     @State private var token = ""
@@ -90,9 +91,11 @@ struct PlexSettingsSection: View {
             #endif
             .autocorrectionDisabled()
             .accessibilityIdentifier("plexServerAddress")
+            .librarySetupField(.plexAddress, focus: setupFocus)
         SecureField("Plex token", text: $token)
             .autocorrectionDisabled()
             .accessibilityIdentifier("plexToken")
+            .librarySetupField(.token, focus: setupFocus)
         if editingConnection != nil {
             Text("Pins and player choices carry over when Plex verifies the same account.")
                 .font(.footnote)

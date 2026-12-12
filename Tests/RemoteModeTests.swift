@@ -92,6 +92,59 @@ struct RemoteModeTests {
         }
     }
 
+    @Test func legacyToolsBecomeStartupChoicesIndependentOfStyle() {
+        withPreferences { modes, defaults in
+            modes.save(.keyboard, for: "a")
+            #expect(modes.startupTool(for: "a") == .keyboard)
+            #expect(modes.mode(for: "a") == .standard)
+            modes.save(.eyesFree, for: "a")
+            modes.setStartupTool(.keypad, for: "b")
+            modes.apply(moves: ["a": "b", "b": "a"], clearing: [])
+            let restored = RemoteModePreferences(defaults: defaults)
+            #expect(restored.mode(for: "b") == .eyesFree)
+            #expect(restored.startupTool(for: "b") == .keyboard)
+            #expect(restored.startupTool(for: "a") == .keypad)
+            restored.forget("a")
+            restored.setStartupTool(nil, for: "b")
+            #expect(restored.startupTool(for: "a") == nil)
+            #expect(restored.startupTool(for: "b") == nil)
+            #expect(restored.mode(for: "b") == .eyesFree)
+        }
+    }
+
+    @Test func keyboardChoicesAreLocalToEachTVAndIndependentOfStartupAndNavigation() {
+        withPreferences { modes, defaults in
+            modes.save(.cursor, for: "living")
+            modes.setStartupTool(.keyboard, for: "living")
+            modes.setKeyboardMode(.compose, for: "living")
+            modes.setKeyboardMode(.live, for: "bedroom")
+            modes.setKeyboardMode(.compose, for: nil)
+            let restored = RemoteModePreferences(defaults: defaults)
+            #expect(restored.keyboardMode(for: "living", supportsLiveTyping: true) == .compose)
+            #expect(restored.keyboardMode(for: "bedroom", supportsLiveTyping: false) == .compose)
+            #expect(restored.keyboardMode(for: "bedroom", supportsLiveTyping: true) == .live)
+            #expect(restored.keyboardMode(for: "new", supportsLiveTyping: true) == .live)
+            #expect(restored.keyboardMode(for: nil, supportsLiveTyping: true) == .live)
+            #expect(restored.startupTool(for: "living") == .keyboard)
+            #expect(restored.mode(for: "living") == .cursor)
+        }
+    }
+
+    @Test func keyboardChoicesFollowHardwareThroughMovesSwapsAndRemoval() {
+        withPreferences { modes, _ in
+            modes.setKeyboardMode(.compose, for: "a")
+            modes.setKeyboardMode(.live, for: "b")
+            modes.apply(moves: ["a": "b", "b": "a"], clearing: [])
+            #expect(modes.keyboardMode(for: "a", supportsLiveTyping: true) == .live)
+            #expect(modes.keyboardMode(for: "b", supportsLiveTyping: true) == .compose)
+            modes.move(from: "b", to: "new")
+            #expect(modes.keyboardMode(for: "b", supportsLiveTyping: true) == .live)
+            #expect(modes.keyboardMode(for: "new", supportsLiveTyping: true) == .compose)
+            modes.forget("new")
+            #expect(modes.keyboardMode(for: "new", supportsLiveTyping: true) == .live)
+        }
+    }
+
     @Test func keyboardAndNumberPadArePersistentModes() {
         withPreferences { modes, defaults in
             modes.save(.keyboard, for: "office")

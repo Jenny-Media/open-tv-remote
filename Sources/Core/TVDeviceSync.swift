@@ -11,7 +11,8 @@ struct TVDeviceChanges {
 @MainActor
 enum TVDeviceSync {
     static func merge(_ shared: [TVDevice], preserving local: [TVDevice],
-                      modes: RemoteModePreferences, didReconcile: (TVDeviceChanges) -> Void = { _ in }) -> [TVDevice] {
+                      modes: RemoteModePreferences, selectedID: String? = nil,
+                      didReconcile: (TVDeviceChanges) -> Void = { _ in }) -> [TVDevice] {
         let matches = previousDevices(for: shared, from: local)
         var moves: [String: String] = [:]
         var replaced: Set<String> = []
@@ -34,9 +35,18 @@ enum TVDeviceSync {
             tv.rokuIdentity = tv.rokuIdentity?.preservingMissingFields(from: previous.rokuIdentity) ?? previous.rokuIdentity
             return tv
         }
-        modes.apply(moves: moves, clearing: replaced, keepingDestinationModes: duplicates)
-        let removed = Set(local.map(\.id)).subtracting(merged.map(\.id))
-        didReconcile(TVDeviceChanges(removed: removed.union(replaced), moves: moves, duplicates: duplicates))
+        let removed = Set(local.map(\.id)).subtracting(merged.map(\.id)).union(replaced)
+        // Pairing and the selected TV's explicit choices can come from different
+        // copies of the same hardware. Only follow an unambiguous match.
+        var selection: (source: String, destination: String)?
+        if let selected = local.first(where: { $0.id == selectedID }) {
+            let survivors = hardwareMatches(selected, in: merged)
+            if survivors.count == 1, let survivor = survivors.first {
+                selection = (selected.id, survivor.id)
+            }
+        }
+        modes.apply(moves: moves, clearing: removed, keepingDestinationModes: duplicates, selection: selection)
+        didReconcile(TVDeviceChanges(removed: removed, moves: moves, duplicates: duplicates))
         return merged
     }
 

@@ -33,6 +33,43 @@ private func waitUntil(_ condition: () -> Bool) async {
 struct RemoteDriverTests {
     enum RokuRelocationCase: CaseIterable { case alreadySaved, unsavedLookalike, moved }
 
+    @Test func recentAppsFollowDispatchedLaunchesAndClearWhenLeavingTV() async throws {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let tv = TVDevice(name: "Fixture", brand: .roku, host: "192.0.2.10")
+        defer {
+            model.forget(tv)
+            LocalHTTP.reset()
+        }
+        model.select(tv)
+        await waitUntil { model.state == .connected }
+        let choices = model.watchApps.map { $0.app.id }
+        let available = model.allApps.map(\.app)
+        let others = available.filter { !model.isShown($0) }
+        try #require(others.count >= 5)
+        #expect(model.showsSuggestedApps)
+        for index in [0, 1, 2, 3, 4, 2] {
+            let app = others[index]
+            #expect(model.launch(app))
+            let path = "/launch/" + app.id
+            await waitUntil { LocalHTTP.completions[path] != nil }
+            LocalHTTP.complete(path, status: 200)
+        }
+        #expect(model.recentApps.map { $0.app.id } == [2, 4, 3, 1].map { others[$0].id })
+        let favorite = try #require(model.watchApps.first?.app)
+        #expect(model.launch(favorite))
+        let path = "/launch/" + favorite.id
+        await waitUntil { LocalHTTP.completions[path] != nil }
+        LocalHTTP.complete(path, status: 200)
+        #expect(model.recentApps.map { $0.app.id } == [2, 4, 3].map { others[$0].id })
+        model.removeRecentApp(others[4].id)
+        #expect(model.recentApps.map { $0.app.id } == [2, 3].map { others[$0].id })
+        #expect(model.allApps.contains { $0.app.id == others[4].id })
+        #expect(model.watchApps.map { $0.app.id } == choices)
+        model.forget(tv)
+        #expect(model.recentApps.isEmpty)
+    }
+
     @Test func rokuJellyfinTileSharesLaunchFeedbackAndTargetsOnlyTheSelectedTV() async {
         LocalHTTP.reset()
         let model = AppModel()
@@ -374,6 +411,82 @@ struct RemoteDriverTests {
         #expect(LocalHTTP.deviceInfoReads == 2)
         #expect(model.current?.model == "Roku player")
         #expect(model.current?.rokuIdentity == shared.rokuIdentity)
+    }
+
+    @Test(arguments: [false, true])
+    func replacingTheDriverKeepsOnlyTheSameTVsDraft(move: Bool) async {
+        LocalHTTP.reset()
+        let model = AppModel()
+        let identity = TVDevice.RokuIdentity(serialNumber: "LIVING10", deviceID: "DEV10")
+        let tv = TVDevice(name: "Roku TV", brand: .roku, host: "192.0.2.10", rokuIdentity: identity)
+        var selected = tv
+        if move { selected.host = "192.0.2.20" }
+        let other = TVDevice(name: "Other TV", brand: .samsung, host: "192.0.2.30")
+        defer {
+            model.forget(selected)
+            model.forget(other)
+            LocalHTTP.reset()
+        }
+        LocalHTTP.deviceInfo = Data("<device-info><serial-number>LIVING10</serial-number><device-id>DEV10</device-id></device-info>".utf8)
+        #expect(model.select(tv))
+        await waitUntil { model.state == .connected }
+        model.selectRemoteMode(.keyboard)
+        model.keyboardDraft = "A draft"
+        model.typed = "abc"
+        #expect(model.select(selected))
+        await waitUntil { model.state == .connected }
+        #expect(model.remoteControlMode == .keyboard)
+        #expect(model.keyboardDraft == "A draft")
+        #expect(model.typed.isEmpty)
+        model.typed = "x"
+        model.typeClear()
+        await waitUntil { LocalHTTP.started == ["/keypress/Backspace"] }
+        LocalHTTP.complete("/keypress/Backspace")
+        #expect(model.select(other))
+        #expect(model.keyboardDraft.isEmpty)
+    }
+
+    @Test func liveClearCannotReplayDeletesIntoAnotherLGSession() throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let lg = TVDevice(name: "LG TV", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(lg) }
+        #expect(model.select(lg))
+        let socket = try #require(LocalWebSocket.instances.first)
+        let registration = #"{"id":"register_0","type":"registered","payload":{}}"#
+        socket.onText?(registration)
+        model.keyboardDraft = "Keep this draft"
+        model.type("abcdefghijkl")
+        #expect(model.typed.count == 12)
+        socket.peerClosed()
+        #expect(model.state == .idle)
+        #expect(!model.canClearTypedText)
+        #expect(model.typed.isEmpty)
+        #expect(model.keyboardDraft == "Keep this draft")
+        model.typeClear()
+        #expect(model.state == .idle)
+
+        model.reconnect()
+        let replacement = try #require(LocalWebSocket.instances.last)
+        replacement.onText?(registration)
+        #expect(model.canClearTypedText)
+        model.typeClear()
+        #expect(!replacement.sent.contains { $0.contains("deleteCharacters") })
+        model.type("x")
+        model.typeClear()
+        #expect(replacement.sent.filter { $0.contains("deleteCharacters") }.count == 1)
+    }
+
+    @Test func offlineClearEditsOnlyTheComposeDraft() {
+        let model = AppModel()
+        let tv = TVDevice(name: "Samsung", brand: .samsung, host: "192.0.2.37")
+        defer { model.forget(tv) }
+        #expect(model.select(tv))
+        #expect(!model.canSendKeyboardPadText)
+        #expect(model.canClearTypedText)
+        model.keyboardDraft = "Local draft"
+        model.typeClear()
+        #expect(model.keyboardDraft.isEmpty)
     }
 
     @Test func quickKeyboardOnFailedRokuReconnectsWithoutDispatchingUntilRetry() async {
@@ -1532,6 +1645,141 @@ struct RemoteDriverTests {
         let name = key == .back ? "BACK" : "HOME"
         #expect(pointer.sent == ["type:button\nname:\(name)\n\n"])
         #expect(lgText(on: control) == ["z", "x"])
+    }
+
+    @Test(arguments: [RemoteKey.up, .down, .left, .right, .select, .back, .home])
+    func lgComposeWaitsForNavigationAndSendsOnlyOnce(_ key: RemoteKey) async {
+        LocalWebSocket.delayedOpenPaths = ["/pointer"]
+        let (driver, control, pointer) = connectLG()
+        defer {
+            driver.disconnect()
+            LocalWebSocket.delayedOpenPaths = []
+        }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        var draft = "draft"
+        input.send(.press(key), to: session, isActive: { true })
+        input.afterNavigation(on: session) { ready in
+            #expect(ready)
+            #expect(pointer.sent.count == 1)
+            if ready && driver.sendText(draft) { draft = "" }
+        }
+        input.afterNavigation(on: session) { _ in Issue.record("Duplicate Send") }
+        #expect(input.hasPending)
+        #expect(lgText(on: control).isEmpty)
+        #expect(draft == "draft")
+        pointer.completeHandshake()
+        await waitUntil { !input.hasPending }
+        #expect(session.completedNavigation == 1)
+        #expect(lgText(on: control) == ["draft"])
+        #expect(draft.isEmpty)
+    }
+
+    @Test func lgComposeRequiresAnotherTapIfSendWasPressedDuringReconnect() async {
+        LocalWebSocket.instances = []
+        let driver = LGDriver(device: TVDevice(name: "Test LG", brand: .lg, host: "192.0.2.20", token: "test"))
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver, isPaused: true)
+        let input = LiveKeyboardInput()
+        var draft = "retry me"
+        func send() {
+            input.afterNavigation(on: session) { ready in
+                if ready && driver.sendText(draft) { draft = "" }
+            }
+        }
+        input.send(.press(.up), to: session, isActive: { true })
+        #expect(session.state == .connecting)
+        send()
+        let control = LocalWebSocket.instances[0]
+        control.onText?(#"{"type":"registered","id":"register_0","payload":{}}"#)
+        input.flush(to: session, isActive: { true })
+        // Start draining before the pointer socket is available.
+        await Task.yield()
+        respondToPointerRequest(control)
+        await waitUntil { !input.hasPending }
+        #expect(LocalWebSocket.instances.last?.sent == ["type:button\nname:UP\n\n"])
+        #expect(draft == "retry me")
+        #expect(lgText(on: control).isEmpty)
+        send()
+        #expect(lgText(on: control) == ["retry me"])
+        #expect(draft.isEmpty)
+    }
+
+    @Test(arguments: [RemoteKey.back, .select, .right], [false, true])
+    func lgComposeRetainsDraftForExplicitRetryAfterNavigationFailure(_ key: RemoteKey, sendAfterFailure: Bool) async {
+        let (driver, control, pointer) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        pointer.sendSucceeds = false
+        var draft = "retry me"
+        var failures = 0
+        func send() {
+            input.afterNavigation(on: session) { ready in
+                guard ready else { failures += 1; return }
+                if driver.sendText(draft) { draft = "" }
+            }
+        }
+        input.send(.press(key), to: session, isActive: { true })
+        if sendAfterFailure { await waitUntil { !input.hasPending } }
+        send()
+        await waitUntil { !input.hasPending }
+        #expect(failures == 1)
+        #expect(draft == "retry me")
+        #expect(lgText(on: control).isEmpty)
+        send()
+        #expect(lgText(on: control) == ["retry me"])
+        #expect(draft.isEmpty)
+    }
+
+    @Test func lgComposeSendsOnlyTheResubmittedEditWhileNavigationIsPending() async {
+        let (driver, control, _) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        input.send(.press(.back), to: session, isActive: { true })
+        input.afterNavigation(on: session) { _ in Issue.record("The user edited this draft") }
+        input.discardPendingDraft()
+        #expect(input.hasPending)
+        input.afterNavigation(on: session) { ready in
+            if ready { driver.sendText("edited") }
+        }
+        await waitUntil { !input.hasPending }
+        #expect(session.completedNavigation == 1)
+        #expect(lgText(on: control) == ["edited"])
+    }
+
+    @Test func lgComposeReportsFailureIfTheControlSocketDisconnectsDuringNavigation() async {
+        let (driver, control, _) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        var result: Bool?
+        input.send(.press(.home), to: session, isActive: { true })
+        input.afterNavigation(on: session) { result = $0 }
+        control.peerClosed()
+        input.flush(to: session, isActive: { true })
+        #expect(result == false)
+        #expect(!input.hasPending)
+        #expect(lgText(on: control).isEmpty)
+    }
+
+    @Test func lgComposeCancelsPendingSendWhenLeavingKeyboard() async {
+        let (driver, control, pointer) = connectLG()
+        defer { driver.disconnect() }
+        let session = LGKeyboardSession(driver)
+        let input = LiveKeyboardInput()
+        var resume: CheckedContinuation<Void, Never>?
+        pointer.waitForSendCompletion = { await withCheckedContinuation { resume = $0 } }
+        input.send(.press(.home), to: session, isActive: { true })
+        input.afterNavigation(on: session) { ready in
+            if ready { driver.sendText("stale") }
+        }
+        await waitUntil { resume != nil }
+        input.cancel()
+        resume?.resume()
+        await waitUntil { session.completedNavigation == 1 }
+        #expect(lgText(on: control).isEmpty)
     }
 
     @Test func lgKeyboardQueueReopensExpiredPointerOnRetry() async throws {

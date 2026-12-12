@@ -17,6 +17,22 @@ struct RemoteWindowLayout: Equatable {
         arrangement != .book && controls.width >= 440 && controls.height < 440 && controls.width > controls.height
     }
 
+    /// Use the window before the keyboard or the page switcher consumes vertical space.
+    var fitsSideBySideRemote: Bool {
+        // Two 280-point columns fit the mode selector and the four-column TV grid.
+        isFlat && controls.width >= 560 && controls.height >= 270 && controls.width > controls.height
+    }
+
+    static let keyboardRowWidth: CGFloat = 7 * 44 + 6 * 4
+
+    /// Measure the usable area above the keyboard. The split layout needs one
+    /// 44-point row each for navigation, directions, input style and the draft.
+    var fitsLandscapeKeyboardColumn: Bool {
+        let columnWidth = (controls.width - 1) / 2 - 2 * 8
+        let minimumHeight: CGFloat = 4 * 44 + 4 + 6 + 6 + 2 * 2
+        return columnWidth >= Self.keyboardRowWidth && controls.height >= minimumHeight
+    }
+
     var fitsTabletControlPanels: Bool {
         hasWideFlatSurface && controls.width >= 760
     }
