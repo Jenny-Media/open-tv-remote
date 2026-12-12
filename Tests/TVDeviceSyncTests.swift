@@ -72,6 +72,68 @@ struct TVDeviceSyncTests {
         }
     }
 
+    @Test func selectedRokuKeepsItsChoicesWhenSyncConsolidatesDuplicateAddresses() {
+        withPreferences { modes, defaults in
+            let selected = TVDevice(name: "Den", brand: .roku, host: "192.0.2.10",
+                                    rokuIdentity: .init(serialNumber: "DEN10", deviceID: "A10"))
+            var kept = selected
+            kept.host = "192.0.2.11"
+            modes.save(.eyesFree, for: selected.id)
+            modes.setKeyboardMode(.compose, for: selected.id)
+            modes.setStartupTool(.keyboard, for: selected.id)
+            modes.setKeyboardMode(.live, for: kept.id)
+
+            let merged = TVDeviceSync.merge([kept], preserving: [selected, kept], modes: modes, selectedID: selected.id)
+            #expect(merged == [kept])
+            let restored = RemoteModePreferences(defaults: defaults)
+            #expect(restored.keyboardMode(for: kept.id, supportsLiveTyping: true) == .compose)
+            #expect(restored.startupTool(for: kept.id) == .keyboard)
+            #expect(restored.mode(for: kept.id) == .eyesFree)
+            #expect(restored.keyboardMode(for: selected.id, supportsLiveTyping: true) == .live)
+            #expect(restored.startupTool(for: selected.id) == nil)
+            #expect(restored.mode(for: selected.id) == .standard)
+        }
+    }
+
+    @Test func duplicateRokuConsolidatedAtANewAddressDoesNotInheritAnUnrelatedTVsSettings() {
+        withPreferences { modes, _ in
+            let a = TVDevice(name: "Den", brand: .roku, host: "192.0.2.10",
+                             rokuIdentity: .init(serialNumber: "DEN10", deviceID: "A10"))
+            var b = a
+            b.host = "192.0.2.11"
+            let other = TVDevice(name: "Office", brand: .roku, host: "192.0.2.12",
+                                 rokuIdentity: .init(serialNumber: "OFFICE12", deviceID: "O12"))
+            var moved = a
+            moved.host = other.host
+            modes.setKeyboardMode(.compose, for: a.id)
+            modes.setStartupTool(.keypad, for: other.id)
+            _ = TVDeviceSync.merge([moved], preserving: [a, b, other], modes: modes, selectedID: a.id)
+            #expect(modes.keyboardMode(for: moved.id, supportsLiveTyping: true) == .compose)
+            #expect(modes.startupTool(for: moved.id) == nil)
+        }
+    }
+
+    @Test func consolidationKeepsOtherChoicesAndNeverGuessesBetweenTwoSurvivors() {
+        withPreferences { modes, _ in
+            let a = TVDevice(name: "Den", brand: .roku, host: "192.0.2.10",
+                             rokuIdentity: .init(serialNumber: "DEN10", deviceID: "A10"))
+            var b = a
+            b.host = "192.0.2.11"
+            var c = a
+            c.host = "192.0.2.12"
+            modes.setKeyboardMode(.compose, for: a.id)
+            modes.save(.eyesFree, for: b.id)
+            _ = TVDeviceSync.merge([b, c], preserving: [a, b, c], modes: modes, selectedID: a.id)
+            #expect(modes.keyboardMode(for: b.id, supportsLiveTyping: true) == .live)
+            #expect(modes.keyboardMode(for: c.id, supportsLiveTyping: true) == .live)
+
+            modes.setKeyboardMode(.compose, for: c.id)
+            _ = TVDeviceSync.merge([b], preserving: [b, c], modes: modes, selectedID: c.id)
+            #expect(modes.keyboardMode(for: b.id, supportsLiveTyping: true) == .compose)
+            #expect(modes.mode(for: b.id) == .eyesFree)
+        }
+    }
+
     @Test func sharedRemovalClearsAllPreferencesBeforeAHostIsReused() {
         withPreferences { modes, _ in
             let old = TVDevice(name: "Bedroom", brand: .roku, host: "192.0.2.10",

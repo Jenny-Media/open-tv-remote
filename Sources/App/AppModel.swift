@@ -301,7 +301,8 @@ final class AppModel: TVDriverDelegate {
         guard let shared = DeviceStore.loadShared() else { return }
         let mine = devices
         let previous = current
-        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes, didReconcile: reconcileWatchTVs)
+        devices = TVDeviceSync.merge(shared, preserving: mine, modes: remoteModes,
+                                     selectedID: previous?.id, didReconcile: reconcileWatchTVs)
         DeviceStore.saveLocally(devices)
         guard let previous else { return }
         let matches = TVDeviceSync.previousDevices(for: shared, from: mine)
