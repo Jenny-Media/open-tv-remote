@@ -313,12 +313,17 @@ final class JoystickUITests: XCTestCase {
         app.navigationBars["TVs"].buttons["Done"].tap()
         assertRestored()
 
-        openTool("Watch")
-        app.buttons["Remote"].tap()
-        assertRestored()
-        openTool("TV Apps")
-        app.buttons["closeRemoteTool"].tap()
-        assertRestored()
+        for browser in ["Watch", "TV Apps"] {
+            openTool(browser)
+            openTool("TV Controls")
+            XCTAssertTrue(app.buttons["Mute"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+            captureKeyboard("browsing-controls-" + browser)
+            app.buttons["Close TV Controls"].tap()
+            let close = app.buttons[browser == "Watch" ? "Remote" : "closeRemoteTool"]
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            close.tap()
+            assertRestored()
+        }
         openTool("Keyboard")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.buttons["closeRemoteTool"].tap()
@@ -1141,7 +1146,8 @@ final class JoystickUITests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .portrait
-        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
+        // Keep the pane count constant when comparing the Home position during typing.
+        launch(openMode: false, sideBySide: true, additionalArguments: ["-padMode", "standard"])
 
         let home = app.buttons["Home"]
         let keyboard = app.keyboards.firstMatch
@@ -1368,12 +1374,24 @@ final class JoystickUITests: XCTestCase {
     }
 
     func testCompactComposeKeepsEditingAndNavigationSeparate() throws {
+        try checkLandscapeCompose(accessibilityText: false)
+    }
+
+    func testLandscapeComposeWithAccessibilityTextKeepsControlsSeparate() throws {
+        try checkLandscapeCompose(accessibilityText: true)
+    }
+
+    private func checkLandscapeCompose(accessibilityText: Bool) throws {
         try requireStandardIPhone()
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .landscapeRight
-        launch(openMode: false, additionalArguments: ["-padMode", "keyboard"])
+        var arguments = ["-padMode", "keyboard"]
+        if accessibilityText {
+            arguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        }
+        launch(openMode: false, additionalArguments: arguments)
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         let compose = app.buttons["keyboardInput-compose"]
@@ -1384,7 +1402,8 @@ final class JoystickUITests: XCTestCase {
         tapSystemKey("a", on: keyboard)
         let controls = ["Left", "Up", "OK", "Down", "Right", "Clear typed text", "Hide keyboard"]
         let picker = app.buttons["keyboardInput-live"].frame.union(compose.frame)
-        captureKeyboard("compact-compose")
+        XCTAssertEqual(app.buttons.matching(identifier: "closeRemoteTool").count, 1)
+        captureKeyboard(accessibilityText ? "accessible-compose" : "compact-compose")
         for title in controls {
             let button = app.buttons[title]
             XCTAssertTrue(button.isHittable, title)
@@ -1472,11 +1491,15 @@ final class JoystickUITests: XCTestCase {
         let retry = app.buttons["Try again"]
         XCTAssertTrue(retry.waitForExistence(timeout: 5))
         XCTAssertFalse(keyboard.exists)
+        let clear = app.buttons["Clear typed text"]
+        XCTAssertTrue(clear.exists)
+        XCTAssertFalse(clear.isEnabled)
         retry.tap()
         XCTAssertFalse(app.buttons["keyboardInput-live"].isEnabled)
         XCTAssertFalse(keyboard.exists)
         XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
         XCTAssertTrue(app.buttons["keyboardInput-live"].isEnabled)
+        XCTAssertTrue(clear.isEnabled)
         tapSystemKey("z", on: keyboard)
         XCTAssertEqual(keyboardLog.label, "1:z")
     }
@@ -2188,8 +2211,13 @@ final class JoystickUITests: XCTestCase {
         assertLiveKeyboard(capture: "Short Tabletop keyboard")
         XCTAssertTrue(app.buttons["closeRemoteTool"].isHittable)
         assertShortTabletopCompanionFits()
+        let typingRow = navigationBack.frame.union(app.buttons["Home"].frame)
+        XCTAssertGreaterThanOrEqual(typingRow.height, 44)
         app.buttons["remoteNativeKeyboardToggle"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        assertTabletopNavigationUnchanged(from: typingRow)
+        app.buttons["closeRemoteTool"].tap()
+        XCTAssertTrue(app.buttons["closeRemoteTool"].waitForNonExistence(timeout: 5))
         assertTabletopNavigationUnchanged(from: navigation)
     }
 

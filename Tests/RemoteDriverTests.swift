@@ -446,6 +446,49 @@ struct RemoteDriverTests {
         #expect(model.keyboardDraft.isEmpty)
     }
 
+    @Test func liveClearCannotReplayDeletesIntoAnotherLGSession() throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let lg = TVDevice(name: "LG TV", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(lg) }
+        #expect(model.select(lg))
+        let socket = try #require(LocalWebSocket.instances.first)
+        let registration = #"{"id":"register_0","type":"registered","payload":{}}"#
+        socket.onText?(registration)
+        model.keyboardDraft = "Keep this draft"
+        model.type("abcdefghijkl")
+        #expect(model.typed.count == 12)
+        socket.peerClosed()
+        #expect(model.state == .idle)
+        #expect(!model.canClearTypedText)
+        #expect(model.typed.isEmpty)
+        #expect(model.keyboardDraft == "Keep this draft")
+        model.typeClear()
+        #expect(model.state == .idle)
+
+        model.reconnect()
+        let replacement = try #require(LocalWebSocket.instances.last)
+        replacement.onText?(registration)
+        #expect(model.canClearTypedText)
+        model.typeClear()
+        #expect(!replacement.sent.contains { $0.contains("deleteCharacters") })
+        model.type("x")
+        model.typeClear()
+        #expect(replacement.sent.filter { $0.contains("deleteCharacters") }.count == 1)
+    }
+
+    @Test func offlineClearEditsOnlyTheComposeDraft() {
+        let model = AppModel()
+        let tv = TVDevice(name: "Samsung", brand: .samsung, host: "192.0.2.37")
+        defer { model.forget(tv) }
+        #expect(model.select(tv))
+        #expect(!model.canSendKeyboardPadText)
+        #expect(model.canClearTypedText)
+        model.keyboardDraft = "Local draft"
+        model.typeClear()
+        #expect(model.keyboardDraft.isEmpty)
+    }
+
     @Test func quickKeyboardOnFailedRokuReconnectsWithoutDispatchingUntilRetry() async {
         LocalHTTP.reset()
         let model = AppModel()

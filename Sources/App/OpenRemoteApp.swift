@@ -83,7 +83,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage private var firstGuideState: FirstGuideState
     @State private var watchPath: [WatchLibraryRoute] = []
-    @State private var watchSearch = WatchSearchState()
+    @State private var watchBrowser = WatchBrowserState()
 
     private enum FirstGuideState: String {
         case unclassified, pending, handled
@@ -108,10 +108,11 @@ struct RootView: View {
                 remoteTabs
             }
             .environment(\.watchPath, $watchPath)
-            .environment(\.watchSearch, $watchSearch)
+            .environment(\.watchBrowser, $watchBrowser)
             .onChange(of: watchPath) { _, path in
-                watchSearch.queries = watchSearch.queries.filter { path.contains($0.key) }
-                watchSearch.focused = nil
+                watchBrowser.queries = watchBrowser.queries.filter { path.contains($0.key) }
+                watchBrowser.selectedSeasons = watchBrowser.selectedSeasons.filter { path.contains($0.key) }
+                watchBrowser.focusedSearch = nil
             }
         }
             .onChange(of: model.jellyfin.server) { _, server in
@@ -367,13 +368,8 @@ private struct RemoteTabs: View {
                 model.showingApps = true
             }
         }
-        .onChange(of: model.remoteControlMode) { _, mode in
-            hidesNativeKeyboard = false
-            if mode.isTool {
-                showsBookApps = false
-                tab = .remote
-            }
-        }
+        .onChange(of: model.remoteControlMode) { presentRemoteMode() }
+        .onChange(of: model.startupToolRevision) { presentRemoteMode() }
         .overlay(alignment: .leading) {
             if !usesCompanion, tab == .watch, !watchPath.wrappedValue.isEmpty {
                 WatchBackSwipeZone {
@@ -417,6 +413,14 @@ private struct RemoteTabs: View {
     }
 
     #if os(iOS)
+    private func presentRemoteMode() {
+        hidesNativeKeyboard = false
+        if model.remoteControlMode.isTool {
+            showsBookApps = false
+            tab = .remote
+        }
+    }
+
     private var toolActions: RemoteToolActions {
         RemoteToolActions(keyboard: {
             showsBookApps = false

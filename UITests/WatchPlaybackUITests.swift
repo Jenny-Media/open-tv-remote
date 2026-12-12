@@ -512,6 +512,31 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(pinned.waitForExistence(timeout: 5))
     }
 
+    func testSelectedSeasonSurvivesRotationBetweenWatchAndCompanion() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer {
+            let restore = original.isValidInterfaceOrientation ? original : .portrait
+            if device.orientation != restore { device.orientation = restore }
+        }
+        device.orientation = .portrait
+        openLibrary(provider: "plex", scenario: "multipleSeasons", additionalArguments: ["-padMode", "standard"])
+        button(containing: "Northbound", inside: element("watchLibraryGrid")).tap()
+        let episodes = element("watchEpisodeList")
+        let first = button(containing: "Low Tide", inside: episodes)
+        let second = button(containing: "Onward", inside: episodes)
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        button(containing: "Season", inside: episodes).tap()
+        app.buttons["Season 2"].firstMatch.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        for orientation: UIDeviceOrientation in [.landscapeLeft, .portrait] {
+            device.orientation = orientation
+            XCTAssertTrue(second.waitForExistence(timeout: 5))
+            XCTAssertFalse(first.exists)
+            capture(orientation.isLandscape ? "season-landscape" : "season-portrait")
+        }
+    }
+
     func testLandscapeWatchSearchSurvivesKeyboardAndRotation() {
         let device = XCUIDevice.shared
         let original = device.orientation
@@ -523,8 +548,15 @@ final class WatchPlaybackUITests: XCTestCase {
         search.tap()
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        search.typeText("North")
+        // Tap the software keys so the keyboard and its suggestion bar stay on screen.
+        for key in ["n", "o", "r", "t", "h"] {
+            keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch.tap()
+        }
         XCTAssertEqual(search.value as? String, "North")
+        let result = button(containing: "Northbound", inside: element("watchLibraryGrid"))
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertLessThanOrEqual(result.frame.maxY, keyboard.frame.minY + 1)
         capture("landscape-search")
         device.orientation = .portrait
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))

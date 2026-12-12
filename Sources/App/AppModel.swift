@@ -20,7 +20,15 @@ final class AppModel: TVDriverDelegate {
             }
         }
     }
-    private(set) var state: ConnectionState = .idle
+    private(set) var state: ConnectionState = .idle {
+        didSet {
+            // After a disconnect the TV may have moved focus to another text field.
+            if oldValue.isConnected && !state.isConnected {
+                cancelPendingTypeDelete()
+                liveText = ""
+            }
+        }
+    }
     private(set) var supportsCursor = false
     private(set) var installedApps: [TVApp]?
     private var reportedForegroundApp: String?
@@ -41,6 +49,7 @@ final class AppModel: TVDriverDelegate {
     #if os(iOS)
     private(set) var remoteStyle: RemoteControlMode = .standard
     private(set) var startupTool: RemoteControlMode?
+    private(set) var startupToolRevision = 0
 
     private(set) var keyboardInputMode: KeyboardInputMode = .live
     private(set) var supportsLiveTyping = false
@@ -419,6 +428,8 @@ final class AppModel: TVDriverDelegate {
         remoteStyle = remoteModes.mode(for: device.id, available: availableRemoteModes)
         if !continuing || !availableRemoteModes.contains(remoteControlMode) {
             remoteControlMode = startupTool ?? remoteStyle
+            // Two different TVs can open the same tool while it is hidden behind Watch.
+            if !continuing, startupTool != nil { startupToolRevision += 1 }
         }
         #else
         remoteControlMode = remoteModes.mode(for: device.id, available: availableRemoteModes)
@@ -742,6 +753,7 @@ final class AppModel: TVDriverDelegate {
     var typesLive: Bool { driver?.typesLive ?? true }
     #endif
     var canSendTVDelete: Bool { !isConnectionPaused && supports(.backspace) }
+    var canClearTypedText: Bool { !typesLive || canSendKeyboardPadText }
     var canReturnOnTV: Bool { typesLive && canSendKeyboardPadText && supports(.enter) }
 
     var canSendKeyboardPadText: Bool { state == .connected && !isConnectionPaused }
@@ -829,6 +841,7 @@ final class AppModel: TVDriverDelegate {
 
     /// Deletes what's been typed since the last Return.
     func typeClear() {
+        guard canClearTypedText else { return }
         cancelPendingTypeDelete()
         if typesLive {
             for _ in typed { press(.backspace) }

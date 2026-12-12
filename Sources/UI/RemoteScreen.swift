@@ -284,12 +284,16 @@ struct RemoteScreen: View {
             let usesKeyboardSheet = editing && !tabletop && (shortDuoLandscape || compactTablet)
                 && model.canSendKeyboardPadText
             let showsInlineKeyboard = editing && !usesKeyboardSheet
-            let tightKeyboard = split && showsInlineKeyboard && windowHeight < 480 &&
-                !visibleLayout.fitsLandscapeKeyboardColumn
-            let numbersCoverControls = mode == .keypad && (book || split)
+            // Accessibility sizes use one pane. Reserve the same scrollable toolbar there
+            // so the input picker and draft never have to share space with the D-pad.
+            let shortLandscape = layout.isFlat && layout.controls.width >= 560 && windowHeight < 480
+            let tightKeyboard = showsInlineKeyboard && shortLandscape &&
+                (!split || !visibleLayout.fitsLandscapeKeyboardColumn)
+            let controlsCovered = usesCompanion &&
+                (mode == .keypad || selectedTab.wrappedValue == .watch || showsBookApps.wrappedValue)
             let actions = paneTools(fullWidth: split ? landscapePreference : nil,
-                                    offersControls: tightKeyboard || numbersCoverControls,
-                                    showsHeader: split && windowHeight < 480)
+                                    offersControls: tightKeyboard || controlsCovered,
+                                    showsHeader: (split || tightKeyboard) && windowHeight < 480)
             let wide = UIDevice.current.userInterfaceIdiom == .phone && usesSystemToolbar && layout.hasWideFlatSurface
             let showsBookPlayback = book && !model.navigationStyle.isGestureMode && mode != .keyboard &&
                 !dynamicTypeSize.isAccessibilitySize && layout.controls.height >= 460
@@ -319,7 +323,7 @@ struct RemoteScreen: View {
                             }
                         }
                     }
-                    if !usesCompanion {
+                    if !usesCompanion && !tightKeyboard {
                         if tablet && showsInlineKeyboard {
                             // The tablet's tool strip spans both columns, so center its editor there too.
                             inlineKeyboardEditor

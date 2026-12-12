@@ -342,7 +342,7 @@ struct WatchLibraryPage: View {
             if route.server == library.server, library.isReady {
                 Group {
                     if isSeries {
-                        SeriesView(series: route.item, server: route.server)
+                        SeriesView(route: route)
                     } else {
                         LibraryGallery(route: route)
                     }
@@ -365,6 +365,7 @@ private struct LibraryGallery: View {
     @Environment(\.watchPath) private var path
     @Environment(\.watchBrowserIsActive) private var browserIsActive
     @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
+    @Environment(\.compactWatchSearch) private var compactSearch
     @FocusState private var searching: Bool
     private enum LoadState {
         case loading, failed
@@ -379,13 +380,13 @@ private struct LibraryGallery: View {
     let route: WatchLibraryRoute
     private var folder: WatchItem { route.item }
     private var server: WatchLibraryStore.Server { route.server }
-    @Environment(\.watchSearch) private var search
+    @Environment(\.watchBrowser) private var browser
     @State private var loadState: LoadState = .loading
     @State private var retryCount = 0
 
     var body: some View {
-        let query = Binding(get: { search.wrappedValue.queries[route] ?? "" },
-                            set: { search.wrappedValue.queries[route] = $0 })
+        let query = Binding(get: { browser.wrappedValue.queries[route] ?? "" },
+                            set: { browser.wrappedValue.queries[route] = $0 })
         let request = LoadRequest(search: query.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines), retryCount: retryCount)
         ScrollView {
             if playbackGuidance != nil || library.canOpenJellyfinOnTV(model.current) {
@@ -395,10 +396,12 @@ private struct LibraryGallery: View {
             }
             switch loadState {
             case .loaded(let items):
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 14)], spacing: 18) {
-                    ForEach(items) { Poster(item: $0) }
+                let column = GridItem(compactSearch ? .flexible() : .adaptive(minimum: 104), spacing: 14)
+                LazyVGrid(columns: [column], spacing: compactSearch ? 8 : 18) {
+                    ForEach(items) { Poster(item: $0, compact: compactSearch) }
                 }
-                .padding(20)
+                .padding(.horizontal, 20)
+                .padding(.vertical, compactSearch ? 4 : 20)
                 .accessibilityIdentifier("watchLibraryGrid")
                 if items.isEmpty {
                     Text(request.search.isEmpty ? "This library is empty." : "Nothing matches.").foregroundStyle(Theme.secondary)
@@ -451,13 +454,13 @@ private struct LibraryGallery: View {
         .onChange(of: path.wrappedValue) { searching = false }
         .onChange(of: browserIsActive) { _, active in if !active { searching = false } }
         .onAppear {
-            if browserIsActive && path.wrappedValue.last == route && search.wrappedValue.focused == route {
+            if browserIsActive && path.wrappedValue.last == route && browser.wrappedValue.focusedSearch == route {
                 searching = true
             }
         }
         .onChange(of: searching) { _, focused in
-            if focused { search.wrappedValue.focused = route }
-            else if search.wrappedValue.focused == route { search.wrappedValue.focused = nil }
+            if focused { browser.wrappedValue.focusedSearch = route }
+            else if browser.wrappedValue.focusedSearch == route { browser.wrappedValue.focusedSearch = nil }
         }
         .task(id: request) { await load(request) }
     }
@@ -489,6 +492,7 @@ private struct Poster: View {
     @Environment(AppModel.self) private var model
     @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
     let item: WatchItem
+    var compact = false
     @State private var asking = false
 
     var body: some View {
@@ -511,7 +515,15 @@ private struct Poster: View {
         }
     }
 
-    private var poster: some View {
+    @ViewBuilder private var poster: some View {
+        if compact {
+            WatchItemRowLabel(item: item)
+        } else {
+            artwork
+        }
+    }
+
+    private var artwork: some View {
         VStack(alignment: .leading, spacing: 5) {
             Color.white.opacity(0.06)
                 .aspectRatio(2 / 3, contentMode: .fit)
@@ -556,8 +568,10 @@ private struct SeriesView: View {
     @Environment(WatchLibraryStore.self) private var library
     @Environment(AppModel.self) private var model
     @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
-    let series: WatchItem
-    let server: WatchLibraryStore.Server
+    @Environment(\.watchBrowser) private var browser
+    let route: WatchLibraryRoute
+    private var series: WatchItem { route.item }
+    private var server: WatchLibraryStore.Server { route.server }
     @State private var seasons: LoadState = .loading
     @State private var season: String?
     @State private var episodes: LoadState = .loading
@@ -596,7 +610,12 @@ private struct SeriesView: View {
             let loaded = try? await api.seasons(user: server.userID, series: series.id)
             guard !Task.isCancelled, library.server == server else { return }
             seasons = loaded.map(LoadState.loaded) ?? .failed
-            season = loaded?.first { $0.userData?.played != true }?.id ?? loaded?.first?.id
+            if let selected = browser.wrappedValue.selectedSeasons[route],
+               loaded?.contains(where: { $0.id == selected }) == true {
+                season = selected
+            } else {
+                season = loaded?.first { $0.userData?.played != true }?.id ?? loaded?.first?.id
+            }
         }
         .task(id: EpisodeRequest(season: season, retry: episodeRetry)) {
             guard !Task.isCancelled, library.server == server, let season, let api = library.api else { return }
@@ -616,7 +635,10 @@ private struct SeriesView: View {
             retryRow("Couldn't load seasons.") { seasonRetry += 1 }
         case .loaded(let items):
             if items.count > 1 {
-                Picker("Season", selection: $season) {
+                Picker("Season", selection: Binding(get: { season }, set: { selection in
+                    season = selection
+                    browser.wrappedValue.selectedSeasons[route] = selection
+                })) {
                     ForEach(items) { Text($0.name).tag(Optional($0.id)) }
                 }
             }
@@ -735,7 +757,20 @@ private struct ItemRow: View {
         }
     }
 
-    private var row: some View {
+    private var row: some View { WatchItemRowLabel(item: item) }
+
+    private func play(resume: Bool) {
+        Haptics.tap()
+        library.play(item, resume: resume, on: model.current, launch: model.launch)
+    }
+}
+
+private struct WatchItemRowLabel: View {
+    @Environment(WatchLibraryStore.self) private var library
+    @Environment(\.watchJellyfinPlaybackGuidance) private var playbackGuidance
+    let item: WatchItem
+
+    var body: some View {
         HStack(spacing: 12) {
             WatchArtwork(item: item, width: 240) { image in
                 image.resizable().scaledToFill()
@@ -761,11 +796,6 @@ private struct ItemRow: View {
             }
         }
         .contentShape(Rectangle())
-    }
-
-    private func play(resume: Bool) {
-        Haptics.tap()
-        library.play(item, resume: resume, on: model.current, launch: model.launch)
     }
 }
 

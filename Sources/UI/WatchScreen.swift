@@ -1,15 +1,17 @@
 import SwiftUI
 
 // The same library page can move between the main window and a companion pane.
-struct WatchSearchState {
+struct WatchBrowserState {
     var queries: [WatchLibraryRoute: String] = [:]
-    var focused: WatchLibraryRoute?
+    var focusedSearch: WatchLibraryRoute?
+    var selectedSeasons: [WatchLibraryRoute: String] = [:]
 }
 
 extension EnvironmentValues {
-    @Entry var watchSearch: Binding<WatchSearchState> = .constant(WatchSearchState())
+    @Entry var watchBrowser: Binding<WatchBrowserState> = .constant(WatchBrowserState())
     @Entry var watchPath: Binding<[WatchLibraryRoute]> = .constant([])
     @Entry var watchBrowserIsActive = true
+    @Entry var compactWatchSearch = false
     @Entry var watchJellyfinPlaybackGuidance: WatchLibraryStore.JellyfinPlaybackGuidance? = nil
 }
 
@@ -73,6 +75,7 @@ struct WatchLibrarySetupSheet: View {
 struct WatchScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.watchPath) private var watchPath
+    @Environment(\.watchBrowser) private var watchBrowser
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(WatchProvider.browsePreferenceKey) private var provider = WatchProvider.jellyfin
@@ -104,11 +107,15 @@ struct WatchScreen: View {
             let width = geometry.size.width
             let split = !playbackInRemotePane && !dynamicTypeSize.isAccessibilitySize
                 && width >= 760 && !model.watchLibraries.isEmpty
+            // Above a landscape keyboard a full poster and mini player can crowd out every title.
+            let compactSearch = inCompanionPane && geometry.size.height < 280 &&
+                watchBrowser.wrappedValue.focusedSearch != nil
             let layout = split ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 browser
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .environment(\.watchBrowserIsActive, isActive)
+                    .environment(\.compactWatchSearch, compactSearch)
                 if !playbackInRemotePane {
                     if split {
                         ScrollView { WatchPlaybackDock(placement: .sidebar) }
@@ -116,7 +123,7 @@ struct WatchScreen: View {
                             .frame(width: min(340, width * 0.34))
                             .padding(.trailing, 20)
                             .padding(.top, 8)
-                    } else {
+                    } else if !compactSearch {
                         WatchPlaybackDock(placement: .compact)
                     }
                 }

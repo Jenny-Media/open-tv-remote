@@ -256,7 +256,7 @@ struct KeyboardClearButton: View {
 
     var body: some View {
         KeyCap(shape: RoundedRectangle(cornerRadius: 8, style: .continuous),
-               accessibilityLabel: String(localized: "Clear typed text")) {
+               enabled: model.canClearTypedText, accessibilityLabel: String(localized: "Clear typed text")) {
             (onClear ?? model.typeClear)()
         } label: {
             Group {

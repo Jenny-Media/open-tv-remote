@@ -9,6 +9,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         case jellyfinIdleReceiverRejectsPlay, jellyfinAlternateDisappears
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
+        case multipleSeasons
     }
 
     let token: String? = "demo"
@@ -43,7 +44,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     private func item(_ id: String, _ name: String, type: String, episode: Int? = nil) -> WatchItem {
         WatchItem(id: id, name: name, type: type, collectionType: type == "CollectionFolder" ? "tvshows" : nil,
                   seriesName: episode == nil ? nil : show, seriesID: episode == nil ? nil : "show",
-                  seasonNumber: episode == nil ? nil : 1, episodeNumber: episode, year: nil, overview: nil,
+                  seasonNumber: episode.map { $0 == 3 ? 2 : 1 }, episodeNumber: episode, year: nil, overview: nil,
                   runTimeTicks: episode == nil ? nil : 2_880 * .ticksPerSecond, imageTags: nil, userData: nil)
     }
 
@@ -64,8 +65,13 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         guard let search else { return items }
         return items.filter { $0.name.localizedCaseInsensitiveContains(search) }
     }
-    func seasons(user: String, series: String) async throws -> [WatchItem] { [item("season", "Season 1", type: "Season")] }
-    func episodes(user: String, series: String, season: String) async throws -> [WatchItem] { [episode(1), episode(2)] }
+    func seasons(user: String, series: String) async throws -> [WatchItem] {
+        let first = item("season", "Season 1", type: "Season")
+        return scenario == .multipleSeasons ? [first, item("second", "Season 2", type: "Season")] : [first]
+    }
+    func episodes(user: String, series: String, season: String) async throws -> [WatchItem] {
+        season == "second" ? [episode(3)] : [episode(1), episode(2)]
+    }
 
     func sessions(user: String) async throws -> [WatchPlayer] {
         if provider == .jellyfin, scenario == .jellyfinNoPlayer { return [] }
