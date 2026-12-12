@@ -83,6 +83,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage private var firstGuideState: FirstGuideState
     @State private var watchPath: [WatchLibraryRoute] = []
+    @State private var watchSearch = WatchSearchState()
 
     private enum FirstGuideState: String {
         case unclassified, pending, handled
@@ -107,6 +108,11 @@ struct RootView: View {
                 remoteTabs
             }
             .environment(\.watchPath, $watchPath)
+            .environment(\.watchSearch, $watchSearch)
+            .onChange(of: watchPath) { _, path in
+                watchSearch.queries = watchSearch.queries.filter { path.contains($0.key) }
+                watchSearch.focused = nil
+            }
         }
             .onChange(of: model.jellyfin.server) { _, server in
                 watchPath.removeAll { $0.provider == .jellyfin && $0.server != server }
@@ -148,15 +154,14 @@ struct RootView: View {
             .frame(minWidth: 380, minHeight: 760)
             #endif
             .sheet(isPresented: $model.showingDevices, onDismiss: model.presentPendingRemoteShortcut) { DevicesSheet() }
-            .sheet(isPresented: $model.showingKeyboard, onDismiss: model.presentPendingRemoteShortcut) {
-                KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing)
-            }
-            .sheet(isPresented: $model.showingApps, onDismiss: model.presentPendingRemoteShortcut) { AppsSheet() }
             .sheet(isPresented: $model.showingRemoteGuide, onDismiss: model.presentPendingRemoteShortcut) {
                 RemoteGuideSheet(showsCursor: model.supportsCursor)
             }
             #if os(iOS)
             .sheet(isPresented: $model.showingSettings, onDismiss: model.presentPendingRemoteShortcut) { SettingsView() }
+            .sheet(isPresented: $model.showingLibrarySetup, onDismiss: model.presentPendingRemoteShortcut) {
+                WatchLibrarySetupSheet()
+            }
             .onOpenURL { model.handleRemoteShortcut($0) }
             #endif
             .sheet(isPresented: pairingPresented) { PairingSheet() }
@@ -223,16 +228,14 @@ struct RootView: View {
 @available(iOS 27.1, *)
 private struct DuoRemoteLayout: View {
     @Environment(\.toolbarVerticalEdge) private var toolbarEdge
-    @Environment(AppModel.self) private var model
     @State private var windowLayoutWithoutKeyboard: RemoteWindowLayout?
 
     var body: some View {
-        let bottomInset: CGFloat = model.remoteControlMode.isGestureMode ? 0 : PageSwitcher.height + 4
         ZStack(alignment: .top) {
             // Measure the fold across the whole window, including the area behind the keyboard.
             Color.clear
                 .onGeometryChange(for: RemoteWindowLayout.self) { geometry in
-                    geometry.duoWindowLayout(bottomInset: bottomInset)
+                    geometry.duoWindowLayout()
                 } action: { windowLayoutWithoutKeyboard = $0 }
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 .allowsHitTesting(false)
@@ -256,8 +259,12 @@ private struct RemoteTabs: View {
     @Environment(\.watchPath) private var watchPath
     @AppStorage("page") private var storedTab = RemoteTab.remote.rawValue
     @State private var tab = RemoteTab.remote
+    private enum SheetDestination { case numbers, keyboard, apps }
+    @State private var nextTool: SheetDestination?
     #if os(iOS)
     @State private var showsBookApps = false
+    @State private var wideWindow = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showsPaneControls = false
     @State private var hidesNativeKeyboard = false
     #endif
@@ -269,7 +276,15 @@ private struct RemoteTabs: View {
     private var isBook: Bool {
         windowLayoutWithoutKeyboard.wrappedValue.map { $0.arrangement == .book } ?? initialIsBook
     }
-    private var remoteIsActive: Bool { isBook || tab == .remote }
+    private var usesCompanion: Bool {
+        #if os(iOS)
+        let wide = windowLayoutWithoutKeyboard.wrappedValue?.fitsSideBySideRemote ?? wideWindow
+        return isBook || isTabletop || (wide && !dynamicTypeSize.isAccessibilitySize)
+        #else
+        return false
+        #endif
+    }
+    private var remoteIsActive: Bool { usesCompanion || tab == .remote }
     private var isTabletop: Bool { windowLayoutWithoutKeyboard.wrappedValue?.arrangement == .tabletop }
     private var locksRemotePage: Bool { model.remoteControlMode.isGestureMode && remoteIsActive }
 
@@ -281,15 +296,15 @@ private struct RemoteTabs: View {
     #endif
 
     private var showsPageSwitcher: Bool {
-        guard !isBook, !locksRemotePage else { return false }
         #if os(iOS)
-        return !showsTabletopWatchShortcut
+        return !usesCompanion && tab == .watch
         #else
-        return true
+        return !locksRemotePage
         #endif
     }
 
     var body: some View {
+        @Bindable var model = model
         Group {
             #if os(iOS)
             mobileTabs
@@ -307,15 +322,60 @@ private struct RemoteTabs: View {
             }
         }
         .background(Theme.background.ignoresSafeArea())
-        .onAppear { tab = RemoteTab(rawValue: storedTab) ?? .remote }
+        .sheet(isPresented: $model.showingKeyboard, onDismiss: finishToolSheet) {
+            KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing,
+                          openNumbers: { nextTool = .numbers }, openApps: { nextTool = .apps })
+        }
+        .sheet(isPresented: $model.showingApps, onDismiss: finishToolSheet) {
+            AppsSheet(openKeyboard: { nextTool = .keyboard }, openNumbers: { nextTool = .numbers })
+        }
+        .onAppear {
+            #if os(iOS)
+            // Activation restores an explicit startup tool before these observers run.
+            if model.remoteControlMode.isTool {
+                tab = .remote
+                storedTab = tab.rawValue
+                return
+            }
+            #endif
+            tab = RemoteTab(rawValue: storedTab) ?? .remote
+        }
         .onChange(of: tab) { _, new in storedTab = new.rawValue }
         .onChange(of: storedTab) { _, new in tab = RemoteTab(rawValue: new) ?? .remote }
         #if os(iOS)
-        .onChange(of: tab) { _, _ in showsBookApps = false }
-        .onChange(of: isBook) { _, book in if !book { showsBookApps = false } }
-        .onChange(of: model.remoteControlMode) { _, _ in hidesNativeKeyboard = false }
+        .background {
+            if windowLayoutWithoutKeyboard.wrappedValue == nil {
+                Color.clear
+                    .onGeometryChange(for: Bool.self) { geometry in
+                        RemoteWindowLayout(size: geometry.size, division: nil).fitsSideBySideRemote
+                    } action: { wideWindow = $0 }
+                    .ignoresSafeArea(.keyboard)
+            }
+        }
+        .onChange(of: tab) { _, next in
+            showsBookApps = false
+            if next == .watch && model.remoteControlMode == .keypad { model.closeRemoteTool() }
+            if next == .remote && model.remoteControlMode == .keyboard { hidesNativeKeyboard = false }
+        }
+        .onChange(of: model.currentID) { _, _ in showsBookApps = false }
+        .onChange(of: usesCompanion) { _, split in
+            if split && model.showingApps {
+                model.showingApps = false
+                showsBookApps = true
+            } else if !split && showsBookApps {
+                showsBookApps = false
+                model.showingApps = true
+            }
+        }
+        .onChange(of: model.remoteControlMode) { _, mode in
+            hidesNativeKeyboard = false
+            if mode.isTool {
+                showsBookApps = false
+                tab = .remote
+            }
+        }
         .overlay(alignment: .leading) {
-            if !isBook, tab == .watch, !watchPath.wrappedValue.isEmpty {
+            if !usesCompanion, tab == .watch, !watchPath.wrappedValue.isEmpty {
                 WatchBackSwipeZone {
                     if !watchPath.wrappedValue.isEmpty { watchPath.wrappedValue.removeLast() }
                 }
@@ -324,22 +384,32 @@ private struct RemoteTabs: View {
         #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
         .onPreferenceChange(RemotePaneControlsKey.self) { showsPaneControls = $0 }
-        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar && remoteIsActive, showsVolume: !showsPaneControls,
-                                  openKeyboard: openKeyboardShortcut,
-                                  openApps: {
-                                      if isBook { showsBookApps = true }
-                                      else { model.showingApps = true }
-                                  }))
+        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar && remoteIsActive, showsVolume: !showsPaneControls))
         #endif
+    }
+
+    private func finishToolSheet() {
+        // Use the current layout after dismissal, even if the device rotated with a sheet open.
+        #if os(iOS)
+        let destination = nextTool
+        nextTool = nil
+        switch destination {
+        case .keyboard: toolActions.keyboard()
+        case .numbers: toolActions.numbers()
+        case .apps: toolActions.apps()
+        case nil: break
+        }
+        #endif
+        model.presentPendingRemoteShortcut()
     }
 
     private var remote: some View {
         #if os(iOS)
         RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive },
-                     selectedTab: $tab, showsBookApps: $showsBookApps,
+                     selectedTab: $tab, showsBookApps: $showsBookApps, usesCompanion: usesCompanion,
                      windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard.wrappedValue,
                      showsTabletopWatchShortcut: showsTabletopWatchShortcut,
-                     openKeyboardShortcut: openKeyboardShortcut,
+                     toolActions: toolActions,
                      hidesNativeKeyboard: $hidesNativeKeyboard)
         #else
         RemoteScreen(pageIsActive: { remoteIsActive })
@@ -347,27 +417,40 @@ private struct RemoteTabs: View {
     }
 
     #if os(iOS)
-    private func openKeyboardShortcut() {
-        if isTabletop {
-            model.selectRemoteMode(.keyboard)
+    private var toolActions: RemoteToolActions {
+        RemoteToolActions(keyboard: {
+            showsBookApps = false
+            tab = .remote
             hidesNativeKeyboard = false
-        } else {
-            model.showKeyboardShortcut()
-        }
+            model.selectRemoteMode(.keyboard)
+        }, numbers: {
+            showsBookApps = false
+            tab = .remote
+            model.selectRemoteMode(.keypad)
+        }, apps: {
+            model.closeRemoteTool()
+            if usesCompanion { showsBookApps = true }
+            else { model.showingApps = true }
+        }, watch: {
+            model.closeRemoteTool()
+            showsBookApps = false
+            tab = .watch
+        })
     }
 
     private var mobileTabs: some View {
-        ZStack {
+        let coveredBySheet = model.showingApps || model.showingKeyboard
+        return ZStack {
             // RemoteScreen owns the two panes in Book and stays mounted across postures.
             remote
                 .opacity(remoteIsActive ? 1 : 0)
                 .allowsHitTesting(remoteIsActive)
-                .accessibilityHidden(!remoteIsActive)
-            if !isBook && !locksRemotePage {
-                WatchScreen(isActive: tab == .watch)
+                .accessibilityHidden(!remoteIsActive || coveredBySheet)
+            if !usesCompanion {
+                WatchScreen(isActive: tab == .watch, openApps: toolActions.apps)
                     .opacity(tab == .watch ? 1 : 0)
                     .allowsHitTesting(tab == .watch)
-                    .accessibilityHidden(tab != .watch)
+                    .accessibilityHidden(tab != .watch || coveredBySheet)
             }
         }
         .clipped()
@@ -404,8 +487,6 @@ private struct DuoRemoteToolbar: ViewModifier {
     @Environment(AppModel.self) private var model
     let isVisible: Bool
     let showsVolume: Bool
-    let openKeyboard: () -> Void
-    let openApps: () -> Void
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -437,18 +518,6 @@ private struct DuoRemoteToolbar: ViewModifier {
         }
         .axisBehavior(.verticalPreferred)
         .visibilityPriority(.high)
-
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("Keyboard", systemImage: "keyboard", action: openKeyboard)
-                .accessibilityIdentifier("remoteKeyboardShortcut")
-        }
-
-        if model.current != nil {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("TV Apps", systemImage: "square.grid.2x2.fill", action: openApps)
-            }
-            .visibilityPriority(.low)
-        }
 
         ToolbarItem(placement: .topBarTrailing) {
             Button("Settings", systemImage: "gearshape.fill") { model.showingSettings = true }

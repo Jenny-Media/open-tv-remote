@@ -35,6 +35,18 @@ struct RemoteWindowLayoutTests {
         #expect(!layout.hasWideFlatSurface)
     }
 
+    @Test func sideBySideRemoteRequiresTwoUsableColumnsOnOneFlatDisplay() {
+        func fits(_ width: CGFloat, _ height: CGFloat, division: CGRect? = nil) -> Bool {
+            RemoteWindowLayout(size: CGSize(width: width, height: height), division: division).fitsSideBySideRemote
+        }
+        #expect(fits(560, 270))
+        #expect(fits(1194, 834))
+        #expect(!fits(834, 1194))
+        #expect(!fits(559, 390))
+        #expect(!fits(700, 269))
+        #expect(!fits(920, 500, division: CGRect(x: 800, y: 0, width: 40, height: 500)))
+    }
+
     @Test func tabletPanelsRequireRoomForBothControlGroups() {
         let wide = RemoteWindowLayout(size: CGSize(width: 760, height: 640), division: nil)
         let narrow = RemoteWindowLayout(size: CGSize(width: 759, height: 640), division: nil)

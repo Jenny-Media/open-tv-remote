@@ -8,27 +8,61 @@ struct RemoteNavigationPress: Equatable {
 struct RemoteNavigationRow: View {
     static let baseHeight: CGFloat = 54
     @Environment(\.remoteControlScale) private var controlScale
+    #if os(iOS)
+    @Environment(\.remoteTools) private var tools
+    #endif
     @Binding var selection: RemoteControlMode
     var modes: [RemoteControlMode]
     let enabled: Bool
     let back: () -> Void
     let home: () -> Void
+    var showsSelection = true
+    var compact = false
+    private var height: CGFloat { (compact ? 44 : Self.baseHeight) * controlScale }
 
     var body: some View {
-        HStack(spacing: 8) {
-            navigationButton("Back", symbol: "arrow.uturn.backward", action: back)
-            RemoteModePicker(selection: $selection, modes: modes)
-            navigationButton("Home", symbol: "house.fill", action: home)
+        #if os(iOS)
+        let styles = modes.filter { !$0.isTool }
+        GeometryReader { bounds in
+            // Three 44-point actions, three 44-point modes, gaps and insets fit a 280-point pane.
+            let actionCount: CGFloat = tools == nil ? 2 : 3
+            let regularWidth = actionCount * (48 * controlScale + 8) + CGFloat(styles.count) * 44 + 10
+            let narrow = bounds.size.width < regularWidth
+            row(styles: styles, narrow: narrow)
         }
-        .frame(height: Self.baseHeight * controlScale)
+        .frame(height: height)
+        #else
+        row(styles: modes, narrow: false)
+            .frame(height: height)
+        #endif
     }
 
-    private func navigationButton(_ title: LocalizedStringResource, symbol: String, action: @escaping () -> Void) -> some View {
+    private func row(styles: [RemoteControlMode], narrow: Bool) -> some View {
+        let actionWidth: CGFloat = narrow ? 44 : 48 * controlScale
+        return HStack(spacing: narrow ? 4 : 8) {
+            #if os(iOS)
+            navigationButton("Back", symbol: "arrow.uturn.backward", width: actionWidth, action: back)
+                .accessibilityIdentifier("remoteNavigationBack")
+            RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
+                             horizontalInset: narrow ? 2 : 5)
+            if let tools {
+                RemoteToolsMenu(actions: tools).frame(width: actionWidth, height: height)
+            }
+            #else
+            navigationButton("Back", symbol: "arrow.uturn.backward", width: actionWidth, action: back)
+            RemoteModePicker(selection: $selection, modes: styles)
+            #endif
+            navigationButton("Home", symbol: "house.fill", width: actionWidth, action: home)
+        }
+    }
+
+    private func navigationButton(_ title: LocalizedStringResource, symbol: String, width: CGFloat,
+                                  action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 19 * controlScale, weight: .semibold))
                 .foregroundStyle(Theme.label)
-                .frame(width: 48 * controlScale, height: Self.baseHeight * controlScale)
+                .frame(width: width, height: height)
                 .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
         }
         .buttonStyle(.plain)
@@ -37,41 +71,73 @@ struct RemoteNavigationRow: View {
     }
 }
 
+private extension RemoteControlMode {
+    var styleTitle: String {
+        #if os(iOS)
+        switch self {
+        case .standard: return String(localized: "D-pad")
+        case .eyesFree: return String(localized: "Joystick")
+        default: break
+        }
+        #endif
+        return title
+    }
+}
+
 private struct RemoteModePicker: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.remoteControlScale) private var controlScale
     @Binding var selection: RemoteControlMode
     let modes: [RemoteControlMode]
+    var showsSelection = true
+    var horizontalInset: CGFloat = 5
 
     var body: some View {
         GeometryReader { geo in
-            if !dynamicTypeSize.isAccessibilitySize && geo.size.width >= CGFloat(modes.count) * 44 + 10 {
+            let available = geo.size.width - 2 * horizontalInset
+            if !dynamicTypeSize.isAccessibilitySize && available >= CGFloat(modes.count) * 44 {
+                // A capsule narrows at the label baseline. Switch the whole row together.
+                let showsLabels = geo.size.height >= RemoteNavigationRow.baseHeight * controlScale &&
+                    available >= CGFloat(modes.count) * 76 * controlScale
                 HStack(spacing: 0) {
                     ForEach(modes) { mode in
+                        let selected = showsSelection && selection == mode
                         Button {
                             select(mode)
                         } label: {
-                            Image(systemName: mode.symbol)
-                                .font(.system(size: 17 * controlScale, weight: .semibold))
-                                .foregroundStyle(selection == mode ? Color.black : Theme.secondary)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(Capsule().fill(selection == mode ? Theme.accent : .clear))
-                                .contentShape(Capsule())
+                            VStack(spacing: 2) {
+                                Image(systemName: mode.symbol)
+                                    .font(.system(size: 17 * controlScale, weight: .semibold))
+                                #if os(iOS)
+                                if showsLabels {
+                                    Text(mode.styleTitle)
+                                        .font(.system(size: 12 * controlScale, weight: .semibold))
+                                        .minimumScaleFactor(0.78).lineLimit(1)
+                                        .padding(.horizontal, 10 * controlScale)
+                                }
+                                #endif
+                            }
+                            .foregroundStyle(selected ? Color.black : Theme.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Capsule().fill(selected ? Theme.accent : .clear))
+                            .padding(.vertical, 5)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(mode.title)
+                        .accessibilityLabel(mode.styleTitle)
                         .accessibilityIdentifier("remoteMode-" + mode.rawValue)
-                        .accessibilityAddTraits(selection == mode ? .isSelected : [])
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(5)
+                .padding(.horizontal, horizontalInset)
             } else {
                 Menu {
                     Picker("Control mode", selection: Binding(get: { selection }, set: select)) {
-                        ForEach(modes) { mode in Label(mode.title, systemImage: mode.symbol).tag(mode) }
+                        ForEach(modes) { mode in Label(mode.styleTitle, systemImage: mode.symbol).tag(mode) }
                     }
                 } label: {
-                    Label(selection.title, systemImage: selection.symbol)
+                    Label(showsSelection ? selection.styleTitle : String(localized: "Control mode"),
+                          systemImage: showsSelection ? selection.symbol : "switch.2")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,7 +146,7 @@ private struct RemoteModePicker: View {
                 .menuIndicator(.visible)
                 .buttonStyle(.plain)
                 .padding(.horizontal, 8)
-                .accessibilityLabel("Control mode, \(selection.title)")
+                .accessibilityLabel(showsSelection ? Text("Control mode, \(selection.styleTitle)") : Text("Control mode"))
                 .accessibilityIdentifier("remoteModePicker")
             }
         }
@@ -89,17 +155,18 @@ private struct RemoteModePicker: View {
     }
 
     private func select(_ mode: RemoteControlMode) {
+        #if os(macOS)
         guard selection != mode else { return }
+        #endif
         selection = mode
         Haptics.selection()
     }
 }
 
-/// A separate Back action only when it can leave a usable touch surface.
+/// Reserve the bottom edge first, even when the trackpad is narrow or sits below a hinge.
 struct TrackpadWithBackBar<Surface: View>: View {
     @Environment(\.remoteControlScale) private var controlScale
     @ScaledMetric(relativeTo: .title2) private var baseLabelSize: CGFloat = 22
-    var reservedWidth: CGFloat = 0
     let enabled: Bool
     let identifier: String
     let back: () -> Void
@@ -107,17 +174,17 @@ struct TrackpadWithBackBar<Surface: View>: View {
 
     var body: some View {
         GeometryReader { viewport in
-            let labelSize = baseLabelSize * controlScale
-            let barHeight = max(56, baseLabelSize + 34) * controlScale
-            let spacing: CGFloat = 12
-            VStack(spacing: spacing) {
+            let height = viewport.size.height
+            let gap: CGFloat = height < 200 ? 6 : 12
+            let preferred = max(80, (baseLabelSize + 34) * controlScale)
+            let barHeight = max(44, min(preferred, height * 0.25))
+            VStack(spacing: gap) {
                 surface()
-                if viewport.size.width - reservedWidth >= 320 && viewport.size.height >= 260 + spacing + barHeight {
-                    TrackpadBackButton(height: barHeight, labelSize: labelSize, enabled: enabled,
-                                       identifier: identifier, back: back)
-                }
+                    .frame(height: max(0, height - barHeight - gap))
+                TrackpadBackButton(height: barHeight, labelSize: min(baseLabelSize * controlScale, barHeight * 0.5),
+                                   enabled: enabled, identifier: identifier, back: back)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
 }
@@ -134,8 +201,11 @@ struct TrackpadBackButton: View {
             Label("Back", systemImage: "arrow.uturn.backward")
                 .font(.system(size: labelSize, weight: .semibold, design: .rounded))
                 .frame(maxWidth: .infinity)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
                 .frame(height: height)
                 .background(RoundedRectangle(cornerRadius: 24).fill(Theme.keyTop))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)

@@ -274,11 +274,14 @@ struct KeyboardClearButton: View {
 // MARK: - Keypad
 
 struct KeypadView: View {
+    private static let rowSpacing: CGFloat = 10
+    static let minimumHeight: CGFloat = 4 * 44 + 3 * rowSpacing
+
     @Environment(AppModel.self) private var model
 
     var body: some View {
         // Rows stretch to fill whatever height the pad gets.
-        Grid(horizontalSpacing: 12, verticalSpacing: 10) {
+        Grid(horizontalSpacing: 12, verticalSpacing: Self.rowSpacing) {
             ForEach(0..<3) { row in
                 GridRow {
                     ForEach(1...3, id: \.self) { col in digit(row * 3 + col) }
