@@ -1,4 +1,64 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+
+private extension EnvironmentValues {
+    @Entry var remoteBarCaptions: RemoteBarCaptions? = nil
+}
+
+private struct RemoteBarCaptions {
+    let scale: CGFloat
+    private var inset: CGFloat { 10 * scale }
+    private let minimumScale: CGFloat = 0.78
+    private var size: CGFloat { 12 * scale }
+
+    func fits(_ title: String, in width: CGFloat) -> Bool {
+        let font = UIFont.systemFont(ofSize: size * minimumScale, weight: .semibold)
+        return ceil((title as NSString).size(withAttributes: [.font: font]).width) <= width - 2 * inset
+    }
+
+    func label(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: size, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(minimumScale)
+            .padding(.horizontal, inset)
+            .frame(height: 15 * scale)
+    }
+}
+#endif
+
+struct RemoteBarLabel: View {
+    @Environment(\.remoteControlScale) private var scale
+    #if os(iOS)
+    @Environment(\.remoteBarCaptions) private var captions
+    #endif
+    let symbol: String
+    let title: String
+    var selected = false
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol)
+                .font(.system(size: 17 * scale, weight: .semibold))
+                .frame(height: 20 * scale)
+            #if os(iOS)
+            if let captions { captions.label(title) }
+            #endif
+        }
+        .foregroundStyle(selected ? Color.black : Theme.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Capsule().fill(selected ? Theme.accent : .clear))
+        .padding(.vertical, 5)
+    }
+}
+
+private extension View {
+    func remoteBarWell() -> some View {
+        background(Capsule().fill(Theme.well))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.05), lineWidth: 1))
+    }
+}
 
 struct RemoteNavigationPress: Equatable {
     let key: RemoteKey
@@ -10,6 +70,7 @@ struct RemoteNavigationRow: View {
     @Environment(\.remoteControlScale) private var controlScale
     #if os(iOS)
     @Environment(\.remoteTools) private var tools
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
     @Binding var selection: RemoteControlMode
     var modes: [RemoteControlMode]
@@ -24,37 +85,62 @@ struct RemoteNavigationRow: View {
         #if os(iOS)
         let styles = modes.filter { !$0.isTool }
         GeometryReader { bounds in
-            // Three 44-point actions, three 44-point modes, gaps and insets fit a 280-point pane.
-            let actionCount: CGFloat = tools == nil ? 2 : 3
-            let regularWidth = actionCount * (48 * controlScale + 8) + CGFloat(styles.count) * 44 + 10
-            let narrow = bounds.size.width < regularWidth
-            row(styles: styles, narrow: narrow)
+            let layout = RemoteShortcutLayout(width: bounds.size.width, scale: controlScale,
+                                              modeCount: styles.count, hasTools: tools != nil,
+                                              accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+            let captions = RemoteBarCaptions(scale: controlScale)
+            let labeled = !compact && !dynamicTypeSize.isAccessibilitySize &&
+                layout.showsCaptions(modeTitles: styles.map(\.styleTitle),
+                                     shortcutTitles: layout.shortcuts.map(\.title),
+                                     menuTitle: tools == nil ? nil : RemoteToolsMenu.title, fits: captions.fits)
+            row(styles: styles, layout: layout)
+                .environment(\.remoteBarCaptions, labeled ? captions : nil)
         }
         .frame(height: height)
         #else
-        row(styles: modes, narrow: false)
-            .frame(height: height)
+        HStack(spacing: 8) {
+            navigationButton("Back", symbol: "arrow.uturn.backward", width: 48 * controlScale, action: back)
+            RemoteModePicker(selection: $selection, modes: modes)
+                .remoteBarWell()
+            navigationButton("Home", symbol: "house.fill", width: 48 * controlScale, action: home)
+        }
+        .frame(height: height)
         #endif
     }
 
-    private func row(styles: [RemoteControlMode], narrow: Bool) -> some View {
-        let actionWidth: CGFloat = narrow ? 44 : 48 * controlScale
-        return HStack(spacing: narrow ? 4 : 8) {
-            #if os(iOS)
-            navigationButton("Back", symbol: "arrow.uturn.backward", width: actionWidth, action: back)
+    #if os(iOS)
+    private func row(styles: [RemoteControlMode], layout: RemoteShortcutLayout) -> some View {
+        HStack(spacing: layout.spacing) {
+            navigationButton("Back", symbol: "arrow.uturn.backward", width: layout.actionWidth, action: back)
                 .accessibilityIdentifier("remoteNavigationBack")
-            RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
-                             horizontalInset: narrow ? 2 : 5)
-            if let tools {
-                RemoteToolsMenu(actions: tools).frame(width: actionWidth, height: height)
+            HStack(spacing: 0) {
+                RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
+                                 horizontalInset: 0)
+                if let tools {
+                    shortcuts(layout, tools: tools)
+                    RemoteToolsMenu(actions: tools).frame(width: layout.itemWidth, height: height)
+                }
             }
-            #else
-            navigationButton("Back", symbol: "arrow.uturn.backward", width: actionWidth, action: back)
-            RemoteModePicker(selection: $selection, modes: styles)
-            #endif
-            navigationButton("Home", symbol: "house.fill", width: actionWidth, action: home)
+            .padding(.horizontal, layout.capsuleInset)
+            .remoteBarWell()
+            navigationButton("Home", symbol: "house.fill", width: layout.actionWidth, action: home)
         }
     }
+
+    private func shortcuts(_ layout: RemoteShortcutLayout, tools: RemoteToolActions) -> some View {
+        ForEach(layout.shortcuts, id: \.self) { shortcut in
+            if shortcut == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip {
+                RemoteToolShortcut(shortcut: shortcut, actions: tools)
+                    .frame(width: layout.itemWidth, height: height)
+            } else {
+                // Keep the other targets fixed when the open tool already provides this action.
+                Color.clear.frame(width: layout.itemWidth, height: height)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+    #endif
 
     private func navigationButton(_ title: LocalizedStringResource, symbol: String, width: CGFloat,
                                   action: @escaping () -> Void) -> some View {
@@ -86,7 +172,6 @@ private extension RemoteControlMode {
 
 private struct RemoteModePicker: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.remoteControlScale) private var controlScale
     @Binding var selection: RemoteControlMode
     let modes: [RemoteControlMode]
     var showsSelection = true
@@ -96,32 +181,14 @@ private struct RemoteModePicker: View {
         GeometryReader { geo in
             let available = geo.size.width - 2 * horizontalInset
             if !dynamicTypeSize.isAccessibilitySize && available >= CGFloat(modes.count) * 44 {
-                // A capsule narrows at the label baseline. Switch the whole row together.
-                let showsLabels = geo.size.height >= RemoteNavigationRow.baseHeight * controlScale &&
-                    available >= CGFloat(modes.count) * 76 * controlScale
                 HStack(spacing: 0) {
                     ForEach(modes) { mode in
                         let selected = showsSelection && selection == mode
                         Button {
                             select(mode)
                         } label: {
-                            VStack(spacing: 2) {
-                                Image(systemName: mode.symbol)
-                                    .font(.system(size: 17 * controlScale, weight: .semibold))
-                                #if os(iOS)
-                                if showsLabels {
-                                    Text(mode.styleTitle)
-                                        .font(.system(size: 12 * controlScale, weight: .semibold))
-                                        .minimumScaleFactor(0.78).lineLimit(1)
-                                        .padding(.horizontal, 10 * controlScale)
-                                }
-                                #endif
-                            }
-                            .foregroundStyle(selected ? Color.black : Theme.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Capsule().fill(selected ? Theme.accent : .clear))
-                            .padding(.vertical, 5)
-                            .contentShape(Capsule())
+                            RemoteBarLabel(symbol: mode.symbol, title: mode.styleTitle, selected: selected)
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(mode.styleTitle)
@@ -150,8 +217,6 @@ private struct RemoteModePicker: View {
                 .accessibilityIdentifier("remoteModePicker")
             }
         }
-        .background(Capsule().fill(Theme.well))
-        .overlay(Capsule().strokeBorder(.white.opacity(0.05), lineWidth: 1))
     }
 
     private func select(_ mode: RemoteControlMode) {

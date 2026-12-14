@@ -3885,42 +3885,42 @@
         }
       }
     },
-    "Full Width": {
+    "Hide Side Panel": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Volle Breite"
+            "value": "Seitenleiste ausblenden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ancho completo"
+            "value": "Ocultar panel lateral"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "全幅"
+            "value": "サイドパネルを非表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "전체 너비"
+            "value": "사이드 패널 숨기기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全宽"
+            "value": "隐藏侧边栏"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "全寬"
+            "value": "隱藏側邊欄"
           }
         }
       }
@@ -5323,6 +5323,46 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "選單"
+          }
+        }
+      }
+    },
+    "More": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mehr"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Más"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "더보기"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多"
           }
         }
       }
@@ -9288,42 +9328,42 @@
         }
       }
     },
-    "Side by Side": {
+    "Show Side Panel": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nebeneinander"
+            "value": "Seitenleiste einblenden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "En paralelo"
+            "value": "Mostrar panel lateral"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "左右に並べる"
+            "value": "サイドパネルを表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "나란히 보기"
+            "value": "사이드 패널 보기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "并排显示"
+            "value": "显示侧边栏"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "並排顯示"
+            "value": "顯示側邊欄"
           }
         }
       }
@@ -13809,42 +13849,42 @@
         }
       }
     },
-    "Open Quick tools to choose Keyboard, Number pad, TV Apps or Watch.": {
+    "Open More to choose Keyboard, Number pad, TV Apps or Watch.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Öffne den Schnellzugriff und wähle „Tastatur“, „Ziffernblock“, „TV-Apps“ oder „Ansehen“."
+            "value": "Öffne „Mehr“ und wähle „Tastatur“, „Ziffernblock“, „TV-Apps“ oder „Ansehen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abre Herramientas rápidas y elige Teclado, Teclado numérico, Apps del televisor o Ver."
+            "value": "Abre Más y elige Teclado, Teclado numérico, Apps del televisor o Ver."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「クイックツール」を開き、「キーボード」「テンキー」「テレビのアプリ」「視聴」から選びます。"
+            "value": "「その他」を開き、「キーボード」「テンキー」「テレビのアプリ」「視聴」から選びます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "빠른 도구를 열어 키보드, 숫자 키패드, TV 앱 또는 시청을 선택하세요."
+            "value": "더보기를 열어 키보드, 숫자 키패드, TV 앱 또는 시청을 선택하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开“快捷工具”，选择“键盘”、“数字键盘”、“电视 App”或“观看”。"
+            "value": "打开“更多”，选择“键盘”、“数字键盘”、“电视 App”或“观看”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "打開「快捷工具」，選擇「鍵盤」、「數字鍵盤」、「電視 App」或「觀看」。"
+            "value": "打開「更多」，選擇「鍵盤」、「數字鍵盤」、「電視 App」或「觀看」。"
           }
         }
       }

@@ -449,9 +449,13 @@ struct RemoteScreen: View {
         return RemoteWindowLayout(size: geometry.size, division: nil)
     }
 
+    private var showsToolStrip: Bool {
+        showsBookApps.wrappedValue || (selectedTab.wrappedValue == .remote && model.remoteControlMode.isTool)
+    }
+
     @ViewBuilder private var quickTools: some View {
-        let showingApps = showsBookApps.wrappedValue
-        if showingApps || (selectedTab.wrappedValue == .remote && model.remoteControlMode.isTool) {
+        if showsToolStrip {
+            let showingApps = showsBookApps.wrappedValue
             let actions = toolActions
             let finishTyping = {
                 if mode == .keyboard { setNativeKeyboardHidden(true) }
@@ -467,8 +471,12 @@ struct RemoteScreen: View {
         }
     }
 
+    private var showsCompanionTabs: Bool {
+        selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue
+    }
+
     @ViewBuilder private var companionTabs: some View {
-        if selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue {
+        if showsCompanionTabs {
             PageSwitcher(tab: selectedTab)
         }
     }
@@ -534,6 +542,9 @@ struct RemoteScreen: View {
     private func paneTools(fullWidth: Binding<Bool>?, offersControls: Bool, showsHeader: Bool) -> RemoteToolActions {
         var actions = toolActions
         actions.fullWidth = fullWidth
+        actions.sidePanelOnLeft = tabletRemoteOnRight
+        actions.hasWatchShortcut = showsCompanionTabs || showsTabletopWatchShortcut
+        actions.showsToolStrip = showsToolStrip
         actions.offersTVControls = offersControls
         actions.showPanelHeader = showsHeader
         actions.usesSystemToolbar = usesSystemToolbar
@@ -628,7 +639,12 @@ struct RemoteScreen: View {
                                 } else {
                                     TVControls(showsVolumeRocker: !usesSystemToolbar)
                                 }
-                                if !compact {
+                                if flat, let preference = landscapePreference {
+                                    // Keep the three TV rows in view on short landscape phones.
+                                    if !compact || viewport.size.height >= TVControls.gridHeight + 14 + 44 + 8 {
+                                        panelActions(fullWidth: preference)
+                                    }
+                                } else if !compact {
                                     swapSidesButton(remoteOnRight: flat ? $tabletRemoteOnRight : $bookRemoteOnRight,
                                                     identifier: flat ? "ipadSwapSides" : "bookSwapSides")
                                 }
@@ -814,6 +830,17 @@ struct RemoteScreen: View {
 
     private var tabletPadOnLeading: Bool {
         tabletRemoteOnRight != (layoutDirection == .leftToRight)
+    }
+
+    private func panelActions(fullWidth: Binding<Bool>) -> some View {
+        let swap = swapSidesButton(remoteOnRight: $tabletRemoteOnRight, identifier: "ipadSwapSides")
+        let hide = RemoteSidePanelButton(fullWidth: fullWidth, panelOnLeft: tabletRemoteOnRight, inline: true)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("remoteHideSidePanel")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { swap; hide }.fixedSize(horizontal: true, vertical: false)
+            VStack(spacing: 0) { hide; swap }
+        }
     }
 
     private func swapSidesButton(remoteOnRight: Binding<Bool>, identifier: String) -> some View {
@@ -1263,12 +1290,7 @@ struct RemoteScreen: View {
     private func standardMode(compactHeight: Bool, book: Bool, wide: Bool) -> some View {
         let usesCompactPad = compactHeight && mode != .keyboard
         return RemoteModeLayout {
-            HStack(spacing: 8) {
-                navRow
-                if book && model.current != nil && (selectedTab.wrappedValue == .watch || showsBookApps.wrappedValue) {
-                    TVControlsButton(prefersPopover: true)
-                }
-            }
+            navRow
         } controls: {
             if wide && mode == .dpad {
                 wideDirectionalControls
@@ -1513,7 +1535,6 @@ private struct RemotePaneControlsKey: PreferenceKey {
 private struct TVControlsButton: View {
     @Environment(\.remoteControlScale) private var controlScale
     @State private var showingControls = false
-    var prefersPopover = false
 
     var body: some View {
         KeyCap(shape: Circle(), accessibilityLabel: String(localized: "TV Controls")) {
@@ -1526,9 +1547,6 @@ private struct TVControlsButton: View {
         .popover(isPresented: $showingControls) {
             TVControlsPanel()
                 .frame(idealWidth: 340, idealHeight: 420)
-                #if os(iOS)
-                .presentationCompactAdaptation(prefersPopover ? .popover : .automatic)
-                #endif
         }
     }
 }
@@ -1577,6 +1595,7 @@ private struct TVControls: View {
     enum Content { case all, volume, volumeColumn }
 
     private static let gridSpacing: CGFloat = 10
+    static let gridHeight: CGFloat = 3 * 48 + 2 * gridSpacing
     private static let minimumKeyWidth: CGFloat = 44
     private static let volumeColumnSpacing: CGFloat = 8
     private static let volumeColumnKeyHeight: CGFloat = 44

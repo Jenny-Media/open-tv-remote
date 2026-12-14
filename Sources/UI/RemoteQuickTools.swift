@@ -47,6 +47,9 @@ struct RemoteToolActions {
     let apps: () -> Void
     let watch: () -> Void
     var fullWidth: Binding<Bool>?
+    var sidePanelOnLeft = false
+    var hasWatchShortcut = false
+    var showsToolStrip = false
     var offersTVControls = false
     var showPanelHeader = false
     var usesSystemToolbar = false
@@ -56,20 +59,94 @@ extension EnvironmentValues {
     @Entry var remoteTools: RemoteToolActions? = nil
 }
 
-struct RemoteToolsMenu: View {
+struct RemoteSidePanelButton: View {
+    @Binding var fullWidth: Bool
+    let panelOnLeft: Bool
+    var inline = false
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            fullWidth.toggle()
+        } label: {
+            if inline {
+                label
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Theme.secondary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            } else { label }
+        }
+    }
+
+    private var label: some View {
+        Label {
+            if fullWidth { Text("Show Side Panel") }
+            else { Text("Hide Side Panel") }
+        } icon: {
+            Image(systemName: panelOnLeft ? "sidebar.left" : "sidebar.right")
+        }
+    }
+}
+
+extension RemoteShortcutLayout.Shortcut {
+    var title: String {
+        switch self {
+        case .watch: String(localized: "Watch")
+        case .keyboard: String(localized: "Keyboard")
+        case .apps: String(localized: "TV Apps")
+        case .numbers: String(localized: "Number pad")
+        }
+    }
+}
+
+struct RemoteToolShortcut: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.remoteControlScale) private var scale
+    let shortcut: RemoteShortcutLayout.Shortcut
+    let actions: RemoteToolActions
+
+    var body: some View {
+        switch shortcut {
+        case .watch:
+            button(symbol: "play.rectangle.on.rectangle", action: actions.watch)
+        case .keyboard:
+            button(symbol: "keyboard", action: actions.keyboard)
+        case .apps:
+            button(symbol: "square.grid.2x2", action: actions.apps)
+                .disabled(model.current == nil)
+        case .numbers:
+            button(symbol: "123.rectangle", action: actions.numbers)
+        }
+    }
+
+    private func button(symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.selection()
+            action()
+        } label: {
+            RemoteBarLabel(symbol: symbol, title: shortcut.title)
+                .symbolVariant(.fill)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(shortcut.title)
+        .accessibilityIdentifier("remoteShortcut-" + shortcut.rawValue)
+    }
+}
+
+struct RemoteToolsMenu: View {
+    static var title: String { String(localized: "More") }
+    @Environment(AppModel.self) private var model
     let actions: RemoteToolActions
     @State private var showingControls = false
 
     var body: some View {
         Menu {
             if let fullWidth = actions.fullWidth {
+                RemoteSidePanelButton(fullWidth: fullWidth, panelOnLeft: actions.sidePanelOnLeft)
                 if fullWidth.wrappedValue {
-                    Button("Side by Side", systemImage: "rectangle.split.2x1") { fullWidth.wrappedValue = false }
                     Button("TV Controls", systemImage: "av.remote.fill") { showingControls = true }
-                } else {
-                    Button("Full Width", systemImage: "arrow.left.and.right") { fullWidth.wrappedValue = true }
                 }
                 Divider()
             } else if actions.offersTVControls {
@@ -85,18 +162,15 @@ struct RemoteToolsMenu: View {
             Button("Watch", systemImage: "play.rectangle.on.rectangle", action: actions.watch)
                 .keyboardShortcut("2", modifiers: .command)
         } label: {
-            Image(systemName: "square.grid.2x2.fill")
-                .font(.system(size: 19 * scale, weight: .semibold))
-                .foregroundStyle(Theme.label)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
+            RemoteBarLabel(symbol: "ellipsis", title: Self.title)
                 .contentShape(Rectangle())
         }
         // Keep the same top-to-bottom order even when the menu opens by the hinge.
         .menuOrder(.fixed)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
-        .accessibilityLabel("Quick tools")
+        .accessibilityLabel(Self.title)
+        .accessibilityInputLabels([Text(Self.title), Text("Quick tools")])
         .accessibilityIdentifier("remoteToolsMenu")
         .popover(isPresented: $showingControls) {
             TVControlsPanel(showsHeader: actions.showPanelHeader, usesSystemToolbar: actions.usesSystemToolbar)

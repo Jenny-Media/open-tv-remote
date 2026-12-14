@@ -35,11 +35,23 @@ final class JoystickUITests: XCTestCase {
 
     private var navigationBack: XCUIElement { app.buttons["remoteNavigationBack"] }
     private var toolsMenu: XCUIElement { app.buttons["remoteToolsMenu"] }
+    // The same actions can also be visible behind the menu on a wide remote.
+    private var menuItems: XCUIElementQuery { app.collectionViews.buttons }
+    private var styleButtons: [XCUIElement] {
+        ["standard", "eyesFree", "cursor"].map { app.buttons["remoteMode-" + $0] }
+    }
+    private var modeControls: [XCUIElement] {
+        let picker = app.buttons["remoteModePicker"]
+        return picker.exists ? [picker] : styleButtons
+    }
+    private var shortcuts: [XCUIElement] {
+        ["watch", "keyboard", "apps", "numbers"].map { app.buttons["remoteShortcut-" + $0] }
+    }
 
     private func openTool(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(toolsMenu.wait(for: \.isHittable, toEqual: true, timeout: 5), file: file, line: line)
         toolsMenu.tap()
-        let item = app.buttons[name]
+        let item = menuItems[name]
         XCTAssertTrue(item.waitForExistence(timeout: 5), name, file: file, line: line)
         item.tap()
     }
@@ -47,7 +59,7 @@ final class JoystickUITests: XCTestCase {
     private func assertRemoteMenu(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(toolsMenu.isHittable, file: file, line: line)
         XCTAssertGreaterThanOrEqual(toolsMenu.frame.height, 43.9, file: file, line: line)
-        for id in ["remoteKeyboardShortcut", "remoteMode-keypad", "TV Apps", "Watch", "Remote"] {
+        for id in ["remoteKeyboardShortcut", "remoteMode-keypad", "Remote"] {
             XCTAssertFalse(app.buttons[id].exists, id, file: file, line: line)
         }
     }
@@ -206,6 +218,195 @@ final class JoystickUITests: XCTestCase {
         checkFullWidth(orientation: .portrait, verticalToolbar: true)
     }
 
+    private func assertEvenBarSpacing(_ frames: [CGRect], file: StaticString = #filePath, line: UInt = #line) {
+        // Compare actual touch targets, allowing for rounding at the display's pixel boundaries.
+        guard let first = frames.first, let last = frames.last, frames.count > 1 else {
+            return XCTFail("Expected at least two buttons in the capsule", file: file, line: line)
+        }
+        let step = (last.midX - first.midX) / CGFloat(frames.count - 1)
+        for (index, frame) in frames.enumerated() {
+            XCTAssertEqual(frame.midX, first.midX + CGFloat(index) * step, accuracy: 0.5, file: file, line: line)
+            XCTAssertEqual(frame.width, abs(step), accuracy: 0.5, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.width, 43.9, file: file, line: line)
+        }
+    }
+
+    /// Check the rendered row, including windows narrower than the device's landscape display.
+    private func checkAdaptiveShortcuts(file: StaticString = #filePath, line: UInt = #line) -> [XCUIElement] {
+        XCTAssertEqual(toolsMenu.label, "More", file: file, line: line)
+        let buttons = shortcuts
+        let visible = buttons.filter(\.exists)
+        XCTAssertEqual(visible.map(\.identifier), buttons.prefix(visible.count).map(\.identifier), file: file, line: line)
+        for button in visible {
+            XCTAssertTrue(button.isHittable, file: file, line: line)
+        }
+        let back = navigationBack.frame
+        let width = back.union(app.buttons["Home"].frame).width
+        // The 48-point Back button scales with the bar. Allow for pixel rounding at a breakpoint.
+        let scale = max(1, back.width / 48)
+        let minimum = RemoteShortcutLayout(width: width, scale: scale + 0.5 / 48).shortcuts.count
+        let maximum = RemoteShortcutLayout(width: width, scale: max(1, scale - 0.5 / 48)).shortcuts.count
+        XCTAssertTrue((minimum...maximum).contains(visible.count),
+                      "Expected \(minimum)...\(maximum) shortcuts across \(width) points, got \(visible.count)",
+                      file: file, line: line)
+        if !app.buttons["remoteModePicker"].exists {
+            assertEvenBarSpacing((styleButtons + visible + [toolsMenu]).map(\.frame), file: file, line: line)
+        }
+        return visible
+    }
+
+    func testIPadModeTargetsStayFixedWhileToolsAreOpen() throws {
+        try requireIPad()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, logInput: false, sideBySide: true, additionalArguments: [
+            "-demoLGCursor", "YES", "-padMode", "standard", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue
+        ])
+        XCTAssertTrue(toolsMenu.waitForExistence(timeout: 5))
+        let portrait = app.windows.firstMatch.frame
+        try XCTSkipUnless(portrait.height > portrait.width, "Requires a portrait window before rotation.")
+        let promoted = checkAdaptiveShortcuts()
+        let toolButtons = promoted.dropFirst() // Watch stays available while the tool strip is open.
+        let originalFrames = promoted.map(\.frame)
+        let fixedButtons = modeControls + [toolsMenu]
+        let positions = fixedButtons.map(\.frame)
+        openTool("Number pad")
+        let done = app.buttons["closeRemoteTool"]
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        for button in toolButtons { XCTAssertFalse(button.exists) }
+        XCTAssertEqual(fixedButtons.map(\.frame), positions)
+        done.tap()
+        XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
+        XCTAssertEqual(promoted.map(\.frame), originalFrames)
+        XCTAssertEqual(fixedButtons.map(\.frame), positions)
+
+        device.orientation = .landscapeLeft
+        let landscape = app.windows.firstMatch.frame
+        try XCTSkipUnless(RemoteWindowLayout(size: landscape.size, division: nil).fitsSideBySideRemote,
+                          "Requires a window that can show the companion panel after rotation.")
+        XCTAssertTrue(app.buttons["ipadSwapSides"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        selectMode("cursor", title: "Cursor")
+        XCTAssertTrue(app.buttons["lgCursorBack"].waitForExistence(timeout: 5))
+        // A narrow split pane can replace the three portrait buttons with a single picker.
+        let splitButtons = modeControls + [toolsMenu]
+        let splitPositions = splitButtons.map(\.frame)
+        let splitShortcuts = checkAdaptiveShortcuts()
+        let watch = splitShortcuts.first
+        let watchFrame = watch?.frame
+        openTool("Watch")
+        XCTAssertTrue(app.buttons["Remote"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if let watch { XCTAssertFalse(watch.exists) }
+        XCTAssertEqual(splitButtons.map(\.frame), splitPositions)
+        app.buttons["Remote"].tap()
+        XCTAssertTrue(app.buttons["ipadSwapSides"].waitForExistence(timeout: 5))
+        if let watch { XCTAssertEqual(watch.frame, watchFrame) }
+        XCTAssertEqual(splitButtons.map(\.frame), splitPositions)
+    }
+
+    func testAdaptiveBarLandscape() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        let posture = ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"]
+        // The unfolded inner display is landscape when the device is upright.
+        device.orientation = posture == "book" || posture?.hasPrefix("flat-") == true ? .portrait : .landscapeLeft
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-demoLGCursor", "YES", "-padMode", "standard", "-demoLayoutProfile", UUID().uuidString,
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue
+        ])
+        XCTAssertTrue(toolsMenu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let tabletop = app.buttons["tabletopTVSelection"].exists
+        let book = app.buttons["bookSwapSides"].exists
+        if posture == "tabletop" { XCTAssertTrue(tabletop) }
+        if posture == "book" { XCTAssertTrue(book) }
+        let visible = checkAdaptiveShortcuts()
+        let positions = visible.map(\.frame)
+        let modePositions = tabletop ? styleButtons.map(\.frame) : []
+        let done = app.buttons["closeRemoteTool"]
+        for (index, button) in visible.enumerated() {
+            XCTAssertTrue(button.isHittable)
+            button.tap()
+            if index == 0 {
+                let remote = app.buttons["Remote"]
+                XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                XCTAssertFalse(button.exists)
+                XCTAssertFalse(app.buttons["remoteHideSidePanel"].exists)
+                if tabletop { XCTAssertEqual(styleButtons.map(\.frame), modePositions) }
+                remote.tap()
+            } else {
+                let selected = ["", "remoteKeyboardShortcut", "TV Apps", "remoteMode-keypad"][index]
+                XCTAssertTrue(app.buttons[selected].wait(for: \.isSelected, toEqual: true, timeout: 5), selected)
+                XCTAssertFalse(button.exists)
+                XCTAssertFalse(app.buttons["remoteHideSidePanel"].exists)
+                if selected == "remoteKeyboardShortcut" {
+                    // The strip can become selected before the system keyboard finishes opening.
+                    XCTAssertTrue(app.keyboards.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                }
+                done.tap()
+            }
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(positions, visible.map(\.frame))
+        }
+
+        let window = app.windows.firstMatch.frame
+        let fitsPanel = RemoteWindowLayout(size: window.size, division: nil).fitsSideBySideRemote
+        if tabletop || book || !fitsPanel {
+            toolsMenu.tap()
+            assertAdaptiveMenu()
+            XCTAssertFalse(menuItems["Show Side Panel"].exists)
+            XCTAssertFalse(menuItems["Hide Side Panel"].exists)
+            return
+        }
+        openTool("Show Side Panel")
+        let hide = app.buttons["remoteHideSidePanel"]
+        let swap = app.buttons["ipadSwapSides"]
+        if window.height >= 480 || hide.exists {
+            XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(swap.isHittable)
+            let firstSide = hide.frame.midX < window.midX
+            captureKeyboard("adaptive-panel")
+            swap.tap()
+            XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertNotEqual(hide.frame.midX < window.midX, firstSide)
+            captureKeyboard("adaptive-swapped")
+            hide.tap()
+            XCTAssertTrue(hide.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(visible.map(\.frame), positions)
+            openTool("Show Side Panel")
+            XCTAssertEqual(hide.frame.midX < window.midX, !firstSide)
+            swap.tap()
+        }
+        openTool("Hide Side Panel")
+        XCTAssertTrue(toolsMenu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(visible.map(\.frame), positions)
+    }
+
+    private func assertAdaptiveMenu() {
+        XCTAssertTrue(menuItems["Watch"].waitForExistence(timeout: 5))
+        for title in ["Keyboard", "TV Apps", "Number pad"] {
+            XCTAssertTrue(menuItems[title].exists, title)
+        }
+    }
+
+    func testAdaptiveBarUsesMenuAtAccessibilitySize() {
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-demoLGCursor", "YES", "-padMode", "standard", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        ])
+        XCTAssertTrue(toolsMenu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["remoteModePicker"].isHittable)
+        XCTAssertEqual(toolsMenu.label, "More")
+        XCTAssertTrue(shortcuts.filter(\.exists).isEmpty)
+        toolsMenu.tap()
+        assertAdaptiveMenu()
+        XCTAssertFalse(menuItems["Show Side Panel"].exists)
+        XCTAssertFalse(menuItems["Hide Side Panel"].exists)
+    }
+
     private func checkFullWidth(orientation: UIDeviceOrientation, verticalToolbar: Bool) {
         let device = XCUIDevice.shared
         let original = device.orientation
@@ -240,7 +441,7 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(ok.midX, navigationBack.frame.union(app.buttons["Home"].frame).midX, accuracy: 2)
         XCTAssertEqual(ok.width, ok.height, accuracy: 2)
         captureKeyboard("wide-dpad")
-        openTool("Side by Side")
+        openTool("Show Side Panel")
         assertLayout(full: false)
 
         selectMode("eyesFree", title: "Joystick")
@@ -256,7 +457,7 @@ final class JoystickUITests: XCTestCase {
 
         toolsMenu.tap()
         XCTAssertTrue(app.buttons["TV Controls"].wait(for: \.isHittable, toEqual: true, timeout: 4))
-        XCTAssertTrue(app.buttons["Side by Side"].isHittable)
+        XCTAssertTrue(menuItems["Show Side Panel"].isHittable)
         captureKeyboard("wide-menu")
         app.buttons["TV Controls"].tap()
         XCTAssertTrue(app.popovers.buttons["Volume up"].wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -271,18 +472,18 @@ final class JoystickUITests: XCTestCase {
         XCTAssertLessThan(app.buttons["lgCursorBack"].frame.width, app.windows.firstMatch.frame.width / 2)
         done.tap()
         assertLayout(full: true)
-        openTool("Side by Side")
+        openTool("Show Side Panel")
         assertLayout(full: false)
 
         // D-pad and Cursor opted into Side by Side. Joystick still uses the default.
         app.terminate()
         launch(openMode: false, logInput: false, additionalArguments: arguments)
         assertLayout(full: false)
-        openTool("Full Width")
+        openTool("Hide Side Panel")
         assertLayout(full: true)
         selectMode("eyesFree", title: "Joystick")
         assertLayout(full: true)
-        openTool("Side by Side")
+        openTool("Show Side Panel")
         assertLayout(full: false)
         selectMode("cursor", title: "Cursor")
         assertLayout(full: false)
@@ -335,10 +536,10 @@ final class JoystickUITests: XCTestCase {
         // Wait for the portrait header before tapping the menu at its new position.
         XCTAssertTrue(app.buttons["Settings"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         toolsMenu.tap()
-        XCTAssertTrue(app.buttons["Watch"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Side by Side"].exists)
-        XCTAssertFalse(app.buttons["Full Width"].exists)
-        app.buttons["Watch"].tap()
+        XCTAssertTrue(menuItems["Watch"].waitForExistence(timeout: 5))
+        XCTAssertFalse(menuItems["Show Side Panel"].exists)
+        XCTAssertFalse(menuItems["Hide Side Panel"].exists)
+        menuItems["Watch"].tap()
         app.buttons["Remote"].tap()
         device.orientation = .landscapeRight
         assertRestored()
@@ -380,12 +581,21 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(ready, name)
         }
 
-        let styles = ["standard", "eyesFree", "cursor"].map { app.buttons["remoteMode-" + $0] }
-        let controls = [navigationBack] + styles + [toolsMenu, app.buttons["Home"]]
+        XCTAssertTrue(toolsMenu.waitForExistence(timeout: 5))
+        let styles = modeControls
+        let visible = shortcuts.filter(\.exists)
+        if orientation == .portrait && UIDevice.current.userInterfaceIdiom == .phone
+            && app.windows.firstMatch.frame.width < 490 {
+            XCTAssertTrue(visible.isEmpty)
+        }
+        let controls = [navigationBack] + styles + visible + [toolsMenu, app.buttons["Home"]]
         var positions: [CGRect] = []
         func checkRow(selected: Int, file: StaticString = #filePath, line: UInt = #line) {
             assertRemoteMenu(file: file, line: line)
             let frames = controls.map { $0.frame }
+            if styles.count > 1 {
+                assertEvenBarSpacing(Array(frames.dropFirst().dropLast()), file: file, line: line)
+            }
             if positions.isEmpty { positions = frames }
             for (index, frame) in frames.enumerated() {
                 let control = controls[index]
@@ -398,7 +608,12 @@ final class JoystickUITests: XCTestCase {
                 }
                 XCTAssertEqual(frame, positions[index], file: file, line: line)
             }
-            XCTAssertTrue(styles[selected].isSelected, file: file, line: line)
+            if styles.count == 1 {
+                let title = ["D-pad", "Joystick", "Cursor"][selected]
+                XCTAssertEqual(styles[0].label, "Control mode, \(title)", file: file, line: line)
+            } else {
+                XCTAssertTrue(styles[selected].isSelected, file: file, line: line)
+            }
         }
 
         capture("dpad", showing: app.buttons["OK"])
@@ -424,18 +639,18 @@ final class JoystickUITests: XCTestCase {
 
         let flatLandscape = hasCompanion && !tabletop && !app.buttons["bookSwapSides"].exists
         toolsMenu.tap()
-        capture("menu", showing: app.buttons["Watch"])
-        XCTAssertEqual(app.buttons["Full Width"].exists, flatLandscape)
-        XCTAssertFalse(app.buttons["Side by Side"].exists)
+        capture("menu", showing: menuItems["Watch"])
+        XCTAssertEqual(menuItems["Hide Side Panel"].exists, flatLandscape)
+        XCTAssertFalse(menuItems["Show Side Panel"].exists)
         var previousY = -CGFloat.infinity
         for item in ["Keyboard", "Number pad", "TV Apps", "Watch"] {
-            let entry = app.buttons[item]
+            let entry = menuItems[item]
             XCTAssertTrue(entry.isHittable, item)
             XCTAssertGreaterThan(entry.frame.midY, previousY, item)
             previousY = entry.frame.midY
         }
         if navigationOnly { return }
-        app.buttons["Watch"].tap()
+        menuItems["Watch"].tap()
         capture("watch", showing: app.buttons["All apps"])
         if hasCompanion {
             assertGestureBack("lgCursorBack", below: cursor)
@@ -905,6 +1120,42 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(app.buttons["Volume up"].frame, volumePosition)
         XCTAssertEqual(stick.frame.midX < tv.frame.midX, !remoteStartedOnLeft)
         XCTAssertEqual(log.label, "0:None")
+    }
+
+    func testBookDPadRowStaysFixedWhileBrowsing() throws {
+        try requireDuoPosture("book")
+        // Without Cursor, the narrower side has just enough room for English captions.
+        for right in [true, false] {
+            launch(openMode: false, logInput: false, additionalArguments: [
+                "-padMode", "standard", "-demoLGCursor", "NO", "-duo.bookRemoteOnRight", right ? "YES" : "NO",
+                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+            ])
+            let swap = app.buttons["bookSwapSides"]
+            XCTAssertTrue(swap.waitForExistence(timeout: 5))
+            XCTAssertEqual(navigationBack.frame.midX > swap.frame.midX, right)
+            let row = [navigationBack] + modeControls.filter(\.exists) + [toolsMenu, app.buttons["Home"]]
+            let positions = row.map(\.frame)
+            let side = right ? "right" : "left"
+            captureKeyboard("book-\(side)-remote")
+
+            for browser in ["Watch", "TV Apps"] {
+                openTool(browser)
+                let close = app.buttons[browser == "Watch" ? "Remote" : "closeRemoteTool"]
+                XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                XCTAssertEqual(row.map(\.frame), positions, browser)
+                XCTAssertFalse(app.buttons["TV Controls"].exists)
+                captureKeyboard("book-\(side)-\(browser)")
+
+                openTool("TV Controls")
+                XCTAssertTrue(app.popovers.buttons["Mute"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+                app.buttons["Close TV Controls"].tap()
+                XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                close.tap()
+                XCTAssertTrue(swap.waitForExistence(timeout: 5))
+                XCTAssertEqual(row.map(\.frame), positions, browser)
+            }
+            app.terminate()
+        }
     }
 
     func testBookWatchAndAppsStayOppositeActiveRemote() throws {
@@ -2488,7 +2739,7 @@ final class JoystickUITests: XCTestCase {
 
     private func assertTabletopNavigationUnchanged(from original: CGRect, file: StaticString = #filePath, line: UInt = #line) {
         let home = app.buttons["Home"]
-        XCTAssertTrue(toolsMenu.isHittable, "Quick tools is reachable", file: file, line: line)
+        XCTAssertTrue(toolsMenu.isHittable, "More is reachable", file: file, line: line)
         XCTAssertTrue(home.isHittable, "Navigation Home is reachable", file: file, line: line)
         let current = navigationBack.frame.union(home.frame)
         XCTAssertEqual(current.minX, original.minX, accuracy: 1, file: file, line: line)

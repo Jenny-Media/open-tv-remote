@@ -1,5 +1,49 @@
 import Foundation
 
+/// Budget for all three navigation styles even on TVs without Cursor.
+/// Shortcuts appear in a fixed order as the remote pane grows.
+struct RemoteShortcutLayout {
+    enum Shortcut: String, CaseIterable {
+        case watch, keyboard, apps, numbers
+    }
+
+    let actionWidth: CGFloat
+    let spacing: CGFloat
+    let capsuleInset: CGFloat
+    let shortcuts: [Shortcut]
+    let itemWidth: CGFloat
+
+    init(width: CGFloat, scale: CGFloat, modeCount: Int = 3, hasTools: Bool = true,
+         accessibilitySize: Bool = false) {
+        let actions: CGFloat = hasTools ? 3 : 2
+        let count = CGFloat(max(1, modeCount))
+        let narrow = width < actions * (48 * scale + 8) + count * 44 + 10
+        actionWidth = narrow ? 44 : 48 * scale
+        spacing = narrow ? 4 : 8
+        capsuleInset = narrow ? 2 : 5
+        let available = width - 2 * (actionWidth + spacing + capsuleInset)
+
+        // Keep the shortcut breakpoints independent of the number of supported modes.
+        let preferred = 76 * scale
+        let extra = max(0, available - (actionWidth + spacing) - 3 * preferred)
+        let capacity = !hasTools || accessibilitySize ? 0 : Int(extra / (preferred + spacing))
+        shortcuts = Array(Shortcut.allCases.prefix(capacity))
+
+        // Only Back and Home sit outside the capsule. At accessibility sizes the
+        // text picker needs the remaining space beside a compact More button.
+        let slots = count + CGFloat(shortcuts.count) + (hasTools ? 1 : 0)
+        itemWidth = accessibilitySize ? actionWidth : max(44, available / slots)
+    }
+
+    func showsCaptions(modeTitles: [String], shortcutTitles: [String], menuTitle: String?,
+                       fits: (String, CGFloat) -> Bool) -> Bool {
+        // Keep reserved titles in the decision so opening a tool never shifts the other icons.
+        modeTitles.allSatisfy { fits($0, itemWidth) } &&
+            shortcutTitles.allSatisfy { fits($0, itemWidth) } &&
+            (menuTitle.map { fits($0, itemWidth) } ?? true)
+    }
+}
+
 struct RemoteWindowLayout: Equatable {
     enum Arrangement: Equatable {
         case compact
