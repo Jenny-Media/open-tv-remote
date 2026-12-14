@@ -90,28 +90,39 @@ struct RemoteSidePanelButton: View {
     }
 }
 
+extension RemoteShortcutLayout.Shortcut {
+    var title: String {
+        switch self {
+        case .watch: String(localized: "Watch")
+        case .keyboard: String(localized: "Keyboard")
+        case .apps: String(localized: "TV Apps")
+        case .numbers: String(localized: "Number pad")
+        }
+    }
+}
+
 struct RemoteToolShortcut: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var scale
     let shortcut: RemoteShortcutLayout.Shortcut
     let actions: RemoteToolActions
-    let showsLabels: Bool
+    let captions: RemoteBarCaptions?
 
     var body: some View {
         switch shortcut {
         case .watch:
-            button("Watch", symbol: "play.rectangle.on.rectangle", action: actions.watch)
+            button(symbol: "play.rectangle.on.rectangle", action: actions.watch)
         case .keyboard:
-            button("Keyboard", symbol: "keyboard", action: actions.keyboard)
+            button(symbol: "keyboard", action: actions.keyboard)
         case .apps:
-            button("TV Apps", symbol: "square.grid.2x2", action: actions.apps)
+            button(symbol: "square.grid.2x2", action: actions.apps)
                 .disabled(model.current == nil)
         case .numbers:
-            button("Number pad", symbol: "123.rectangle", action: actions.numbers)
+            button(symbol: "123.rectangle", action: actions.numbers)
         }
     }
 
-    private func button(_ title: LocalizedStringResource, symbol: String, action: @escaping () -> Void) -> some View {
+    private func button(symbol: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.selection()
             action()
@@ -119,13 +130,7 @@ struct RemoteToolShortcut: View {
             VStack(spacing: 2) {
                 Image(systemName: symbol)
                     .font(.system(size: 17 * scale, weight: .semibold))
-                if showsLabels {
-                    Text(title)
-                        .font(.system(size: 12 * scale, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.78)
-                        .padding(.horizontal, 4)
-                }
+                if let captions { captions.label(shortcut.title) }
             }
             .foregroundStyle(Theme.label)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -133,7 +138,7 @@ struct RemoteToolShortcut: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(title))
+        .accessibilityLabel(shortcut.title)
         .accessibilityIdentifier("remoteShortcut-" + shortcut.rawValue)
     }
 }

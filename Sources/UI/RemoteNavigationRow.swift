@@ -1,4 +1,30 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+
+/// Decide for the entire group so all buttons keep the same icon baseline.
+struct RemoteBarCaptions {
+    let scale: CGFloat
+    let inset: CGFloat
+    private let minimumScale: CGFloat = 0.78
+    private var size: CGFloat { 12 * scale }
+
+    func fit(_ titles: [String], in width: CGFloat) -> Bool {
+        let font = UIFont.systemFont(ofSize: size * minimumScale, weight: .semibold)
+        return titles.allSatisfy { title in
+            ceil((title as NSString).size(withAttributes: [.font: font]).width) <= width - 2 * inset
+        }
+    }
+
+    func label(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: size, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(minimumScale)
+            .padding(.horizontal, inset)
+    }
+}
+#endif
 
 struct RemoteNavigationPress: Equatable {
     let key: RemoteKey
@@ -50,10 +76,18 @@ struct RemoteNavigationRow: View {
             if let tools {
                 let layout = RemoteShortcutLayout(width: width, scale: controlScale,
                                                   accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+                let captions = RemoteBarCaptions(scale: controlScale, inset: 4)
+                let showLabels = !compact && !layout.shortcuts.isEmpty &&
+                    captions.fit(layout.shortcuts.map(\.title), in: layout.itemWidth)
                 ForEach(layout.shortcuts, id: \.self) { shortcut in
                     if shortcut == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip {
-                        RemoteToolShortcut(shortcut: shortcut, actions: tools, showsLabels: !compact)
+                        RemoteToolShortcut(shortcut: shortcut, actions: tools, captions: showLabels ? captions : nil)
                             .frame(width: layout.itemWidth, height: height)
+                    } else {
+                        // The tool strip or page switcher owns this action. Keep the mode targets still.
+                        Color.clear.frame(width: layout.itemWidth, height: height)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
                 RemoteToolsMenu(actions: tools).frame(width: actionWidth, height: height)
@@ -106,10 +140,14 @@ private struct RemoteModePicker: View {
         GeometryReader { geo in
             let available = geo.size.width - 2 * horizontalInset
             if !dynamicTypeSize.isAccessibilitySize && available >= CGFloat(modes.count) * 44 {
+                #if os(iOS)
                 // A capsule narrows at the label baseline. Switch the whole row together.
                 // SwiftUI rounds the measured frame to the screen's pixel grid.
+                let captions = RemoteBarCaptions(scale: controlScale, inset: 10 * controlScale)
                 let showsLabels = geo.size.height + 0.5 >= RemoteNavigationRow.baseHeight * controlScale &&
-                    available + 0.5 >= CGFloat(modes.count) * RemoteShortcutLayout.modeWidth * controlScale
+                    available + 0.5 >= CGFloat(modes.count) * RemoteShortcutLayout.modeWidth * controlScale &&
+                    captions.fit(modes.map(\.styleTitle), in: available / CGFloat(modes.count))
+                #endif
                 HStack(spacing: 0) {
                     ForEach(modes) { mode in
                         let selected = showsSelection && selection == mode
@@ -120,12 +158,7 @@ private struct RemoteModePicker: View {
                                 Image(systemName: mode.symbol)
                                     .font(.system(size: 17 * controlScale, weight: .semibold))
                                 #if os(iOS)
-                                if showsLabels {
-                                    Text(mode.styleTitle)
-                                        .font(.system(size: 12 * controlScale, weight: .semibold))
-                                        .minimumScaleFactor(0.78).lineLimit(1)
-                                        .padding(.horizontal, 10 * controlScale)
-                                }
+                                if showsLabels { captions.label(mode.styleTitle) }
                                 #endif
                             }
                             .foregroundStyle(selected ? Color.black : Theme.secondary)

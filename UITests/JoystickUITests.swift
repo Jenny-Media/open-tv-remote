@@ -37,6 +37,9 @@ final class JoystickUITests: XCTestCase {
     private var toolsMenu: XCUIElement { app.buttons["remoteToolsMenu"] }
     // The same actions can also be visible behind the menu on a wide remote.
     private var menuItems: XCUIElementQuery { app.collectionViews.buttons }
+    private var styleButtons: [XCUIElement] {
+        ["standard", "eyesFree", "cursor"].map { app.buttons["remoteMode-" + $0] }
+    }
     private var shortcuts: [XCUIElement] {
         ["watch", "keyboard", "apps", "numbers"].map { app.buttons["remoteShortcut-" + $0] }
     }
@@ -211,21 +214,62 @@ final class JoystickUITests: XCTestCase {
         checkFullWidth(orientation: .portrait, verticalToolbar: true)
     }
 
+    func testIPadModeTargetsStayFixedWhileToolsAreOpen() throws {
+        try requireIPad()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, logInput: false, sideBySide: true, additionalArguments: [
+            "-demoLGCursor", "YES", "-padMode", "standard", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+        ])
+        XCTAssertTrue(toolsMenu.waitForExistence(timeout: 5))
+        let portrait = app.frame
+        let positions = styleButtons.map(\.frame)
+        openTool("Number pad")
+        let done = app.buttons["closeRemoteTool"]
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["remoteShortcut-numbers"].exists)
+        XCTAssertEqual(styleButtons.map(\.frame), positions)
+        done.tap()
+        XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
+        XCTAssertEqual(styleButtons.map(\.frame), positions)
+
+        device.orientation = .landscapeLeft
+        waitForLandscapeIfExpected(portrait)
+        XCTAssertTrue(app.buttons["ipadSwapSides"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        selectMode("cursor", title: "Cursor")
+        XCTAssertTrue(app.buttons["lgCursorBack"].waitForExistence(timeout: 5))
+        let splitPositions = styleButtons.map(\.frame)
+        openTool("Watch")
+        XCTAssertTrue(app.buttons["Remote"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["remoteShortcut-watch"].exists)
+        XCTAssertEqual(styleButtons.map(\.frame), splitPositions)
+    }
+
     func testAdaptiveBarLandscape() {
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
-        device.orientation = .landscapeLeft
+        let posture = ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"]
+        // The unfolded inner display is landscape when the device is upright.
+        device.orientation = posture == "book" || posture?.hasPrefix("flat-") == true ? .portrait : .landscapeLeft
         launch(openMode: false, logInput: false, additionalArguments: [
             "-demoLGCursor", "YES", "-padMode", "standard", "-demoLayoutProfile", UUID().uuidString,
             "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
         ])
+        XCTAssertTrue(toolsMenu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let tabletop = app.buttons["tabletopTVSelection"].exists
+        let book = app.buttons["bookSwapSides"].exists
+        if posture == "tabletop" { XCTAssertTrue(tabletop) }
+        if posture == "book" { XCTAssertTrue(book) }
         let buttons = shortcuts
-        XCTAssertTrue(buttons[0].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if !book { XCTAssertTrue(buttons[0].isHittable) }
         let visible = buttons.filter(\.exists)
         XCTAssertEqual(visible.map(\.identifier), buttons.prefix(visible.count).map(\.identifier))
         if UIDevice.current.userInterfaceIdiom == .pad { XCTAssertEqual(visible.count, 4) }
         let positions = visible.map(\.frame)
+        let modePositions = styleButtons.map(\.frame)
         let done = app.buttons["closeRemoteTool"]
         for (index, button) in visible.enumerated() {
             XCTAssertTrue(button.isHittable)
@@ -235,18 +279,31 @@ final class JoystickUITests: XCTestCase {
                 XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertFalse(button.exists)
                 XCTAssertFalse(app.buttons["remoteHideSidePanel"].exists)
+                if tabletop { XCTAssertEqual(styleButtons.map(\.frame), modePositions) }
                 remote.tap()
             } else {
                 let selected = ["", "remoteKeyboardShortcut", "TV Apps", "remoteMode-keypad"][index]
                 XCTAssertTrue(app.buttons[selected].wait(for: \.isSelected, toEqual: true, timeout: 5), selected)
                 XCTAssertFalse(button.exists)
                 XCTAssertFalse(app.buttons["remoteHideSidePanel"].exists)
+                if selected == "remoteKeyboardShortcut" {
+                    // The strip can become selected before the system keyboard finishes opening.
+                    XCTAssertTrue(app.keyboards.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                }
                 done.tap()
             }
             XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5))
             XCTAssertEqual(positions, visible.map(\.frame))
         }
 
+        // The hinge fixes the two panes in Book and Tabletop.
+        if tabletop || book {
+            toolsMenu.tap()
+            XCTAssertTrue(menuItems["Watch"].waitForExistence(timeout: 5))
+            XCTAssertFalse(menuItems["Show Side Panel"].exists)
+            XCTAssertFalse(menuItems["Hide Side Panel"].exists)
+            return
+        }
         openTool("Show Side Panel")
         let hide = app.buttons["remoteHideSidePanel"]
         let swap = app.buttons["ipadSwapSides"]
@@ -446,7 +503,7 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(ready, name)
         }
 
-        let styles = ["standard", "eyesFree", "cursor"].map { app.buttons["remoteMode-" + $0] }
+        let styles = styleButtons
         XCTAssertTrue(toolsMenu.waitForExistence(timeout: 5))
         let visible = shortcuts.filter(\.exists)
         if orientation == .portrait && UIDevice.current.userInterfaceIdiom == .phone
