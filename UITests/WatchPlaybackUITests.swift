@@ -84,6 +84,171 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(app.buttons["eyesFreeBack"].isHittable)
     }
 
+    private var watchLandscapeOrientation: UIDeviceOrientation {
+        // The fully unfolded Duo has a landscape inner display when held upright.
+        ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] == "flat-landscape" ? .portrait : .landscapeLeft
+    }
+
+    private func requireResizableWatch() throws {
+        let size = app.windows.firstMatch.frame.size
+        try XCTSkipUnless(RemoteWindowLayout(size: size, division: nil).fitsSideBySideRemote &&
+                          !app.buttons["bookSwapSides"].exists && !app.buttons["tabletopTVSelection"].exists,
+                          "Requires a wide, flat landscape window.")
+    }
+
+    func testLandscapeWatchWidthIsIndependentOfRemote() throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = watchLandscapeOrientation
+        let profile = UUID().uuidString
+        let args = ["-padMode", "eyesFree", "-demoLayoutProfile", profile]
+        launch(provider: "plex", scenario: "plexIdle", additionalArguments: args)
+        try requireResizableWatch()
+        let window = app.windows.firstMatch.frame
+        let toggle = app.buttons["watchToggleWidth"]
+        let close = app.buttons["watchReturnToRemote"]
+        let backBar = app.buttons["eyesFreeBack"]
+        let library = button(containing: "Demo Library")
+        let picker = element("watchPlaybackPlayerPicker")
+        func checkLayout(expanded: Bool, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5), file: file, line: line)
+            XCTAssertEqual(toggle.label, expanded ? "Show Watch side by side" : "Expand Watch", file: file, line: line)
+            XCTAssertTrue(close.isHittable, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(toggle.frame.width, 43.9, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(toggle.frame.height, 43.9, file: file, line: line)
+            XCTAssertFalse(toggle.frame.intersects(close.frame), file: file, line: line)
+            XCTAssertEqual(toggle.frame.midY, close.frame.midY, accuracy: 1, file: file, line: line)
+            XCTAssertEqual(backBar.exists, !expanded, file: file, line: line)
+            XCTAssertEqual(app.buttons["remoteToolsMenu"].exists, !expanded, file: file, line: line)
+        }
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        checkLayout(expanded: false)
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertTrue(backBar.isHittable)
+        let remoteFrame = backBar.frame
+        capture("side-by-side")
+        toggle.tap()
+        checkLayout(expanded: true)
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertFalse(toggle.frame.intersects(picker.frame))
+        capture("full-width")
+        if !library.isHittable { app.swipeUp() }
+        library.tap()
+        let search = app.textFields["watchLibrarySearch"]
+        XCTAssertTrue(element("watchLibraryGrid").waitForExistence(timeout: 5))
+        let fullWidth = search.frame.width
+        XCTAssertGreaterThan(fullWidth, window.width * 0.65)
+        toggle.tap()
+        checkLayout(expanded: false)
+        XCTAssertEqual(backBar.frame, remoteFrame)
+        XCTAssertLessThan(search.frame.width, fullWidth * 0.65)
+        toggle.tap()
+        checkLayout(expanded: true)
+        XCTAssertEqual(search.frame.width, fullWidth, accuracy: 1)
+        close.tap()
+        XCTAssertTrue(backBar.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThan(backBar.frame.width, window.width * 0.65)
+        app.buttons["remoteToolsMenu"].tap()
+        app.collectionViews.buttons["Watch"].tap()
+        checkLayout(expanded: true)
+        XCTAssertTrue(search.isHittable)
+        app.terminate()
+        launch(provider: "plex", scenario: "plexIdle", additionalArguments: args)
+        checkLayout(expanded: true)
+        toggle.tap()
+        checkLayout(expanded: false)
+        close.tap()
+        XCTAssertTrue(backBar.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThan(backBar.frame.width, window.width * 0.65)
+    }
+
+    func testLandscapeWatchFavoritesAndApps() throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = watchLandscapeOrientation
+        app.launchArguments = ["-demo", "-page", "1", "-padMode", "eyesFree",
+                               "-jellyfin.enabled", "NO", "-plex.enabled", "NO",
+                               "-demoLayoutProfile", UUID().uuidString, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        try requireResizableWatch()
+        let toggle = app.buttons["watchToggleWidth"]
+        let bar = app.buttons["eyesFreeBack"]
+        let apps = app.buttons["All apps"]
+        XCTAssertTrue(apps.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(bar.isHittable)
+        let frame = bar.frame
+        capture("favorites-side-by-side")
+        toggle.tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(apps.isHittable)
+        capture("favorites-full-width")
+        apps.tap()
+        let done = app.buttons["closeRemoteTool"]
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        done.tap()
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(bar.exists)
+        toggle.tap()
+        XCTAssertTrue(bar.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(bar.frame, frame)
+        apps.tap()
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(bar.isHittable)
+        done.tap()
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(bar.frame, frame)
+    }
+
+    func testLandscapeWatchPlaybackAndSearchResizeInPlace() throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = watchLandscapeOrientation
+        let profile = UUID().uuidString
+        launch(provider: "plex", additionalArguments: [
+            "-demoLayoutProfile", profile, "-padMode", "eyesFree", "-demo.\(profile).remote.fullWidth.eyesFree", "NO"
+        ])
+        try requireResizableWatch()
+        let toggle = app.buttons["watchToggleWidth"]
+        let bar = app.buttons["eyesFreeBack"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let frame = bar.frame
+        XCTAssertTrue(playingTitle(containing: "Northbound").waitForExistence(timeout: 8))
+        capture("playing-side-by-side")
+        toggle.tap()
+        XCTAssertTrue(playingTitle(containing: "Northbound").waitForExistence(timeout: 5))
+        XCTAssertFalse(bar.exists)
+        capture("playing-full-width")
+        let library = button(containing: "Demo Library")
+        if !library.isHittable { app.swipeUp() }
+        library.tap()
+        let search = app.textFields["watchLibrarySearch"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        let keyboard = app.keyboards.firstMatch
+        typeNorth(on: keyboard)
+        XCTAssertTrue(keyboard.exists)
+        toggle.tap()
+        XCTAssertEqual(search.value as? String, "North")
+        XCTAssertTrue(keyboard.exists)
+        let result = button(containing: "Northbound", inside: element("watchLibraryGrid"))
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let player = element("watchMiniPlayer")
+        if player.exists { XCTAssertLessThanOrEqual(result.frame.maxY, player.frame.minY + 1) }
+        capture("search-side-by-side")
+        toggle.tap()
+        XCTAssertEqual(search.value as? String, "North")
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        capture("search-full-width")
+        app.buttons["watchReturnToRemote"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(bar.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(bar.frame, frame)
+    }
+
     func testPlaybackControlsStayAvailableInPlexAndJellyfinLibraries() {
         for (provider, show) in [("plex", "Northbound"), ("jellyfin", "Signal Fires")] {
             openLibrary(provider: provider)
@@ -610,6 +775,14 @@ final class WatchPlaybackUITests: XCTestCase {
         }
     }
 
+    private func typeNorth(on keyboard: XCUIElement) {
+        XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        // Tap the software keys so the keyboard and its suggestion bar stay on screen.
+        for key in ["n", "o", "r", "t", "h"] {
+            keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch.tap()
+        }
+    }
+
     func testLandscapeWatchSearchSurvivesKeyboardAndRotation() {
         let device = XCUIDevice.shared
         let original = device.orientation
@@ -620,11 +793,7 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
         search.tap()
         let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        // Tap the software keys so the keyboard and its suggestion bar stay on screen.
-        for key in ["n", "o", "r", "t", "h"] {
-            keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch.tap()
-        }
+        typeNorth(on: keyboard)
         XCTAssertEqual(search.value as? String, "North")
         let result = button(containing: "Northbound", inside: element("watchLibraryGrid"))
         XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -665,7 +834,8 @@ final class WatchPlaybackUITests: XCTestCase {
         // The partially open Duo's inner display reports a different interface orientation.
         addTeardownBlock { device.orientation = .portrait }
         device.orientation = .portrait
-        openLibrary(provider: "jellyfin")
+        openLibrary(provider: "jellyfin", additionalArguments: ["-demo.default.remote.fullWidth.watch", "YES"])
+        XCTAssertFalse(app.buttons["watchToggleWidth"].exists)
         let playback = element("watchNowPlayingPanel")
         let search = app.textFields["watchLibrarySearch"]
         XCTAssertTrue(playback.waitForExistence(timeout: 5))
@@ -673,6 +843,7 @@ final class WatchPlaybackUITests: XCTestCase {
         device.orientation = .landscapeLeft
         let miniPlayer = element("watchOpenPlaybackControls")
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["watchToggleWidth"].exists)
         XCTAssertEqual(app.buttons["watchReturnToRemote"].label, "Close Watch")
         capture("duo-watch-after-book-to-tabletop")
 

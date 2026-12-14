@@ -26,6 +26,7 @@ struct RemoteScreen: View {
     var selectedTab: Binding<RemoteTab> = .constant(.remote)
     var showsBookApps: Binding<Bool> = .constant(false)
     var usesCompanion = false
+    var watchExpansion: Binding<Bool>?
     var windowLayoutWithoutKeyboard: RemoteWindowLayout?
     private var mode: PadMode {
         switch model.remoteControlMode {
@@ -41,7 +42,7 @@ struct RemoteScreen: View {
     @AppStorage("duo.bookRemoteOnRight") private var bookRemoteOnRight = false
     @AppStorage("ipad.remoteOnRight") private var tabletRemoteOnRight = false
     // Layout follows this device and navigation style, independently of the selected TV.
-    private static let layoutKey: String = {
+    static let layoutKey: String = {
         #if DEBUG
         if DemoMode.isEnabled {
             let profile = UserDefaults.standard.string(forKey: "demoLayoutProfile") ?? "default"
@@ -63,6 +64,7 @@ struct RemoteScreen: View {
     var toolActions: RemoteToolActions
     @Binding var hidesNativeKeyboard: Bool
     @State private var liveKeyboardInput = LiveKeyboardInput()
+    @Environment(\.watchBrowser) private var watchBrowser
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -85,7 +87,9 @@ struct RemoteScreen: View {
                 model.remoteCommandsAvailable && allowsRemoteRepeat && (!requiresCurrentConnection || !model.isConnectionPaused)
         })
         .background(Theme.background.ignoresSafeArea())
-        .focusable(pageIsActive())
+        // Watch and the remote share this focus container in landscape.
+        // Keep it mounted during expansion. Hardware commands still check pageIsActive.
+        .focusable(usesCompanion || pageIsActive())
         .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(phases: [.down, .repeat, .up], action: handleHardwareKey)
@@ -122,6 +126,8 @@ struct RemoteScreen: View {
         .onChange(of: pageIsActive()) { _, active in
             heldHardwareKeys.removeAll()
             #if os(iOS)
+            // Bringing back the remote beside an active search must not steal the insertion point.
+            if selectedTab.wrappedValue == .watch, watchBrowser.wrappedValue.focusedSearch != nil { return }
             focused = active && mode != .keyboard
             #else
             focused = active
@@ -491,10 +497,11 @@ struct RemoteScreen: View {
         }
     }
 
-    private func companionWatch(showsPlaybackDock: Bool, showsSettings: Bool, compactLibrarySetup: Bool = false) -> some View {
+    private func companionWatch(showsPlaybackDock: Bool, showsSettings: Bool, compactLibrarySetup: Bool = false,
+                                expansion: Binding<Bool>? = nil) -> some View {
         WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true, showsSettings: showsSettings,
                     compactLibrarySetup: compactLibrarySetup, openApps: toolActions.apps,
-                    closeInHeader: true, returnToRemote: closeTool)
+                    closeInHeader: true, expansion: expansion, returnToRemote: closeTool)
     }
 
     // A temporary tool can use both panes without overwriting the underlying mode's choice.
@@ -569,19 +576,23 @@ struct RemoteScreen: View {
     private func landscapeRemote(showsInlineKeyboard: Bool, compact: Bool, keyboardHeaderInPanel: Bool,
                                  bounds: [CGFloat]) -> some View {
         let fullWidth = landscapePreference?.wrappedValue == true
+        let expandedWatch = watchExpansion?.wrappedValue == true
         return VStack(spacing: compact ? 4 : 12) {
-            if !compact || (fullWidth && StatusBanner.content(for: model) != nil) {
+            if !expandedWatch && (!compact || (fullWidth && StatusBanner.content(for: model) != nil)) {
                 remoteHeader(showTV: true, showsShortcuts: !usesSystemToolbar)
                     .padding(.horizontal, 20)
             }
             HStack(spacing: 0) {
-                primaryPane(compact: compact, showsInlineKeyboard: showsInlineKeyboard, fullWidth: fullWidth)
-                    .environment(\.layoutDirection, layoutDirection)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .id(fullWidth)
-                    .id(showsInlineKeyboard ? [] : bounds)
+                // Resize the mounted browser so search focus and scroll position survive the toggle.
+                if !expandedWatch {
+                    primaryPane(compact: compact, showsInlineKeyboard: showsInlineKeyboard, fullWidth: fullWidth)
+                        .environment(\.layoutDirection, layoutDirection)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .id(fullWidth)
+                        .id(showsInlineKeyboard ? [] : bounds)
+                    if !fullWidth { Divider() }
+                }
                 if !fullWidth {
-                    Divider()
                     bookCompanion(showsPlaybackDock: false, flat: true, compact: compact,
                                   keyboardHeaderInPanel: keyboardHeaderInPanel)
                         .environment(\.layoutDirection, layoutDirection)
@@ -626,7 +637,8 @@ struct RemoteScreen: View {
                 quickTools.padding(.horizontal, 12)
             } else if selectedTab.wrappedValue == .watch {
                 companionWatch(showsPlaybackDock: showsPlaybackDock,
-                               showsSettings: !usesSystemToolbar && (!flat || compact))
+                               showsSettings: watchExpansion?.wrappedValue == true || (!usesSystemToolbar && (!flat || compact)),
+                               expansion: flat ? watchExpansion : nil)
             } else {
                 if compact && model.remoteControlMode.isTool && !model.canSendKeyboardPadText {
                     keyboardRecovery.padding(.horizontal, 12)

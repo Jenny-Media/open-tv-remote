@@ -264,6 +264,7 @@ private struct RemoteTabs: View {
     @State private var nextTool: SheetDestination?
     #if os(iOS)
     @State private var showsBookApps = false
+    @AppStorage(RemoteScreen.layoutKey + "watch") private var fullWidthWatch = false
     @State private var fallbackLayout: RemoteWindowLayout?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hidesNativeKeyboard = false
@@ -278,8 +279,7 @@ private struct RemoteTabs: View {
     }
     private var usesCompanion: Bool {
         #if os(iOS)
-        let wide = windowLayout?.fitsSideBySideRemote == true
-        return isBook || isTabletop || (wide && !dynamicTypeSize.isAccessibilitySize)
+        return isBook || isTabletop || canSplitLandscape
         #else
         return false
         #endif
@@ -291,6 +291,24 @@ private struct RemoteTabs: View {
     #if os(iOS)
     private var windowLayout: RemoteWindowLayout? {
         windowLayoutWithoutKeyboard.wrappedValue ?? fallbackLayout
+    }
+
+    private var canSplitLandscape: Bool {
+        windowLayout?.fitsSideBySideRemote == true && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    // Only a flat, splittable window can change Watch's width. Keep the saved
+    // choice intact when the device rotates or the Duo hinge divides the window.
+    private var watchExpansion: Binding<Bool>? {
+        tab == .watch && canSplitLandscape ? $fullWidthWatch : nil
+    }
+
+    private var showsRemoteControls: Bool {
+        remoteIsActive && watchExpansion?.wrappedValue != true
+    }
+
+    private var usesAppsPane: Bool {
+        usesCompanion && showsRemoteControls
     }
 
     private var landscape: Bool {
@@ -361,7 +379,7 @@ private struct RemoteTabs: View {
             if next == .remote && model.remoteControlMode == .keyboard { hidesNativeKeyboard = false }
         }
         .onChange(of: model.currentID) { _, _ in showsBookApps = false }
-        .onChange(of: usesCompanion) { _, split in
+        .onChange(of: usesAppsPane) { _, split in
             if split && model.showingApps {
                 model.showingApps = false
                 showsBookApps = true
@@ -381,7 +399,7 @@ private struct RemoteTabs: View {
         }
         #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
-        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, remoteIsActive: remoteIsActive))
+        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, remoteIsActive: showsRemoteControls))
         #endif
     }
 
@@ -402,8 +420,9 @@ private struct RemoteTabs: View {
 
     private var remote: some View {
         #if os(iOS)
-        RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive },
+        RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { showsRemoteControls },
                      selectedTab: $tab, showsBookApps: $showsBookApps, usesCompanion: usesCompanion,
+                     watchExpansion: watchExpansion,
                      windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard.wrappedValue,
                      showsTabletopWatchShortcut: showsTabletopWatchShortcut,
                      toolActions: toolActions,
@@ -434,7 +453,7 @@ private struct RemoteTabs: View {
             model.selectRemoteMode(.keypad)
         }, apps: {
             model.closeRemoteTool()
-            if usesCompanion { showsBookApps = true }
+            if usesAppsPane { showsBookApps = true }
             else { model.showingApps = true }
         }, watch: {
             model.closeRemoteTool()

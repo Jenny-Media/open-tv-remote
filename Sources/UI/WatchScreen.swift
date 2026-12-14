@@ -98,7 +98,10 @@ struct WatchScreen: View {
     var compactLibrarySetup = false
     var openApps: (() -> Void)?
     var closeInHeader = false
+    var expansion: Binding<Bool>?
     var returnToRemote: (() -> Void)?
+
+    private var expanded: Bool { expansion?.wrappedValue == true }
 
     private struct PlexPoll: Equatable {
         let playerID: String
@@ -120,9 +123,12 @@ struct WatchScreen: View {
             let width = geometry.size.width
             let split = !playbackInRemotePane && !dynamicTypeSize.isAccessibilitySize
                 && width >= 760 && model.showsWatchPlaybackDock
-            // Above a landscape keyboard a full poster and mini player can crowd out every title.
-            let compactSearch = inCompanionPane && geometry.size.height < 280 &&
-                watchBrowser.wrappedValue.focusedSearch != nil
+            // Leave room for the library header, search field and a complete result
+            // above the keyboard. Switch to rows before hiding the mini player.
+            let searching = inCompanionPane && watchBrowser.wrappedValue.focusedSearch != nil
+            let hasMiniPlayer = !playbackInRemotePane && !split && model.showsWatchPlaybackDock
+            let compactSearch = searching && geometry.size.height < (hasMiniPlayer ? 400 : 320)
+            let hideMiniPlayer = searching && geometry.size.height < 280
             let layout = split ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 browser
@@ -136,12 +142,12 @@ struct WatchScreen: View {
                             .frame(width: min(340, width * 0.34))
                             .padding(.trailing, 20)
                             .padding(.top, 8)
-                    } else if !compactSearch {
+                    } else if !hideMiniPlayer {
                         WatchPlaybackDock(placement: .compact)
                     }
                 }
             }
-            .frame(maxWidth: 1080, maxHeight: .infinity)
+            .frame(maxWidth: expanded ? .infinity : 1080, maxHeight: .infinity)
             .frame(maxWidth: .infinity)
         }
         #if os(iOS)
@@ -232,7 +238,7 @@ struct WatchScreen: View {
                 header
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
-                    .frame(maxWidth: 640)
+                    .frame(maxWidth: expanded ? .infinity : 640)
             }
             #endif
             ScrollView {
@@ -268,7 +274,7 @@ struct WatchScreen: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 20)
-                .frame(maxWidth: 640)
+                .frame(maxWidth: expanded ? .infinity : 640)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -277,7 +283,7 @@ struct WatchScreen: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: expansion != nil && !expanded ? 4 : 8) {
             Text("Watch").font(.system(size: 28, weight: .bold, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
@@ -307,6 +313,17 @@ struct WatchScreen: View {
         if watchPath.wrappedValue.isEmpty && showsSettings { SettingsButton() }
         #if os(iOS)
         if closeInHeader, isActive, let returnToRemote {
+            if let expansion {
+                Button {
+                    Haptics.selection()
+                    expansion.wrappedValue.toggle()
+                } label: {
+                    headerIcon(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? Text("Show Watch side by side") : Text("Expand Watch"))
+                .accessibilityIdentifier("watchToggleWidth")
+            }
             Button {
                 Haptics.selection()
                 returnToRemote()
