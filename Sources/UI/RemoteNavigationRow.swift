@@ -95,45 +95,46 @@ struct RemoteNavigationRow: View {
 
     private func row(styles: [RemoteControlMode], narrow: Bool, width: CGFloat = 0) -> some View {
         let actionWidth: CGFloat = narrow ? 44 : 48 * controlScale
-        return HStack(spacing: narrow ? 4 : RemoteShortcutLayout.spacing) {
+        let gap: CGFloat = narrow ? 4 : RemoteShortcutLayout.spacing
+        return HStack(spacing: gap) {
             #if os(iOS)
             navigationButton("Back", symbol: "arrow.uturn.backward", width: actionWidth, action: back)
                 .accessibilityIdentifier("remoteNavigationBack")
-            RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
-                             horizontalInset: narrow ? 2 : RemoteShortcutLayout.pickerInset)
-            if let tools {
-                let layout = RemoteShortcutLayout(width: width, scale: controlScale,
-                                                  accessibilitySize: dynamicTypeSize.isAccessibilitySize)
-                if !layout.shortcuts.isEmpty {
-                    shortcutGroup(layout, tools: tools)
+            HStack(spacing: gap) {
+                RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
+                                 horizontalInset: narrow ? 2 : RemoteShortcutLayout.pickerInset)
+                if let tools {
+                    let layout = RemoteShortcutLayout(width: width, scale: controlScale,
+                                                      accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+                    shortcuts(layout, tools: tools)
+                    RemoteToolsMenu(actions: tools).frame(width: actionWidth, height: height)
                 }
-                RemoteToolsMenu(actions: tools).frame(width: actionWidth, height: height)
             }
+            .remoteBarWell()
             #else
             navigationButton("Back", symbol: "arrow.uturn.backward", width: actionWidth, action: back)
             RemoteModePicker(selection: $selection, modes: styles)
+                .remoteBarWell()
             #endif
             navigationButton("Home", symbol: "house.fill", width: actionWidth, action: home)
         }
     }
 
     #if os(iOS)
-    private func shortcutGroup(_ layout: RemoteShortcutLayout, tools: RemoteToolActions) -> some View {
+    private func shortcuts(_ layout: RemoteShortcutLayout, tools: RemoteToolActions) -> some View {
         let captions = RemoteBarCaptions(scale: controlScale)
         let showLabels = !compact && captions.fit(layout.shortcuts.map(\.title), in: layout.itemWidth)
-        let visible = layout.shortcuts.filter { $0 == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip }
-        let gap = RemoteShortcutLayout.spacing
-        // Watch occupies the first slot and the tool strip owns the trailing slots.
-        // Keep their space reserved, but only draw the capsule around visible actions.
-        let width = CGFloat(layout.shortcuts.count) * (layout.itemWidth + gap) - gap
-        return HStack(spacing: gap) {
-            ForEach(visible, id: \.self) { shortcut in
+        return ForEach(layout.shortcuts, id: \.self) { shortcut in
+            if shortcut == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip {
                 RemoteToolShortcut(shortcut: shortcut, actions: tools, captions: showLabels ? captions : nil)
                     .frame(width: layout.itemWidth, height: height)
+            } else {
+                // Keep the other targets fixed when the open tool already provides this action.
+                Color.clear.frame(width: layout.itemWidth, height: height)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
-        .remoteBarWell()
-        .frame(width: width, height: height, alignment: tools.hasWatchShortcut ? .trailing : .leading)
     }
     #endif
 
@@ -225,7 +226,6 @@ private struct RemoteModePicker: View {
                 .accessibilityIdentifier("remoteModePicker")
             }
         }
-        .remoteBarWell()
     }
 
     private func select(_ mode: RemoteControlMode) {

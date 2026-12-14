@@ -140,7 +140,6 @@ struct RemoteToolShortcut: View {
 
 struct RemoteToolsMenu: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.remoteControlScale) private var scale
     let actions: RemoteToolActions
     @State private var showingControls = false
 
@@ -165,11 +164,7 @@ struct RemoteToolsMenu: View {
             Button("Watch", systemImage: "play.rectangle.on.rectangle", action: actions.watch)
                 .keyboardShortcut("2", modifiers: .command)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 19 * scale, weight: .semibold))
-                .foregroundStyle(Theme.label)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
+            RemoteBarLabel(symbol: "ellipsis") { EmptyView() }
                 .contentShape(Rectangle())
         }
         // Keep the same top-to-bottom order even when the menu opens by the hinge.
