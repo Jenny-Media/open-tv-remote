@@ -3885,42 +3885,42 @@
         }
       }
     },
-    "Full Width": {
+    "Hide Side Panel": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Volle Breite"
+            "value": "Seitenleiste ausblenden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ancho completo"
+            "value": "Ocultar panel lateral"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "全幅"
+            "value": "サイドパネルを非表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "전체 너비"
+            "value": "사이드 패널 숨기기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全宽"
+            "value": "隐藏侧边栏"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "全寬"
+            "value": "隱藏側邊欄"
           }
         }
       }
@@ -9288,42 +9288,42 @@
         }
       }
     },
-    "Side by Side": {
+    "Show Side Panel": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nebeneinander"
+            "value": "Seitenleiste einblenden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "En paralelo"
+            "value": "Mostrar panel lateral"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "左右に並べる"
+            "value": "サイドパネルを表示"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "나란히 보기"
+            "value": "사이드 패널 보기"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "并排显示"
+            "value": "显示侧边栏"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "並排顯示"
+            "value": "顯示側邊欄"
           }
         }
       }

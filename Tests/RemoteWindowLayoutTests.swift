@@ -4,6 +4,36 @@ import Testing
 
 @Suite("Adaptive remote window geometry")
 struct RemoteWindowLayoutTests {
+    @Test func shortcutsUseOnlySpaceBeyondTheNavigationControls() {
+        let priority: [RemoteShortcutLayout.Shortcut] = [.watch, .keyboard, .apps, .numbers]
+        for scale: CGFloat in [1, 1.15, 1.32] {
+            var previous = 0
+            for width in stride(from: CGFloat(270), through: 1400, by: 1) {
+                let row = RemoteShortcutLayout(width: width, scale: scale)
+                let count = row.shortcuts.count
+                #expect(row.shortcuts == Array(priority.prefix(count)))
+                #expect(count == previous || count == previous + 1)
+                previous = count
+                if count > 0 {
+                    #expect(row.itemWidth >= 76 * scale - 0.01)
+                    let used = 3 * (48 * scale + 8) + 10 + 3 * 76 * scale + CGFloat(count) * (row.itemWidth + 8)
+                    #expect(used <= width + 0.01)
+                }
+            }
+            #expect(previous == 4)
+        }
+    }
+
+    @Test func shortcutCapacityFollowsPaneWidthAndTextSize() {
+        #expect(RemoteShortcutLayout(width: 430, scale: 1).shortcuts.isEmpty)
+        #expect(RemoteShortcutLayout(width: 500, scale: 1).shortcuts == [.watch])
+        #expect(RemoteShortcutLayout(width: 600, scale: 1).shortcuts == [.watch, .keyboard])
+        #expect(RemoteShortcutLayout(width: 690, scale: 1).shortcuts == [.watch, .keyboard, .apps])
+        #expect(RemoteShortcutLayout(width: 820, scale: 1).shortcuts.count == 4)
+        #expect(RemoteShortcutLayout(width: 680, scale: 1.32).shortcuts == [.watch])
+        #expect(RemoteShortcutLayout(width: 1200, scale: 1.32, accessibilitySize: true).shortcuts.isEmpty)
+    }
+
     @Test func compactWindowKeepsAllSpaceForTheRemote() {
         let size = CGSize(width: 374, height: 820)
         let layout = RemoteWindowLayout(size: size, division: nil)

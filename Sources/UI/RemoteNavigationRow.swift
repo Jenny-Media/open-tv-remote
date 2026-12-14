@@ -10,6 +10,7 @@ struct RemoteNavigationRow: View {
     @Environment(\.remoteControlScale) private var controlScale
     #if os(iOS)
     @Environment(\.remoteTools) private var tools
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
     @Binding var selection: RemoteControlMode
     var modes: [RemoteControlMode]
@@ -26,9 +27,10 @@ struct RemoteNavigationRow: View {
         GeometryReader { bounds in
             // Three 44-point actions, three 44-point modes, gaps and insets fit a 280-point pane.
             let actionCount: CGFloat = tools == nil ? 2 : 3
-            let regularWidth = actionCount * (48 * controlScale + 8) + CGFloat(styles.count) * 44 + 10
+            let regularWidth = actionCount * (48 * controlScale + RemoteShortcutLayout.spacing)
+                + CGFloat(styles.count) * 44 + 2 * RemoteShortcutLayout.pickerInset
             let narrow = bounds.size.width < regularWidth
-            row(styles: styles, narrow: narrow)
+            row(styles: styles, narrow: narrow, width: bounds.size.width)
         }
         .frame(height: height)
         #else
@@ -37,15 +39,23 @@ struct RemoteNavigationRow: View {
         #endif
     }
 
-    private func row(styles: [RemoteControlMode], narrow: Bool) -> some View {
+    private func row(styles: [RemoteControlMode], narrow: Bool, width: CGFloat = 0) -> some View {
         let actionWidth: CGFloat = narrow ? 44 : 48 * controlScale
-        return HStack(spacing: narrow ? 4 : 8) {
+        return HStack(spacing: narrow ? 4 : RemoteShortcutLayout.spacing) {
             #if os(iOS)
             navigationButton("Back", symbol: "arrow.uturn.backward", width: actionWidth, action: back)
                 .accessibilityIdentifier("remoteNavigationBack")
             RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
-                             horizontalInset: narrow ? 2 : 5)
+                             horizontalInset: narrow ? 2 : RemoteShortcutLayout.pickerInset)
             if let tools {
+                let layout = RemoteShortcutLayout(width: width, scale: controlScale,
+                                                  accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+                ForEach(layout.shortcuts, id: \.self) { shortcut in
+                    if shortcut == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip {
+                        RemoteToolShortcut(shortcut: shortcut, actions: tools, showsLabels: !compact)
+                            .frame(width: layout.itemWidth, height: height)
+                    }
+                }
                 RemoteToolsMenu(actions: tools).frame(width: actionWidth, height: height)
             }
             #else
@@ -97,8 +107,9 @@ private struct RemoteModePicker: View {
             let available = geo.size.width - 2 * horizontalInset
             if !dynamicTypeSize.isAccessibilitySize && available >= CGFloat(modes.count) * 44 {
                 // A capsule narrows at the label baseline. Switch the whole row together.
-                let showsLabels = geo.size.height >= RemoteNavigationRow.baseHeight * controlScale &&
-                    available >= CGFloat(modes.count) * 76 * controlScale
+                // SwiftUI rounds the measured frame to the screen's pixel grid.
+                let showsLabels = geo.size.height + 0.5 >= RemoteNavigationRow.baseHeight * controlScale &&
+                    available + 0.5 >= CGFloat(modes.count) * RemoteShortcutLayout.modeWidth * controlScale
                 HStack(spacing: 0) {
                     ForEach(modes) { mode in
                         let selected = showsSelection && selection == mode

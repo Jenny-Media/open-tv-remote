@@ -1,5 +1,28 @@
 import Foundation
 
+/// Budget for all three navigation styles even on TVs without Cursor.
+/// Shortcuts appear in a fixed order as the remote pane grows.
+struct RemoteShortcutLayout {
+    enum Shortcut: String, CaseIterable {
+        case watch, keyboard, apps, numbers
+    }
+
+    static let modeWidth: CGFloat = 76
+    static let spacing: CGFloat = 8
+    static let pickerInset: CGFloat = 5
+    let shortcuts: [Shortcut]
+    let itemWidth: CGFloat
+
+    init(width: CGFloat, scale: CGFloat, accessibilitySize: Bool = false) {
+        let gap = Self.spacing
+        let baseline = 3 * (48 * scale + gap) + 3 * Self.modeWidth * scale + 2 * Self.pickerInset
+        let extra = max(0, width - baseline)
+        let capacity = accessibilitySize ? 0 : Int(extra / (Self.modeWidth * scale + gap))
+        shortcuts = Array(Shortcut.allCases.prefix(capacity))
+        itemWidth = shortcuts.isEmpty ? 0 : min(100 * scale, extra / CGFloat(shortcuts.count) - gap)
+    }
+}
+
 struct RemoteWindowLayout: Equatable {
     enum Arrangement: Equatable {
         case compact
