@@ -13849,42 +13849,42 @@
         }
       }
     },
-    "Open Quick tools to choose Keyboard, Number pad, TV Apps or Watch.": {
+    "Open More to choose Keyboard, Number pad, TV Apps or Watch.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Öffne den Schnellzugriff und wähle „Tastatur“, „Ziffernblock“, „TV-Apps“ oder „Ansehen“."
+            "value": "Öffne „Mehr“ und wähle „Tastatur“, „Ziffernblock“, „TV-Apps“ oder „Ansehen“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abre Herramientas rápidas y elige Teclado, Teclado numérico, Apps del televisor o Ver."
+            "value": "Abre Más y elige Teclado, Teclado numérico, Apps del televisor o Ver."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「クイックツール」を開き、「キーボード」「テンキー」「テレビのアプリ」「視聴」から選びます。"
+            "value": "「その他」を開き、「キーボード」「テンキー」「テレビのアプリ」「視聴」から選びます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "빠른 도구를 열어 키보드, 숫자 키패드, TV 앱 또는 시청을 선택하세요."
+            "value": "더보기를 열어 키보드, 숫자 키패드, TV 앱 또는 시청을 선택하세요."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开“快捷工具”，选择“键盘”、“数字键盘”、“电视 App”或“观看”。"
+            "value": "打开“更多”，选择“键盘”、“数字键盘”、“电视 App”或“观看”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "打開「快捷工具」，選擇「鍵盤」、「數字鍵盤」、「電視 App」或「觀看」。"
+            "value": "打開「更多」，選擇「鍵盤」、「數字鍵盤」、「電視 App」或「觀看」。"
           }
         }
       }

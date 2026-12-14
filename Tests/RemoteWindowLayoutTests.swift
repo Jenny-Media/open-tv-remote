@@ -57,7 +57,7 @@ struct RemoteWindowLayoutTests {
         let modes = ["D-pad", "Joystick", "Cursor"]
         let tools = ["Watch", "Keyboard", "TV Apps", "Number pad"]
         func labeled(overflow: String?) -> Bool {
-            layout.showsCaptions(scale: 1, modeTitles: modes, shortcutTitles: tools, menuTitle: "More") {
+            layout.showsCaptions(modeTitles: modes, shortcutTitles: tools, menuTitle: "More") {
                 title, width in
                 let required: CGFloat = title == overflow ? 120 : 40
                 return required <= width
@@ -75,13 +75,21 @@ struct RemoteWindowLayoutTests {
         #expect(layout.shortcuts == [.watch, .keyboard, .apps])
         #expect(layout.itemWidth == 583.0 / 7)
         #expect(layout.actionWidth == 48)
-        let phone = RemoteShortcutLayout(width: 370, scale: 1)
-        #expect(!phone.showsCaptions(scale: 1, modeTitles: ["D-pad", "Joystick", "Cursor"],
-                                    shortcutTitles: [], menuTitle: "More") { _, _ in true })
-        let twoModes = RemoteShortcutLayout(width: 370, scale: 1, modeCount: 2)
-        #expect(twoModes.itemWidth == 248.0 / 3)
-        #expect(twoModes.showsCaptions(scale: 1, modeTitles: ["D-pad", "Joystick"],
-                                      shortcutTitles: [], menuTitle: "More") { _, _ in true })
+    }
+
+    @Test func narrowBarUsesMeasuredTitlesEvenBelowTheShortcutBudget() {
+        // A 375-point window with 20-point margins and a TV without Cursor.
+        let row = RemoteShortcutLayout(width: 335, scale: 1, modeCount: 2)
+        #expect(row.itemWidth == 71)
+        #expect(row.showsCaptions(modeTitles: ["D-pad", "Joystick"], shortcutTitles: [], menuTitle: "More") {
+            _, width in width - 20 >= 50
+        })
+        #expect(row.showsCaptions(modeTitles: ["方向键", "摇杆"], shortcutTitles: [], menuTitle: "更多") {
+            title, width in CGFloat(title.count) * 12 <= width - 20
+        })
+        #expect(!row.showsCaptions(modeTitles: ["D-pad", "Joystick"], shortcutTitles: [], menuTitle: "More") {
+            title, width in title != "Joystick" || width - 20 >= 52
+        })
     }
 
     @Test func compactWindowKeepsAllSpaceForTheRemote() {

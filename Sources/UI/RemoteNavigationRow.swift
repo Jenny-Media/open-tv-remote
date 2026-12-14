@@ -90,7 +90,7 @@ struct RemoteNavigationRow: View {
                                               accessibilitySize: dynamicTypeSize.isAccessibilitySize)
             let captions = RemoteBarCaptions(scale: controlScale)
             let labeled = !compact && !dynamicTypeSize.isAccessibilitySize &&
-                layout.showsCaptions(scale: controlScale, modeTitles: styles.map(\.styleTitle),
+                layout.showsCaptions(modeTitles: styles.map(\.styleTitle),
                                      shortcutTitles: layout.shortcuts.map(\.title),
                                      menuTitle: tools == nil ? nil : RemoteToolsMenu.title, fits: captions.fits)
             row(styles: styles, layout: layout)

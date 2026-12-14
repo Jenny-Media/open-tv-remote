@@ -8,8 +8,8 @@ struct RemoteGuide: View {
             #if os(iOS)
             guideRow("Switch controls", symbol: RemoteControlMode.standard.symbol,
                      text: "Choose D-pad or Joystick. Cursor is available on supported LG TVs.")
-            guideRow("Quick tools", symbol: "ellipsis",
-                     text: "Open Quick tools to choose Keyboard, Number pad, TV Apps or Watch.")
+            guideRow("More", symbol: "ellipsis",
+                     text: "Open More to choose Keyboard, Number pad, TV Apps or Watch.")
             #else
             guideRow("Switch controls", symbol: RemoteControlMode.standard.symbol,
                      text: "Use the switcher between Back and Home to choose Directional pad, Keyboard, Number pad or Eyes-free.")

@@ -7,7 +7,6 @@ struct RemoteShortcutLayout {
         case watch, keyboard, apps, numbers
     }
 
-    private static let captionWidth: CGFloat = 76
     let actionWidth: CGFloat
     let spacing: CGFloat
     let capsuleInset: CGFloat
@@ -25,7 +24,7 @@ struct RemoteShortcutLayout {
         let available = width - 2 * (actionWidth + spacing + capsuleInset)
 
         // Keep the shortcut breakpoints independent of the number of supported modes.
-        let preferred = Self.captionWidth * scale
+        let preferred = 76 * scale
         let extra = max(0, available - (actionWidth + spacing) - 3 * preferred)
         let capacity = !hasTools || accessibilitySize ? 0 : Int(extra / (preferred + spacing))
         shortcuts = Array(Shortcut.allCases.prefix(capacity))
@@ -36,11 +35,10 @@ struct RemoteShortcutLayout {
         itemWidth = accessibilitySize ? actionWidth : max(44, available / slots)
     }
 
-    func showsCaptions(scale: CGFloat, modeTitles: [String], shortcutTitles: [String], menuTitle: String?,
+    func showsCaptions(modeTitles: [String], shortcutTitles: [String], menuTitle: String?,
                        fits: (String, CGFloat) -> Bool) -> Bool {
         // Keep reserved titles in the decision so opening a tool never shifts the other icons.
-        itemWidth + 0.5 >= Self.captionWidth * scale &&
-            modeTitles.allSatisfy { fits($0, itemWidth) } &&
+        modeTitles.allSatisfy { fits($0, itemWidth) } &&
             shortcutTitles.allSatisfy { fits($0, itemWidth) } &&
             (menuTitle.map { fits($0, itemWidth) } ?? true)
     }

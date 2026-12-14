@@ -169,7 +169,8 @@ struct RemoteToolsMenu: View {
         .menuOrder(.fixed)
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
-        .accessibilityLabel("Quick tools")
+        .accessibilityLabel(Self.title)
+        .accessibilityInputLabels([Text(Self.title), Text("Quick tools")])
         .accessibilityIdentifier("remoteToolsMenu")
         .popover(isPresented: $showingControls) {
             TVControlsPanel(showsHeader: actions.showPanelHeader, usesSystemToolbar: actions.usesSystemToolbar)
