@@ -14,10 +14,11 @@ struct RemoteWindowLayoutTests {
                 #expect(row.shortcuts == Array(priority.prefix(count)))
                 #expect(count == previous || count == previous + 1)
                 previous = count
-                if count > 0 {
-                    #expect(row.itemWidth >= 76 * scale - 0.01)
-                    let used = 3 * (48 * scale + 8) + 10 + 3 * 76 * scale + CGFloat(count) * (row.itemWidth + 8)
-                    #expect(used <= width + 0.01)
+                if width >= 280 {
+                    let outside = 2 * (row.actionWidth + row.spacing + row.capsuleInset)
+                    let used = outside + CGFloat(4 + count) * row.itemWidth
+                    #expect(row.itemWidth >= 44)
+                    #expect(abs(used - width) < 0.01)
                 }
             }
             #expect(previous == 4)
@@ -32,6 +33,23 @@ struct RemoteWindowLayoutTests {
         #expect(RemoteShortcutLayout(width: 820, scale: 1).shortcuts.count == 4)
         #expect(RemoteShortcutLayout(width: 680, scale: 1.32).shortcuts == [.watch])
         #expect(RemoteShortcutLayout(width: 1200, scale: 1.32, accessibilitySize: true).shortcuts.isEmpty)
+    }
+
+    @Test func shortcutBreakpointsRemainStableWithOrWithoutCursor() {
+        for modes in [2, 3] {
+            for (index, width) in [490, 574, 658, 742].enumerated() {
+                let before = RemoteShortcutLayout(width: CGFloat(width - 1), scale: 1, modeCount: modes)
+                let after = RemoteShortcutLayout(width: CGFloat(width), scale: 1, modeCount: modes)
+                #expect(before.shortcuts.count == index)
+                #expect(after.shortcuts.count == index + 1)
+                #expect(after.itemWidth == CGFloat(width - 122) / CGFloat(modes + index + 2))
+            }
+        }
+        let withoutTools = RemoteShortcutLayout(width: 820, scale: 1, hasTools: false)
+        #expect(withoutTools.shortcuts.isEmpty)
+        #expect(withoutTools.itemWidth == 698.0 / 3)
+        let accessible = RemoteShortcutLayout(width: 820, scale: 1, accessibilitySize: true)
+        #expect(accessible.itemWidth == 48)
     }
 
     @Test func oneLongTitleHidesCaptionsAcrossTheWholeBar() {
@@ -55,14 +73,13 @@ struct RemoteWindowLayoutTests {
         // A 721-point iPad window with eight points of padding on each side.
         let layout = RemoteShortcutLayout(width: 705, scale: 1)
         #expect(layout.shortcuts == [.watch, .keyboard, .apps])
-        #expect(layout.modeItemWidth == 76)
-        #expect(layout.itemWidth > layout.modeItemWidth)
+        #expect(layout.itemWidth == 583.0 / 7)
         #expect(layout.actionWidth == 48)
         let phone = RemoteShortcutLayout(width: 370, scale: 1)
         #expect(!phone.showsCaptions(scale: 1, modeTitles: ["D-pad", "Joystick", "Cursor"],
                                     shortcutTitles: [], menuTitle: "More") { _, _ in true })
         let twoModes = RemoteShortcutLayout(width: 370, scale: 1, modeCount: 2)
-        #expect(twoModes.modeItemWidth == 96)
+        #expect(twoModes.itemWidth == 248.0 / 3)
         #expect(twoModes.showsCaptions(scale: 1, modeTitles: ["D-pad", "Joystick"],
                                       shortcutTitles: [], menuTitle: "More") { _, _ in true })
     }

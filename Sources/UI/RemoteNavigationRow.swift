@@ -113,14 +113,15 @@ struct RemoteNavigationRow: View {
         HStack(spacing: layout.spacing) {
             navigationButton("Back", symbol: "arrow.uturn.backward", width: layout.actionWidth, action: back)
                 .accessibilityIdentifier("remoteNavigationBack")
-            HStack(spacing: layout.spacing) {
+            HStack(spacing: 0) {
                 RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
-                                 horizontalInset: layout.pickerInset)
+                                 horizontalInset: 0)
                 if let tools {
                     shortcuts(layout, tools: tools)
-                    RemoteToolsMenu(actions: tools).frame(width: layout.actionWidth, height: height)
+                    RemoteToolsMenu(actions: tools).frame(width: layout.itemWidth, height: height)
                 }
             }
+            .padding(.horizontal, layout.capsuleInset)
             .remoteBarWell()
             navigationButton("Home", symbol: "house.fill", width: layout.actionWidth, action: home)
         }

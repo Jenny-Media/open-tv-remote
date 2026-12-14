@@ -7,11 +7,10 @@ struct RemoteShortcutLayout {
         case watch, keyboard, apps, numbers
     }
 
-    static let modeWidth: CGFloat = 76
+    private static let captionWidth: CGFloat = 76
     let actionWidth: CGFloat
     let spacing: CGFloat
-    let pickerInset: CGFloat
-    let modeItemWidth: CGFloat
+    let capsuleInset: CGFloat
     let shortcuts: [Shortcut]
     let itemWidth: CGFloat
 
@@ -22,22 +21,28 @@ struct RemoteShortcutLayout {
         let narrow = width < actions * (48 * scale + 8) + count * 44 + 10
         actionWidth = narrow ? 44 : 48 * scale
         spacing = narrow ? 4 : 8
-        pickerInset = narrow ? 2 : 5
-        let available = width - actions * (actionWidth + spacing) - 2 * pickerInset
-        let extra = max(0, available - 3 * Self.modeWidth * scale)
-        let capacity = !hasTools || accessibilitySize ? 0 : Int(extra / (Self.modeWidth * scale + spacing))
+        capsuleInset = narrow ? 2 : 5
+        let available = width - 2 * (actionWidth + spacing + capsuleInset)
+
+        // Keep the shortcut breakpoints independent of the number of supported modes.
+        let preferred = Self.captionWidth * scale
+        let extra = max(0, available - (actionWidth + spacing) - 3 * preferred)
+        let capacity = !hasTools || accessibilitySize ? 0 : Int(extra / (preferred + spacing))
         shortcuts = Array(Shortcut.allCases.prefix(capacity))
-        itemWidth = shortcuts.isEmpty ? 0 : min(100 * scale, extra / CGFloat(shortcuts.count) - spacing)
-        modeItemWidth = max(0, available - CGFloat(shortcuts.count) * (itemWidth + spacing)) / count
+
+        // Only Back and Home sit outside the capsule. At accessibility sizes the
+        // text picker needs the remaining space beside a compact More button.
+        let slots = count + CGFloat(shortcuts.count) + (hasTools ? 1 : 0)
+        itemWidth = accessibilitySize ? actionWidth : max(44, available / slots)
     }
 
     func showsCaptions(scale: CGFloat, modeTitles: [String], shortcutTitles: [String], menuTitle: String?,
                        fits: (String, CGFloat) -> Bool) -> Bool {
         // Keep reserved titles in the decision so opening a tool never shifts the other icons.
-        modeItemWidth + 0.5 >= Self.modeWidth * scale &&
-            modeTitles.allSatisfy { fits($0, modeItemWidth) } &&
+        itemWidth + 0.5 >= Self.captionWidth * scale &&
+            modeTitles.allSatisfy { fits($0, itemWidth) } &&
             shortcutTitles.allSatisfy { fits($0, itemWidth) } &&
-            (menuTitle.map { fits($0, actionWidth) } ?? true)
+            (menuTitle.map { fits($0, itemWidth) } ?? true)
     }
 }
 

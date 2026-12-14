@@ -214,6 +214,19 @@ final class JoystickUITests: XCTestCase {
         checkFullWidth(orientation: .portrait, verticalToolbar: true)
     }
 
+    private func assertEvenBarSpacing(_ frames: [CGRect], file: StaticString = #filePath, line: UInt = #line) {
+        // Compare actual touch targets, allowing for rounding at the display's pixel boundaries.
+        guard let first = frames.first, let last = frames.last, frames.count > 1 else {
+            return XCTFail("Expected at least two buttons in the capsule", file: file, line: line)
+        }
+        let step = (last.midX - first.midX) / CGFloat(frames.count - 1)
+        for (index, frame) in frames.enumerated() {
+            XCTAssertEqual(frame.midX, first.midX + CGFloat(index) * step, accuracy: 0.5, file: file, line: line)
+            XCTAssertEqual(frame.width, abs(step), accuracy: 0.5, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.width, 43.9, file: file, line: line)
+        }
+    }
+
     /// Check the rendered row, including windows narrower than the device's landscape display.
     private func checkAdaptiveShortcuts(file: StaticString = #filePath, line: UInt = #line) -> [XCUIElement] {
         let buttons = shortcuts
@@ -231,6 +244,9 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue((minimum...maximum).contains(visible.count),
                       "Expected \(minimum)...\(maximum) shortcuts across \(width) points, got \(visible.count)",
                       file: file, line: line)
+        if !app.buttons["remoteModePicker"].exists {
+            assertEvenBarSpacing((styleButtons + visible + [toolsMenu]).map(\.frame), file: file, line: line)
+        }
         return visible
     }
 
@@ -250,16 +266,17 @@ final class JoystickUITests: XCTestCase {
         let promoted = checkAdaptiveShortcuts()
         let toolButtons = promoted.dropFirst() // Watch stays available while the tool strip is open.
         let originalFrames = promoted.map(\.frame)
-        let positions = styleButtons.map(\.frame)
+        let fixedButtons = styleButtons + [toolsMenu]
+        let positions = fixedButtons.map(\.frame)
         openTool("Number pad")
         let done = app.buttons["closeRemoteTool"]
         XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
         for button in toolButtons { XCTAssertFalse(button.exists) }
-        XCTAssertEqual(styleButtons.map(\.frame), positions)
+        XCTAssertEqual(fixedButtons.map(\.frame), positions)
         done.tap()
         XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
         XCTAssertEqual(promoted.map(\.frame), originalFrames)
-        XCTAssertEqual(styleButtons.map(\.frame), positions)
+        XCTAssertEqual(fixedButtons.map(\.frame), positions)
 
         device.orientation = .landscapeLeft
         let landscape = app.windows.firstMatch.frame
@@ -268,18 +285,18 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.buttons["ipadSwapSides"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         selectMode("cursor", title: "Cursor")
         XCTAssertTrue(app.buttons["lgCursorBack"].waitForExistence(timeout: 5))
-        let splitPositions = styleButtons.map(\.frame)
+        let splitPositions = fixedButtons.map(\.frame)
         let splitShortcuts = checkAdaptiveShortcuts()
         let watch = splitShortcuts.first
         let watchFrame = watch?.frame
         openTool("Watch")
         XCTAssertTrue(app.buttons["Remote"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         if let watch { XCTAssertFalse(watch.exists) }
-        XCTAssertEqual(styleButtons.map(\.frame), splitPositions)
+        XCTAssertEqual(fixedButtons.map(\.frame), splitPositions)
         app.buttons["Remote"].tap()
         XCTAssertTrue(app.buttons["ipadSwapSides"].waitForExistence(timeout: 5))
         if let watch { XCTAssertEqual(watch.frame, watchFrame) }
-        XCTAssertEqual(styleButtons.map(\.frame), splitPositions)
+        XCTAssertEqual(fixedButtons.map(\.frame), splitPositions)
     }
 
     func testAdaptiveBarLandscape() {
@@ -568,6 +585,7 @@ final class JoystickUITests: XCTestCase {
         func checkRow(selected: Int, file: StaticString = #filePath, line: UInt = #line) {
             assertRemoteMenu(file: file, line: line)
             let frames = controls.map { $0.frame }
+            assertEvenBarSpacing(Array(frames.dropFirst().dropLast()), file: file, line: line)
             if positions.isEmpty { positions = frames }
             for (index, frame) in frames.enumerated() {
                 let control = controls[index]
