@@ -314,26 +314,13 @@ struct WatchScreen: View {
         #if os(iOS)
         if closeInHeader, isActive, let returnToRemote {
             if let expansion {
-                Button {
-                    Haptics.selection()
-                    expansion.wrappedValue.toggle()
-                } label: {
-                    headerIcon(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? Text("Show Watch side by side") : Text("Expand Watch"))
-                .accessibilityIdentifier("watchToggleWidth")
+                BrowserWidthButton(expanded: expansion, expandTitle: "Expand Watch",
+                                   collapseTitle: "Show Watch side by side")
+                    .accessibilityIdentifier("watchToggleWidth")
             }
-            Button {
-                Haptics.selection()
-                returnToRemote()
-            } label: {
-                headerIcon("xmark")
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("1", modifiers: .command)
-            .accessibilityLabel("Close Watch")
-            .accessibilityIdentifier("watchReturnToRemote")
+            ToolHeaderButton(symbol: "xmark", title: "Close Watch", action: returnToRemote)
+                .keyboardShortcut("1", modifiers: .command)
+                .accessibilityIdentifier("watchReturnToRemote")
         }
         #endif
     }

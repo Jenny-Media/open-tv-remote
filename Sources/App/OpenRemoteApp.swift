@@ -265,6 +265,7 @@ private struct RemoteTabs: View {
     #if os(iOS)
     @State private var showsBookApps = false
     @AppStorage(RemoteScreen.layoutKey + "watch") private var fullWidthWatch = false
+    @AppStorage(RemoteScreen.layoutKey + "apps") private var fullWidthApps = false
     @State private var fallbackLayout: RemoteWindowLayout?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hidesNativeKeyboard = false
@@ -297,18 +298,15 @@ private struct RemoteTabs: View {
         windowLayout?.fitsSideBySideRemote == true && !dynamicTypeSize.isAccessibilitySize
     }
 
-    // Only a flat, splittable window can change Watch's width. Keep the saved
-    // choice intact when the device rotates or the Duo hinge divides the window.
-    private var watchExpansion: Binding<Bool>? {
-        tab == .watch && canSplitLandscape ? $fullWidthWatch : nil
+    // Apps can temporarily cover Watch. Only the visible browser controls its width.
+    private var browserExpansion: Binding<Bool>? {
+        guard canSplitLandscape else { return nil }
+        if showsBookApps { return $fullWidthApps }
+        return tab == .watch ? $fullWidthWatch : nil
     }
 
     private var showsRemoteControls: Bool {
-        remoteIsActive && watchExpansion?.wrappedValue != true
-    }
-
-    private var usesAppsPane: Bool {
-        usesCompanion && showsRemoteControls
+        remoteIsActive && browserExpansion?.wrappedValue != true
     }
 
     private var landscape: Bool {
@@ -379,7 +377,7 @@ private struct RemoteTabs: View {
             if next == .remote && model.remoteControlMode == .keyboard { hidesNativeKeyboard = false }
         }
         .onChange(of: model.currentID) { _, _ in showsBookApps = false }
-        .onChange(of: usesAppsPane) { _, split in
+        .onChange(of: usesCompanion) { _, split in
             if split && model.showingApps {
                 model.showingApps = false
                 showsBookApps = true
@@ -422,7 +420,7 @@ private struct RemoteTabs: View {
         #if os(iOS)
         RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { showsRemoteControls },
                      selectedTab: $tab, showsBookApps: $showsBookApps, usesCompanion: usesCompanion,
-                     watchExpansion: watchExpansion,
+                     browserExpansion: browserExpansion,
                      windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard.wrappedValue,
                      showsTabletopWatchShortcut: showsTabletopWatchShortcut,
                      toolActions: toolActions,
@@ -453,7 +451,7 @@ private struct RemoteTabs: View {
             model.selectRemoteMode(.keypad)
         }, apps: {
             model.closeRemoteTool()
-            if usesAppsPane { showsBookApps = true }
+            if usesCompanion { showsBookApps = true }
             else { model.showingApps = true }
         }, watch: {
             model.closeRemoteTool()

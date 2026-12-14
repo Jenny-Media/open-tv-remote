@@ -185,12 +185,79 @@ struct RemoteToolsMenu: View {
     }
 }
 
-/// Direct switching and Done are available inside an open tool.
+/// The same hit targets are used in the tool pane and on nested Watch pages.
+struct ToolHeaderButton: View {
+    let symbol: String
+    let title: LocalizedStringResource
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.selection()
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.label)
+                .frame(width: 44, height: 44)
+                .background(KeySurface(shape: Circle()))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+    }
+}
+
+struct BrowserWidthButton: View {
+    @Binding var expanded: Bool
+    let expandTitle: LocalizedStringResource
+    let collapseTitle: LocalizedStringResource
+
+    var body: some View {
+        ToolHeaderButton(symbol: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                         title: expanded ? collapseTitle : expandTitle) {
+            expanded.toggle()
+        }
+    }
+}
+
+struct RemoteToolHeader: View {
+    let title: LocalizedStringResource
+    let closeTitle: LocalizedStringResource
+    var tvName: String?
+    var expansion: Binding<Bool>?
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: tvName == nil ? 24 : 20, weight: .bold, design: .rounded))
+                    .minimumScaleFactor(0.65)
+                    .accessibilityAddTraits(.isHeader)
+                if let tvName {
+                    Text(tvName).font(.caption).foregroundStyle(Theme.secondary)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            if let expansion {
+                BrowserWidthButton(expanded: expansion, expandTitle: "Expand TV Apps",
+                                   collapseTitle: "Show TV Apps side by side")
+                    .accessibilityIdentifier("appsToggleWidth")
+            }
+            ToolHeaderButton(symbol: "xmark", title: closeTitle, action: close)
+                .accessibilityIdentifier("closeRemoteTool")
+        }
+        .frame(height: 44)
+    }
+}
+
+/// Standalone sheets cover the mode bar, so they keep direct switching and Done.
 struct RemoteQuickTools: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var scale
     var showingApps = false
-    var coveredBySheet = false
     let keyboard: () -> Void
     let numbers: () -> Void
     let apps: () -> Void
@@ -201,15 +268,6 @@ struct RemoteQuickTools: View {
     }
 
     var body: some View {
-        if coveredBySheet {
-            // Keep the presenting view stable. Only the sheet owns interactive tools.
-            Color.clear.frame(height: 46 * scale + 4).accessibilityHidden(true)
-        } else {
-            controls
-        }
-    }
-
-    private var controls: some View {
         HStack(spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 tools(showsLabels: true)

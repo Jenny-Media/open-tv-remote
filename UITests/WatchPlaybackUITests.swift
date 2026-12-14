@@ -186,7 +186,12 @@ final class WatchPlaybackUITests: XCTestCase {
         capture("favorites-full-width")
         apps.tap()
         let done = app.buttons["closeRemoteTool"]
+        let appsWidth = app.buttons["appsToggleWidth"]
         XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(bar.isHittable)
+        XCTAssertEqual(appsWidth.label, "Expand TV Apps")
+        appsWidth.tap()
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
         done.tap()
         XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertFalse(bar.exists)
@@ -195,7 +200,8 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertEqual(bar.frame, frame)
         apps.tap()
         XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertTrue(bar.isHittable)
+        XCTAssertEqual(appsWidth.label, "Show TV Apps side by side")
+        XCTAssertFalse(bar.exists)
         done.tap()
         XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertEqual(bar.frame, frame)
