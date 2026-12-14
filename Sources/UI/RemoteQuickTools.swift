@@ -103,7 +103,6 @@ extension RemoteShortcutLayout.Shortcut {
 
 struct RemoteToolShortcut: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.remoteControlScale) private var scale
     let shortcut: RemoteShortcutLayout.Shortcut
     let actions: RemoteToolActions
     let captions: RemoteBarCaptions?
@@ -127,14 +126,10 @@ struct RemoteToolShortcut: View {
             Haptics.selection()
             action()
         } label: {
-            VStack(spacing: 2) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17 * scale, weight: .semibold))
+            RemoteBarLabel(symbol: symbol) {
                 if let captions { captions.label(shortcut.title) }
             }
-            .foregroundStyle(Theme.label)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(KeySurface(shape: RoundedRectangle(cornerRadius: 18)))
+            .symbolVariant(.fill)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

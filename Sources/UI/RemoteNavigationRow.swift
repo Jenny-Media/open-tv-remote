@@ -5,7 +5,7 @@ import UIKit
 /// Decide for the entire group so all buttons keep the same icon baseline.
 struct RemoteBarCaptions {
     let scale: CGFloat
-    let inset: CGFloat
+    private var inset: CGFloat { 10 * scale }
     private let minimumScale: CGFloat = 0.78
     private var size: CGFloat { 12 * scale }
 
@@ -22,9 +22,37 @@ struct RemoteBarCaptions {
             .lineLimit(1)
             .minimumScaleFactor(minimumScale)
             .padding(.horizontal, inset)
+            .frame(height: 15 * scale)
     }
 }
 #endif
+
+struct RemoteBarLabel<Caption: View>: View {
+    @Environment(\.remoteControlScale) private var scale
+    let symbol: String
+    var selected = false
+    @ViewBuilder let caption: () -> Caption
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol)
+                .font(.system(size: 17 * scale, weight: .semibold))
+                .frame(height: 20 * scale)
+            caption()
+        }
+        .foregroundStyle(selected ? Color.black : Theme.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Capsule().fill(selected ? Theme.accent : .clear))
+        .padding(.vertical, 5)
+    }
+}
+
+private extension View {
+    func remoteBarWell() -> some View {
+        background(Capsule().fill(Theme.well))
+            .overlay(Capsule().strokeBorder(.white.opacity(0.05), lineWidth: 1))
+    }
+}
 
 struct RemoteNavigationPress: Equatable {
     let key: RemoteKey
@@ -76,19 +104,8 @@ struct RemoteNavigationRow: View {
             if let tools {
                 let layout = RemoteShortcutLayout(width: width, scale: controlScale,
                                                   accessibilitySize: dynamicTypeSize.isAccessibilitySize)
-                let captions = RemoteBarCaptions(scale: controlScale, inset: 4)
-                let showLabels = !compact && !layout.shortcuts.isEmpty &&
-                    captions.fit(layout.shortcuts.map(\.title), in: layout.itemWidth)
-                ForEach(layout.shortcuts, id: \.self) { shortcut in
-                    if shortcut == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip {
-                        RemoteToolShortcut(shortcut: shortcut, actions: tools, captions: showLabels ? captions : nil)
-                            .frame(width: layout.itemWidth, height: height)
-                    } else {
-                        // The tool strip or page switcher owns this action. Keep the mode targets still.
-                        Color.clear.frame(width: layout.itemWidth, height: height)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
+                if !layout.shortcuts.isEmpty {
+                    shortcutGroup(layout, tools: tools)
                 }
                 RemoteToolsMenu(actions: tools).frame(width: actionWidth, height: height)
             }
@@ -99,6 +116,26 @@ struct RemoteNavigationRow: View {
             navigationButton("Home", symbol: "house.fill", width: actionWidth, action: home)
         }
     }
+
+    #if os(iOS)
+    private func shortcutGroup(_ layout: RemoteShortcutLayout, tools: RemoteToolActions) -> some View {
+        let captions = RemoteBarCaptions(scale: controlScale)
+        let showLabels = !compact && captions.fit(layout.shortcuts.map(\.title), in: layout.itemWidth)
+        let visible = layout.shortcuts.filter { $0 == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip }
+        let gap = RemoteShortcutLayout.spacing
+        // Watch occupies the first slot and the tool strip owns the trailing slots.
+        // Keep their space reserved, but only draw the capsule around visible actions.
+        let width = CGFloat(layout.shortcuts.count) * (layout.itemWidth + gap) - gap
+        return HStack(spacing: gap) {
+            ForEach(visible, id: \.self) { shortcut in
+                RemoteToolShortcut(shortcut: shortcut, actions: tools, captions: showLabels ? captions : nil)
+                    .frame(width: layout.itemWidth, height: height)
+            }
+        }
+        .remoteBarWell()
+        .frame(width: width, height: height, alignment: tools.hasWatchShortcut ? .trailing : .leading)
+    }
+    #endif
 
     private func navigationButton(_ title: LocalizedStringResource, symbol: String, width: CGFloat,
                                   action: @escaping () -> Void) -> some View {
@@ -143,7 +180,7 @@ private struct RemoteModePicker: View {
                 #if os(iOS)
                 // A capsule narrows at the label baseline. Switch the whole row together.
                 // SwiftUI rounds the measured frame to the screen's pixel grid.
-                let captions = RemoteBarCaptions(scale: controlScale, inset: 10 * controlScale)
+                let captions = RemoteBarCaptions(scale: controlScale)
                 let showsLabels = geo.size.height + 0.5 >= RemoteNavigationRow.baseHeight * controlScale &&
                     available + 0.5 >= CGFloat(modes.count) * RemoteShortcutLayout.modeWidth * controlScale &&
                     captions.fit(modes.map(\.styleTitle), in: available / CGFloat(modes.count))
@@ -154,17 +191,11 @@ private struct RemoteModePicker: View {
                         Button {
                             select(mode)
                         } label: {
-                            VStack(spacing: 2) {
-                                Image(systemName: mode.symbol)
-                                    .font(.system(size: 17 * controlScale, weight: .semibold))
+                            RemoteBarLabel(symbol: mode.symbol, selected: selected) {
                                 #if os(iOS)
                                 if showsLabels { captions.label(mode.styleTitle) }
                                 #endif
                             }
-                            .foregroundStyle(selected ? Color.black : Theme.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Capsule().fill(selected ? Theme.accent : .clear))
-                            .padding(.vertical, 5)
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -194,8 +225,7 @@ private struct RemoteModePicker: View {
                 .accessibilityIdentifier("remoteModePicker")
             }
         }
-        .background(Capsule().fill(Theme.well))
-        .overlay(Capsule().strokeBorder(.white.opacity(0.05), lineWidth: 1))
+        .remoteBarWell()
     }
 
     private func select(_ mode: RemoteControlMode) {
