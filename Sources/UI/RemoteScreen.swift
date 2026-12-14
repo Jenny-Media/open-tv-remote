@@ -323,52 +323,52 @@ struct RemoteScreen: View {
 
             ZStack {
                 VStack(spacing: 0) {
-                    if tabletop && !tabletopTyping && layout.controls.height >= 250 {
-                        tabletopNavigation(bufferedTyping: false)
-                    }
-                    HStack(alignment: .top, spacing: 0) {
-                        if tightKeyboard {
-                            compactKeyboard
-                        } else if split {
-                            landscapeRemote(showsInlineKeyboard: showsInlineKeyboard,
-                                            compact: windowHeight < 480, keyboardHeaderInPanel: keyboardHeaderInPanel,
-                                            bounds: paneID)
-                                .environment(\.remoteControlScale, min(1.32, max(1, layout.controls.width / 960)))
-                        } else if tablet {
-                            tabletRemote(width: layout.controls.width, canEditInline: canEditInline)
-                        } else if tabletop {
-                            tabletopInputPane
-                        } else {
-                            remote(showHeader: !book, book: book, wide: wide, compactHeight: layout.usesTrailingShortcuts,
-                                   showsShortcuts: !usesSystemToolbar && !book && !layout.usesTrailingShortcuts,
-                                   showsInlineKeyboard: canEditInline)
-                            if !usesSystemToolbar && layout.usesTrailingShortcuts {
-                                shortcutColumn
+                    // The Duo toolbar can resize the controls while presenting a sheet.
+                    // Reset moving inputs without dismissing the playback destination picker.
+                    VStack(spacing: 0) {
+                        if tabletop && !tabletopTyping && layout.controls.height >= 250 {
+                            tabletopNavigation(bufferedTyping: false)
+                        }
+                        HStack(alignment: .top, spacing: 0) {
+                            if tightKeyboard {
+                                compactKeyboard
+                            } else if split {
+                                landscapeRemote(showsInlineKeyboard: showsInlineKeyboard,
+                                                compact: windowHeight < 480, keyboardHeaderInPanel: keyboardHeaderInPanel,
+                                                bounds: paneID)
+                                    .environment(\.remoteControlScale, min(1.32, max(1, layout.controls.width / 960)))
+                            } else if tablet {
+                                tabletRemote(width: layout.controls.width, canEditInline: canEditInline)
+                            } else if tabletop {
+                                tabletopInputPane
+                            } else {
+                                remote(showHeader: !book, book: book, wide: wide, compactHeight: layout.usesTrailingShortcuts,
+                                       showsShortcuts: !usesSystemToolbar && !book && !layout.usesTrailingShortcuts,
+                                       showsInlineKeyboard: canEditInline)
+                                if !usesSystemToolbar && layout.usesTrailingShortcuts {
+                                    shortcutColumn
+                                }
                             }
                         }
-                    }
-                    if !usesCompanion && !tightKeyboard {
-                        if tablet && showsInlineKeyboard {
-                            // The tablet's tool strip spans both columns, so center its editor there too.
-                            inlineKeyboardEditor
-                                .padding(.vertical, 8)
+                        if !usesCompanion && !tightKeyboard {
+                            if tablet && showsInlineKeyboard {
+                                // The tablet's tool strip spans both columns, so center its editor there too.
+                                inlineKeyboardEditor
+                                    .padding(.vertical, 8)
+                            }
+                            quickTools
+                                .padding(.horizontal, 16)
                         }
-                        quickTools
-                            .padding(.horizontal, 16)
                     }
+                    .id(layout.arrangement)
+                    .id(usesSystemToolbar)
+                    .id(editing || split ? [] : paneID)
                     if showsBookPlayback && showingCompanionWatch {
                         WatchPlaybackDock(placement: .book)
                     }
                 }
-                    // Recreate transient input when its hit targets move. The selected TV,
-                    // navigation page, and mode live above this view.
-                    .id(layout.arrangement)
-                    .id(usesSystemToolbar)
-                    // The landscape companion can own a focused search field. Reset only
-                    // the moving remote controls below, never the entire split view.
-                    .id(editing || split ? [] : paneID)
-                    .frame(width: layout.controls.width, height: layout.controls.height)
-                    .position(x: layout.controls.midX, y: layout.controls.midY)
+                .frame(width: layout.controls.width, height: layout.controls.height)
+                .position(x: layout.controls.midX, y: layout.controls.midY)
 
                 if let companion = layout.companion {
                     let visibleHeight = tabletopTyping ? min(companion.height, max(0, availableHeight - companion.minY)) : companion.height

@@ -16,6 +16,15 @@ extension EnvironmentValues {
 }
 
 extension AppModel {
+    var showsWatchPlaybackDock: Bool {
+        guard let library = watchPlaybackLibrary else { return false }
+        #if os(iOS)
+        return library.playbackPresentation(for: current) != nil || library.isUpdatingPlayback(for: current)
+        #else
+        return true
+        #endif
+    }
+
     func selectWatchControls(_ library: WatchLibraryStore) {
         watchPlaybackProvider = library.provider
     }
@@ -79,6 +88,7 @@ struct WatchScreen: View {
     @Environment(\.watchBrowser) private var watchBrowser
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showingDestinations = false
     @AppStorage(WatchProvider.browsePreferenceKey) private var provider = WatchProvider.jellyfin
 
     var isActive = true
@@ -109,7 +119,7 @@ struct WatchScreen: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let split = !playbackInRemotePane && !dynamicTypeSize.isAccessibilitySize
-                && width >= 760 && !model.watchLibraries.isEmpty
+                && width >= 760 && model.showsWatchPlaybackDock
             // Above a landscape keyboard a full poster and mini player can crowd out every title.
             let compactSearch = inCompanionPane && geometry.size.height < 280 &&
                 watchBrowser.wrappedValue.focusedSearch != nil
@@ -135,6 +145,10 @@ struct WatchScreen: View {
             .frame(maxWidth: .infinity)
         }
         #if os(iOS)
+        // Keep the sheet attached if a playback refresh replaces the idle button with transport controls.
+        .sheet(isPresented: $showingDestinations) {
+            WatchPlayerSheet(showsDestination: true)
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !closeInHeader, isActive, let returnToRemote {
                 Button {
@@ -175,7 +189,9 @@ struct WatchScreen: View {
     private var browser: some View {
         let routes = watchPath.wrappedValue
         return ZStack {
+            // Keep controls on covered pages out of the current page's accessibility hierarchy.
             home
+                .accessibilityElement(children: .contain)
                 .opacity(routes.isEmpty ? 1 : 0)
                 .allowsHitTesting(routes.isEmpty)
                 .accessibilityHidden(!routes.isEmpty)
@@ -184,10 +200,11 @@ struct WatchScreen: View {
                 WatchLibraryPage(route: routes[index], isCurrent: isCurrent, goBack: goBack) {
                     headerActions
                 }
-                    .id(routes[index])
-                    .opacity(isCurrent ? 1 : 0)
-                    .allowsHitTesting(isCurrent)
-                    .accessibilityHidden(!isCurrent)
+                .id(routes[index])
+                .accessibilityElement(children: .contain)
+                .opacity(isCurrent ? 1 : 0)
+                .allowsHitTesting(isCurrent)
+                .accessibilityHidden(!isCurrent)
             }
         }
         .accessibilityAction(.escape, goBack)
@@ -210,10 +227,13 @@ struct WatchScreen: View {
         let playbackGuidance = library?.jellyfinPlaybackGuidance(for: model.current)
         return VStack(spacing: 0) {
             #if os(iOS)
-            header
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .frame(maxWidth: 640)
+            // Offscreen pages stay mounted for scroll restoration. Only expose the current header.
+            if isActive && watchPath.wrappedValue.isEmpty {
+                header
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .frame(maxWidth: 640)
+            }
             #endif
             ScrollView {
                 VStack(alignment: .leading, spacing: compactLibrarySetup ? 10 : 24) {
@@ -265,24 +285,33 @@ struct WatchScreen: View {
             #if os(iOS)
             if compactLibrarySetup && model.watchLibraries.isEmpty { librarySetup }
             #endif
-            if showsSettings { SettingsButton() }
-            if watchPath.wrappedValue.isEmpty { headerActions }
+            headerActions
         }
         .frame(height: 48)
     }
 
     @ViewBuilder private var headerActions: some View {
         #if os(iOS)
+        if isActive, !model.showsWatchPlaybackDock, let library = model.watchPlaybackLibrary {
+            Button {
+                showingDestinations = true
+            } label: {
+                headerIcon("tv")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Playback destination")
+            .accessibilityValue(Text(verbatim: library.playbackTargetLabel(for: model.current)))
+            .accessibilityIdentifier("watchPlaybackPlayerPicker")
+        }
+        #endif
+        if watchPath.wrappedValue.isEmpty && showsSettings { SettingsButton() }
+        #if os(iOS)
         if closeInHeader, isActive, let returnToRemote {
             Button {
                 Haptics.selection()
                 returnToRemote()
             } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.label)
-                    .frame(width: 44, height: 44)
-                    .background(KeySurface(shape: Circle()))
+                headerIcon("xmark")
             }
             .buttonStyle(.plain)
             .keyboardShortcut("1", modifiers: .command)
@@ -293,6 +322,14 @@ struct WatchScreen: View {
     }
 
     #if os(iOS)
+    private func headerIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(Theme.label)
+            .frame(width: 44, height: 44)
+            .background(KeySurface(shape: Circle()))
+    }
+
     private var librarySetup: some View {
         Button {
             model.showingLibrarySetup = true

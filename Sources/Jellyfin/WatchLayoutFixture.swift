@@ -180,6 +180,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
 
     func send(_ command: WatchPlaybackControl, to session: WatchPlayer, seekTicks: Int64?) async throws {
         if command == .playPause { paused.toggle() }
+        if command == .stop { current = nil }
     }
 
     func send(_ command: PlexTransportCommand, to player: String,

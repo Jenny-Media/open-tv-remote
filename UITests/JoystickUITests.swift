@@ -533,8 +533,10 @@ final class JoystickUITests: XCTestCase {
         assertRestored()
 
         device.orientation = .portrait
-        // Wait for the portrait header before tapping the menu at its new position.
+        // Only the active page should expose its header after rotating back to portrait.
         XCTAssertTrue(app.buttons["Settings"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Settings")).count, 1)
+        XCTAssertFalse(app.staticTexts["Watch"].exists)
         toolsMenu.tap()
         XCTAssertTrue(menuItems["Watch"].waitForExistence(timeout: 5))
         XCTAssertFalse(menuItems["Show Side Panel"].exists)

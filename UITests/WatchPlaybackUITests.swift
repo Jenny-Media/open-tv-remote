@@ -11,6 +11,64 @@ final class WatchPlaybackUITests: XCTestCase {
         app.terminate()
     }
 
+    func testIdleWatchKeepsDestinationAvailableFromTheLibrary() {
+        launch(provider: "plex", scenario: "plexIdle", additionalArguments: ["-padMode", "standard"])
+        let library = button(containing: "Demo Library")
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        let picker = element("watchPlaybackPlayerPicker")
+        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(picker.label, "Playback destination")
+        XCTAssertFalse(element("watchNowPlayingPanel").exists)
+        XCTAssertFalse(element("watchMiniPlayer").exists)
+        XCTAssertFalse(app.staticTexts["Nothing playing"].exists)
+        capture("idle-watch")
+        if !library.isHittable { app.swipeUp() }
+        library.tap()
+        XCTAssertTrue(element("watchLibraryGrid").waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertFalse(picker.frame.intersects(app.buttons["watchReturnToRemote"].frame))
+        picker.tap()
+        let target = element("watchCurrentDestination")
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        XCTAssertTrue(target.label.contains("Plex"))
+        capture("destination")
+        app.buttons["watchChoosePlayback-demo-jellyfin"].tap()
+        XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 8))
+        XCTAssertTrue(element("watchLibraryGrid").isHittable)
+        capture("playing")
+        if element("watchOpenPlaybackControls").exists { element("watchOpenPlaybackControls").tap() }
+        let stop = element("watchNowPlayingPanel").buttons["Stop"]
+        XCTAssertTrue(stop.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        stop.tap()
+        XCTAssertTrue(element("watchNowPlayingPanel").waitForNonExistence(timeout: 8))
+        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(picker.label, "Playback destination")
+        XCTAssertTrue((picker.value as? String)?.contains("Jellyfin") == true)
+        XCTAssertFalse(element("watchMiniPlayer").exists)
+        XCTAssertTrue(element("watchLibraryGrid").isHittable)
+    }
+
+    func testIdleWatchWithJoystickInLandscape() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeLeft
+        launch(provider: "plex", scenario: "plexIdle", additionalArguments: ["-padMode", "eyesFree"])
+        let close = app.buttons["watchReturnToRemote"]
+        let picker = element("watchPlaybackPlayerPicker")
+        XCTAssertTrue(button(containing: "Demo Library").waitForExistence(timeout: 8))
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertTrue(close.isHittable)
+        XCTAssertEqual(close.label, "Close Watch")
+        XCTAssertFalse(close.frame.intersects(picker.frame))
+        XCTAssertTrue(app.buttons["eyesFreeBack"].isHittable)
+        XCTAssertFalse(element("watchMiniPlayer").exists)
+        capture("joystick-watch")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["eyesFreeBack"].isHittable)
+    }
+
     func testPlaybackControlsStayAvailableInPlexAndJellyfinLibraries() {
         for (provider, show) in [("plex", "Northbound"), ("jellyfin", "Signal Fires")] {
             openLibrary(provider: provider)

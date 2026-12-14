@@ -820,7 +820,7 @@ struct WatchPlaybackDock: View {
     let placement: Placement
 
     var body: some View {
-        if let library = model.watchPlaybackLibrary {
+        if model.showsWatchPlaybackDock, let library = model.watchPlaybackLibrary {
             switch placement {
             case .sidebar:
                 WatchPlayerPanel(library: library, showsArtwork: true)
@@ -865,7 +865,7 @@ struct WatchPlaybackDock: View {
                     } else {
                         WatchPlaybackPlaceholder(library: library)
                     }
-                    WatchPlayerTarget(provider: library.provider, name: library.playbackTargetName(for: model.current))
+                    WatchPlayerTarget(label: library.playbackTargetLabel(for: model.current))
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -893,7 +893,7 @@ struct WatchPlaybackStatus: View {
     var body: some View {
         if let library = model.watchLibraries.first(where: { $0.playStatus.showsFeedback }) {
             VStack(alignment: .leading, spacing: 4) {
-                WatchPlayerTarget(provider: library.provider, name: library.playbackFeedbackTarget)
+                WatchPlayerTarget(label: library.playerLabel(name: library.playbackFeedbackTarget))
                     .accessibilityIdentifier("watchPlaybackFeedbackTarget")
                 WatchPlaybackFeedback(library: library)
             }
@@ -1035,13 +1035,11 @@ private struct WatchPlayerPicker: View {
     let library: WatchLibraryStore
 
     var body: some View {
-        let tv = model.current
-        let playerName = library.playbackTargetName(for: tv)
         Button {
             showingPlayers = true
         } label: {
             HStack {
-                WatchPlayerTarget(provider: library.provider, name: playerName)
+                WatchPlayerTarget(label: library.playbackTargetLabel(for: model.current))
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -1050,56 +1048,79 @@ private struct WatchPlayerPicker: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("watchPlaybackPlayerPicker")
         .sheet(isPresented: $showingPlayers) {
-            NavigationStack {
-                List {
-                    ForEach(model.watchLibraries, id: \.provider) { candidate in
-                        Section(candidate.provider.name) {
-                            if model.watchLibraries.count > 1 {
-                                Button("Control \(candidate.provider.name)") {
-                                    showingPlayers = false
-                                    model.selectWatchControls(candidate)
-                                }
-                                .accessibilityIdentifier("watchControlProvider-\(candidate.provider.rawValue)")
+            WatchPlayerSheet()
+        }
+    }
+}
+
+struct WatchPlayerSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    var showsDestination = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if showsDestination, let library = model.watchPlaybackLibrary {
+                    WatchPlayerTarget(label: library.playbackTargetLabel(for: model.current))
+                        .accessibilityIdentifier("watchCurrentDestination")
+                }
+                ForEach(model.watchLibraries, id: \.provider) { candidate in
+                    Section(candidate.provider.name) {
+                        if model.watchLibraries.count > 1 {
+                            Button("Control \(candidate.provider.name)") {
+                                dismiss()
+                                model.selectWatchControls(candidate)
                             }
-                            if model.current != nil {
-                                Button("Use selected TV") { select(candidate, player: nil) }
-                            }
-                            ForEach(candidate.availablePlayers(for: model.current)) { player in
-                                let name = player.displayName ?? player.title
-                                Button(name) { select(candidate, player: player) }
-                                    .accessibilityLabel(candidate.provider.name + " · " + name)
-                                    .accessibilityIdentifier("watchChoosePlayback-\(player.id)")
-                            }
+                            .accessibilityIdentifier("watchControlProvider-\(candidate.provider.rawValue)")
+                        }
+                        if model.current != nil {
+                            Button("Use selected TV") { select(candidate, player: nil) }
+                        }
+                        ForEach(candidate.availablePlayers(for: model.current)) { player in
+                            let name = player.displayName ?? player.title
+                            Button(name) { select(candidate, player: player) }
+                                .accessibilityLabel(candidate.provider.name + " · " + name)
+                                .accessibilityIdentifier("watchChoosePlayback-\(player.id)")
                         }
                     }
                 }
-                .navigationTitle("Now Playing")
-                .duoVolumeToolbar()
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { showingPlayers = false }
-                    }
+            }
+            .navigationTitle(showsDestination ? "Playback destination" : "Now Playing")
+            .duoVolumeToolbar()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
                 }
             }
-            #if os(macOS)
-            .frame(minWidth: 360, minHeight: 280)
-            #endif
         }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 280)
+        #endif
     }
 
     private func select(_ candidate: WatchLibraryStore, player: WatchPlayer?) {
-        showingPlayers = false
+        dismiss()
         model.selectWatchPlayback(candidate, player: player)
     }
 }
 
+extension WatchLibraryStore {
+    func playbackTargetLabel(for tv: TVDevice?) -> String {
+        playerLabel(name: playbackTargetName(for: tv))
+    }
+
+    fileprivate func playerLabel(name: String?) -> String {
+        name.map { "\(provider.name) · \($0)" } ?? provider.name
+    }
+}
+
 private struct WatchPlayerTarget: View {
-    let provider: WatchProvider
-    let name: String?
+    let label: String
 
     var body: some View {
         Label {
-            Text(name.map { "\(provider.name) · \($0)" } ?? provider.name)
+            Text(label)
                 .lineLimit(2)
         } icon: {
             Image(systemName: "tv")
