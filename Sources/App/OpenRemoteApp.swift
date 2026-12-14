@@ -535,16 +535,36 @@ private struct DuoVolumeControls: ToolbarContent {
         if toolbarEdge != nil, model.current != nil {
             ToolbarItemGroup(placement: .bottomBar) {
                 if model.supports(.volumeUp) {
-                    Button("Volume up", systemImage: "speaker.plus") { model.press(.volumeUp) }
-                        .buttonRepeatBehavior(.enabled)
+                    volumeKey(.volumeUp, symbol: "speaker.plus")
                 }
                 if model.supports(.volumeDown) {
-                    Button("Volume down", systemImage: "speaker.minus") { model.press(.volumeDown) }
-                        .buttonRepeatBehavior(.enabled)
+                    volumeKey(.volumeDown, symbol: "speaker.minus")
                 }
             }
+            .axisBehavior(.verticalPreferred)
             .visibilityPriority(.high)
         }
+    }
+
+    // Native toolbar buttons only fire once on a hold. Use the rocker's cancellable repeats.
+    private func volumeKey(_ key: RemoteKey, symbol: String) -> some View {
+        let deviceID = model.currentID
+        let mode = model.remoteControlMode
+        // A sheet owns its own volume keys. Stop repeats when the active surface changes.
+        let remoteAvailable = model.remoteCommandsAvailable
+        return KeyCap(shape: Circle(), accessibilityLabel: key.accessibilityName,
+                      repeatAction: model.repeatAction(for: key), usesToolbarTracking: true) {
+            model.press(key)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Theme.accent)
+        }
+        .frame(width: 44, height: 44)
+        .environment(\.remoteRepeatIsCurrent, { _ in
+            model.currentID == deviceID && model.remoteControlMode == mode &&
+                model.remoteCommandsAvailable == remoteAvailable && !model.isConnectionPaused
+        })
     }
 }
 #endif

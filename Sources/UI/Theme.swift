@@ -126,6 +126,7 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
     var holdName = "Hold"
     var repeatAction: ((RemoteInputRequest) async -> Void)? = nil
     var repeatRequiresCurrentConnection = true
+    var usesToolbarTracking = false
     var action: () -> Void
     @ViewBuilder var label: () -> Label
 
@@ -155,6 +156,13 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
             }
             .disabled(!enabled)
             .onChange(of: enabled) { _, enabled in if !enabled { stopRepeating() } }
+            .onChange(of: scenePhase) { _, phase in
+                if repeatAction != nil && phase != .active { stopRepeating() }
+            }
+            .onChange(of: isEnabled) { _, enabled in
+                if repeatAction != nil && !enabled { stopRepeating() }
+            }
+            .onDisappear { stopRepeating() }
     }
 
     @ViewBuilder private var interaction: some View {
@@ -164,6 +172,18 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
                 .overlay {
                     HoldKeyCapTarget(tap: { fire() }, hold: { fireHold(holdAction) },
                                      highlight: { holdHighlighted = $0 })
+                    .accessibilityHidden(true)
+                }
+        } else if usesToolbarTracking, let repeatAction {
+            face(pressed: holdHighlighted)
+                .overlay {
+                    ToolbarKeyTarget { pressed in
+                        stopRepeating()
+                        holdHighlighted = pressed && enabled && isEnabled
+                        guard holdHighlighted else { return }
+                        fire()
+                        startRepeating(repeatAction)
+                    }
                     .accessibilityHidden(true)
                 }
         } else {
@@ -209,13 +229,6 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
                 fire()
                 if let repeatAction { startRepeating(repeatAction) }
             }
-            .onChange(of: scenePhase) { _, phase in
-                if repeatAction != nil && phase != .active { stopRepeating() }
-            }
-            .onChange(of: isEnabled) { _, enabled in
-                if repeatAction != nil && !enabled { stopRepeating() }
-            }
-            .onDisappear { stopRepeating() }
     }
 
     private func face(pressed: Bool) -> some View {
@@ -277,6 +290,40 @@ struct KeyCap<Label: View, S: InsettableShape>: View {
 }
 
 #if os(iOS)
+// The vertical toolbar delays SwiftUI drags. Track touch-down directly and cancel
+// on exit so sliding between adjacent volume keys never keeps a repeat alive.
+private struct ToolbarKeyTarget: UIViewRepresentable {
+    let pressed: (Bool) -> Void
+
+    func makeUIView(context: Context) -> PressButton {
+        let button = PressButton()
+        button.isAccessibilityElement = false
+        return button
+    }
+
+    func updateUIView(_ button: PressButton, context: Context) {
+        button.pressed = pressed
+    }
+
+    final class PressButton: UIButton {
+        var pressed: ((Bool) -> Void)?
+
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            pressed?(true)
+            return true
+        }
+
+        override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            if bounds.contains(touch.location(in: self)) { return true }
+            pressed?(false)
+            return false
+        }
+
+        override func endTracking(_ touch: UITouch?, with event: UIEvent?) { pressed?(false) }
+        override func cancelTracking(with event: UIEvent?) { pressed?(false) }
+    }
+}
+
 private struct HoldKeyCapTarget: UIViewRepresentable {
     let tap: () -> Void
     let hold: () -> Void

@@ -1402,7 +1402,9 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, additionalArguments: ["-padMode", "standard"])
         openTool("Number pad")
         XCTAssertTrue(app.buttons["2"].waitForExistence(timeout: 5))
-        if ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] == "closed" {
+        // Settings identifies the system toolbar even when the test has no posture override.
+        if ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] == "closed" ||
+            app.toolbars.buttons["Settings"].exists {
             assertDuoVolume()
         } else {
             XCTAssertFalse(app.buttons["Volume up"].exists)
@@ -2659,6 +2661,37 @@ final class JoystickUITests: XCTestCase {
             device.orientation = orientation
             try assertVolumeControlsInGestureModes(isLandscape: orientation.isLandscape)
         }
+    }
+
+    func testFoldedDuoVolumeHoldsWaitForThePreviousRepeatAndStopOnRelease() throws {
+        try requireDuoPosture("closed")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { if original.isValidInterfaceOrientation { device.orientation = original } }
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
+            device.orientation = orientation
+            launch(openMode: false, additionalArguments: ["-padMode", "standard", "-demoInteractiveDelayMS", "900"])
+            XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
+            for (label, count) in [("Volume up", 2), ("Volume down", 4)] {
+                let button = app.toolbars.buttons[label]
+                XCTAssertTrue(button.isHittable)
+                assertDelayedHoldSendsOneRepeat(log: keyboardLog, key: label, expectedCount: count) {
+                    button.press(forDuration: 1)
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    func testFoldedDuoVolumeStopsWhenTheTouchLeavesTheButton() throws {
+        try requireDuoPosture("closed")
+        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
+        let up = app.toolbars.buttons["Volume up"]
+        XCTAssertTrue(up.waitForExistence(timeout: 5))
+        let center = up.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let outside = up.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.5))
+        center.press(forDuration: 0.15, thenDragTo: outside, withVelocity: .fast, thenHoldForDuration: 0.7)
+        XCTAssertEqual(keyboardLog.label, "1:Volume up")
     }
 
     func testFoldedDuoOmitsUnsupportedVolumeButtons() throws {
