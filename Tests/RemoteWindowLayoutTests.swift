@@ -34,6 +34,39 @@ struct RemoteWindowLayoutTests {
         #expect(RemoteShortcutLayout(width: 1200, scale: 1.32, accessibilitySize: true).shortcuts.isEmpty)
     }
 
+    @Test func oneLongTitleHidesCaptionsAcrossTheWholeBar() {
+        let layout = RemoteShortcutLayout(width: 820, scale: 1)
+        let modes = ["D-pad", "Joystick", "Cursor"]
+        let tools = ["Watch", "Keyboard", "TV Apps", "Number pad"]
+        func labeled(overflow: String?) -> Bool {
+            layout.showsCaptions(scale: 1, modeTitles: modes, shortcutTitles: tools, menuTitle: "More") {
+                title, width in
+                let required: CGFloat = title == overflow ? 120 : 40
+                return required <= width
+            }
+        }
+        #expect(labeled(overflow: nil))
+        for title in modes + tools + ["More"] {
+            #expect(!labeled(overflow: title))
+        }
+    }
+
+    @Test func captionWidthsFollowTheActualButtonSlots() {
+        // A 721-point iPad window with eight points of padding on each side.
+        let layout = RemoteShortcutLayout(width: 705, scale: 1)
+        #expect(layout.shortcuts == [.watch, .keyboard, .apps])
+        #expect(layout.modeItemWidth == 76)
+        #expect(layout.itemWidth > layout.modeItemWidth)
+        #expect(layout.actionWidth == 48)
+        let phone = RemoteShortcutLayout(width: 370, scale: 1)
+        #expect(!phone.showsCaptions(scale: 1, modeTitles: ["D-pad", "Joystick", "Cursor"],
+                                    shortcutTitles: [], menuTitle: "More") { _, _ in true })
+        let twoModes = RemoteShortcutLayout(width: 370, scale: 1, modeCount: 2)
+        #expect(twoModes.modeItemWidth == 96)
+        #expect(twoModes.showsCaptions(scale: 1, modeTitles: ["D-pad", "Joystick"],
+                                      shortcutTitles: [], menuTitle: "More") { _, _ in true })
+    }
+
     @Test func compactWindowKeepsAllSpaceForTheRemote() {
         let size = CGSize(width: 374, height: 820)
         let layout = RemoteWindowLayout(size: size, division: nil)

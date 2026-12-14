@@ -8,18 +8,36 @@ struct RemoteShortcutLayout {
     }
 
     static let modeWidth: CGFloat = 76
-    static let spacing: CGFloat = 8
-    static let pickerInset: CGFloat = 5
+    let actionWidth: CGFloat
+    let spacing: CGFloat
+    let pickerInset: CGFloat
+    let modeItemWidth: CGFloat
     let shortcuts: [Shortcut]
     let itemWidth: CGFloat
 
-    init(width: CGFloat, scale: CGFloat, accessibilitySize: Bool = false) {
-        let gap = Self.spacing
-        let baseline = 3 * (48 * scale + gap) + 3 * Self.modeWidth * scale + 2 * Self.pickerInset
-        let extra = max(0, width - baseline)
-        let capacity = accessibilitySize ? 0 : Int(extra / (Self.modeWidth * scale + gap))
+    init(width: CGFloat, scale: CGFloat, modeCount: Int = 3, hasTools: Bool = true,
+         accessibilitySize: Bool = false) {
+        let actions: CGFloat = hasTools ? 3 : 2
+        let count = CGFloat(max(1, modeCount))
+        let narrow = width < actions * (48 * scale + 8) + count * 44 + 10
+        actionWidth = narrow ? 44 : 48 * scale
+        spacing = narrow ? 4 : 8
+        pickerInset = narrow ? 2 : 5
+        let available = width - actions * (actionWidth + spacing) - 2 * pickerInset
+        let extra = max(0, available - 3 * Self.modeWidth * scale)
+        let capacity = !hasTools || accessibilitySize ? 0 : Int(extra / (Self.modeWidth * scale + spacing))
         shortcuts = Array(Shortcut.allCases.prefix(capacity))
-        itemWidth = shortcuts.isEmpty ? 0 : min(100 * scale, extra / CGFloat(shortcuts.count) - gap)
+        itemWidth = shortcuts.isEmpty ? 0 : min(100 * scale, extra / CGFloat(shortcuts.count) - spacing)
+        modeItemWidth = max(0, available - CGFloat(shortcuts.count) * (itemWidth + spacing)) / count
+    }
+
+    func showsCaptions(scale: CGFloat, modeTitles: [String], shortcutTitles: [String], menuTitle: String?,
+                       fits: (String, CGFloat) -> Bool) -> Bool {
+        // Keep reserved titles in the decision so opening a tool never shifts the other icons.
+        modeItemWidth + 0.5 >= Self.modeWidth * scale &&
+            modeTitles.allSatisfy { fits($0, modeItemWidth) } &&
+            shortcutTitles.allSatisfy { fits($0, itemWidth) } &&
+            (menuTitle.map { fits($0, actionWidth) } ?? true)
     }
 }
 

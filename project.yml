@@ -113,7 +113,7 @@ targets:
     type: bundle.ui-testing
     platform: iOS
     deploymentTarget: "17.0"
-    sources: [UITests]
+    sources: [UITests, Sources/Core/RemoteWindowLayout.swift]
     dependencies:
       - target: OpenRemote
     settings:

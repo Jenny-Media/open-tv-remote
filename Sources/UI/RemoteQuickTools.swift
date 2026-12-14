@@ -105,7 +105,6 @@ struct RemoteToolShortcut: View {
     @Environment(AppModel.self) private var model
     let shortcut: RemoteShortcutLayout.Shortcut
     let actions: RemoteToolActions
-    let captions: RemoteBarCaptions?
 
     var body: some View {
         switch shortcut {
@@ -126,11 +125,9 @@ struct RemoteToolShortcut: View {
             Haptics.selection()
             action()
         } label: {
-            RemoteBarLabel(symbol: symbol) {
-                if let captions { captions.label(shortcut.title) }
-            }
-            .symbolVariant(.fill)
-            .contentShape(Rectangle())
+            RemoteBarLabel(symbol: symbol, title: shortcut.title)
+                .symbolVariant(.fill)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(shortcut.title)
@@ -139,6 +136,7 @@ struct RemoteToolShortcut: View {
 }
 
 struct RemoteToolsMenu: View {
+    static var title: String { String(localized: "More") }
     @Environment(AppModel.self) private var model
     let actions: RemoteToolActions
     @State private var showingControls = false
@@ -164,7 +162,7 @@ struct RemoteToolsMenu: View {
             Button("Watch", systemImage: "play.rectangle.on.rectangle", action: actions.watch)
                 .keyboardShortcut("2", modifiers: .command)
         } label: {
-            RemoteBarLabel(symbol: "ellipsis") { EmptyView() }
+            RemoteBarLabel(symbol: "ellipsis", title: Self.title)
                 .contentShape(Rectangle())
         }
         // Keep the same top-to-bottom order even when the menu opens by the hinge.
