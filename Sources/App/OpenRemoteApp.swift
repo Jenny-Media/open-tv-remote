@@ -266,7 +266,6 @@ private struct RemoteTabs: View {
     @State private var showsBookApps = false
     @State private var wideWindow = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var showsPaneControls = false
     @State private var hidesNativeKeyboard = false
     #endif
     var usesSystemToolbar = false
@@ -379,8 +378,7 @@ private struct RemoteTabs: View {
         }
         #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
-        .onPreferenceChange(RemotePaneControlsKey.self) { showsPaneControls = $0 }
-        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar && remoteIsActive, showsVolume: !showsPaneControls))
+        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, remoteIsActive: remoteIsActive))
         #endif
     }
 
@@ -490,16 +488,15 @@ private struct RemoteTabs: View {
 private struct DuoRemoteToolbar: ViewModifier {
     @Environment(AppModel.self) private var model
     let isVisible: Bool
-    let showsVolume: Bool
+    let remoteIsActive: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
             content
                 .toolbar {
-                    if isVisible {
-                        actions
-                    }
+                    if isVisible && remoteIsActive { actions }
+                    DuoVolumeControls()
                 }
                 .toolbar(isVisible ? .visible : .automatic, for: .navigationBar)
         } else {
@@ -526,22 +523,67 @@ private struct DuoRemoteToolbar: ViewModifier {
         ToolbarItem(placement: .topBarTrailing) {
             Button("Settings", systemImage: "gearshape.fill") { model.showingSettings = true }
         }
+    }
+}
 
-        if showsVolume && model.current != nil && model.remoteControlMode.isGestureMode {
+@available(iOS 27.1, *)
+private struct DuoVolumeControls: ToolbarContent {
+    @Environment(AppModel.self) private var model
+    @Environment(\.toolbarVerticalEdge) private var toolbarEdge
+
+    var body: some ToolbarContent {
+        if toolbarEdge != nil, model.current != nil {
             ToolbarItemGroup(placement: .bottomBar) {
                 if model.supports(.volumeUp) {
-                    Button("Volume up", systemImage: "speaker.plus") { model.press(.volumeUp) }
-                        .buttonRepeatBehavior(.enabled)
+                    volumeKey(.volumeUp, symbol: "speaker.plus")
                 }
                 if model.supports(.volumeDown) {
-                    Button("Volume down", systemImage: "speaker.minus") { model.press(.volumeDown) }
-                        .buttonRepeatBehavior(.enabled)
+                    volumeKey(.volumeDown, symbol: "speaker.minus")
                 }
             }
+            .axisBehavior(.verticalPreferred)
+            .visibilityPriority(.high)
         }
+    }
+
+    // Native toolbar buttons only fire once on a hold. Use the rocker's cancellable repeats.
+    private func volumeKey(_ key: RemoteKey, symbol: String) -> some View {
+        let deviceID = model.currentID
+        let mode = model.remoteControlMode
+        // A sheet owns its own volume keys. Stop repeats when the active surface changes.
+        let remoteAvailable = model.remoteCommandsAvailable
+        return KeyCap(shape: Circle(), accessibilityLabel: key.accessibilityName,
+                      repeatAction: model.repeatAction(for: key), usesToolbarTracking: true) {
+            model.press(key)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Theme.accent)
+        }
+        .frame(width: 44, height: 44)
+        .environment(\.remoteRepeatIsCurrent, { _ in
+            model.currentID == deviceID && model.remoteControlMode == mode &&
+                model.remoteCommandsAvailable == remoteAvailable && !model.isConnectionPaused
+        })
     }
 }
 #endif
+
+extension View {
+    // Each presented navigation stack owns its own system toolbar.
+    @ViewBuilder
+    func duoVolumeToolbar() -> some View {
+        #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
+        if #available(iOS 27.1, *) {
+            toolbar { DuoVolumeControls() }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
 
 struct PageSwitcher: View {
     static let height: CGFloat = 44

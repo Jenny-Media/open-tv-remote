@@ -24,6 +24,7 @@ struct RemoteGuide: View {
                      text: tvAppsInstructions)
         }
         .navigationTitle("How to use the remote")
+        .duoVolumeToolbar()
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

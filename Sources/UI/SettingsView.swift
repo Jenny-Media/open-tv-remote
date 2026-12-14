@@ -148,6 +148,7 @@ struct SettingsView: View {
                                     .padding()
                             }
                             .navigationTitle("Privacy")
+                            .duoVolumeToolbar()
                         }
                         .font(.footnote)
                         NavigationLink("Open-source license") {
@@ -158,6 +159,7 @@ struct SettingsView: View {
                                     .padding()
                             }
                             .navigationTitle("MIT License")
+                            .duoVolumeToolbar()
                         }
                         .font(.footnote)
                     }
@@ -187,6 +189,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .duoVolumeToolbar()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 if !pinnedLibraries.isEmpty {

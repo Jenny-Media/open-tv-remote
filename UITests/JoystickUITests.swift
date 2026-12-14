@@ -196,19 +196,17 @@ final class JoystickUITests: XCTestCase {
     }
 
     func testFullWidthLandscape() throws {
-        if UIDevice.current.userInterfaceIdiom == .phone,
-           ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] != "closed" {
-            try requireStandardIPhone()
-        }
-        checkFullWidth(orientation: .landscapeLeft)
+        let folded = ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] == "closed"
+        if UIDevice.current.userInterfaceIdiom == .phone && !folded { try requireStandardIPhone() }
+        checkFullWidth(orientation: .landscapeLeft, verticalToolbar: folded)
     }
 
     func testFullWidthOpenDuo() throws {
         try requireDuoPosture("flat-landscape")
-        checkFullWidth(orientation: .portrait)
+        checkFullWidth(orientation: .portrait, verticalToolbar: true)
     }
 
-    private func checkFullWidth(orientation: UIDeviceOrientation) {
+    private func checkFullWidth(orientation: UIDeviceOrientation, verticalToolbar: Bool) {
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
@@ -224,7 +222,11 @@ final class JoystickUITests: XCTestCase {
             let row = navigationBack.frame.union(home.frame)
             let width = app.windows.firstMatch.frame.width
             XCTAssertEqual(row.width > width * 0.65, full, file: file, line: line)
-            XCTAssertEqual(app.buttons["Volume up"].exists, !full, file: file, line: line)
+            if verticalToolbar {
+                assertDuoVolume(file: file, line: line)
+            } else {
+                XCTAssertEqual(app.buttons["Volume up"].exists, !full, file: file, line: line)
+            }
             if full {
                 // Duo reserves one edge for its system toolbar.
                 XCTAssertLessThan(row.minX, width * 0.2, file: file, line: line)
@@ -257,7 +259,7 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Side by Side"].isHittable)
         captureKeyboard("wide-menu")
         app.buttons["TV Controls"].tap()
-        XCTAssertTrue(app.buttons["Volume up"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.popovers.buttons["Volume up"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         captureKeyboard("wide-controls")
         XCTAssertTrue(app.buttons["Mute"].isHittable)
         app.buttons["Close TV Controls"].tap()
@@ -870,7 +872,8 @@ final class JoystickUITests: XCTestCase {
         let remoteStartedOnLeft = stick.frame.midX < swap.frame.midX
         let volume = app.buttons["Volume up"]
         XCTAssertTrue(volume.isHittable)
-        XCTAssertEqual(stick.frame.midX < volume.frame.midX, remoteStartedOnLeft)
+        assertDuoVolume()
+        let volumePosition = volume.frame
         let tvPickers = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Living Room TV"))
         let tv = tvPickers.firstMatch
         XCTAssertEqual(tvPickers.count, 1)
@@ -884,9 +887,8 @@ final class JoystickUITests: XCTestCase {
         }
         XCTAssertEqual(stick.frame.midX < swap.frame.midX, !remoteStartedOnLeft)
         XCTAssertEqual(log.label, "0:None")
-        XCTAssertTrue(app.staticTexts["VOL"].isHittable)
-        XCTAssertEqual(app.buttons.matching(identifier: "Volume up").count, 1)
-        XCTAssertEqual(stick.frame.midX < volume.frame.midX, !remoteStartedOnLeft)
+        assertDuoVolume()
+        XCTAssertEqual(volume.frame, volumePosition)
         XCTAssertEqual(stick.frame.midX < tv.frame.midX, !remoteStartedOnLeft)
         captureKeyboard("Book TV picker on the \(remoteStartedOnLeft ? "left" : "right")")
         tv.tap()
@@ -900,7 +902,7 @@ final class JoystickUITests: XCTestCase {
         launch()
         XCTAssertTrue(swap.waitForExistence(timeout: 5))
         XCTAssertEqual(stick.frame.midX < swap.frame.midX, !remoteStartedOnLeft)
-        XCTAssertEqual(stick.frame.midX < app.buttons["Volume up"].frame.midX, !remoteStartedOnLeft)
+        XCTAssertEqual(app.buttons["Volume up"].frame, volumePosition)
         XCTAssertEqual(stick.frame.midX < tv.frame.midX, !remoteStartedOnLeft)
         XCTAssertEqual(log.label, "0:None")
     }
@@ -1400,10 +1402,17 @@ final class JoystickUITests: XCTestCase {
         launch(openMode: false, additionalArguments: ["-padMode", "standard"])
         openTool("Number pad")
         XCTAssertTrue(app.buttons["2"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Volume up"].exists)
+        // Settings identifies the system toolbar even when the test has no posture override.
+        if ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] == "closed" ||
+            app.toolbars.buttons["Settings"].exists {
+            assertDuoVolume()
+        } else {
+            XCTAssertFalse(app.buttons["Volume up"].exists)
+        }
         openTool("TV Controls")
-        XCTAssertTrue(app.buttons["Volume up"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-        app.buttons["Volume up"].tap()
+        let volume = app.popovers.buttons["Volume up"]
+        XCTAssertTrue(volume.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        volume.tap()
         XCTAssertEqual(keyboardLog.label, "1:Volume up")
         captureKeyboard("numbers-controls")
         app.buttons["Close TV Controls"].tap()
@@ -2654,6 +2663,74 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
+    func testFoldedDuoVolumeHoldsWaitForThePreviousRepeatAndStopOnRelease() throws {
+        try requireDuoPosture("closed")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { if original.isValidInterfaceOrientation { device.orientation = original } }
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeRight] {
+            device.orientation = orientation
+            launch(openMode: false, additionalArguments: ["-padMode", "standard", "-demoInteractiveDelayMS", "900"])
+            XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
+            for (label, count) in [("Volume up", 2), ("Volume down", 4)] {
+                let button = app.toolbars.buttons[label]
+                XCTAssertTrue(button.isHittable)
+                assertDelayedHoldSendsOneRepeat(log: keyboardLog, key: label, expectedCount: count) {
+                    button.press(forDuration: 1)
+                }
+            }
+            app.terminate()
+        }
+    }
+
+    func testFoldedDuoVolumeStopsWhenTheTouchLeavesTheButton() throws {
+        try requireDuoPosture("closed")
+        launch(openMode: false, additionalArguments: ["-padMode", "standard"])
+        let up = app.toolbars.buttons["Volume up"]
+        XCTAssertTrue(up.waitForExistence(timeout: 5))
+        let center = up.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let outside = up.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.5))
+        center.press(forDuration: 0.15, thenDragTo: outside, withVelocity: .fast, thenHoldForDuration: 0.7)
+        XCTAssertEqual(keyboardLog.label, "1:Volume up")
+    }
+
+    func testFoldedDuoOmitsUnsupportedVolumeButtons() throws {
+        try requireDuoPosture("closed")
+        launch(additionalArguments: ["-demoRokuPlayer", "YES"])
+        XCTAssertTrue(toolsMenu.isHittable)
+        XCTAssertFalse(app.buttons["Volume up"].exists)
+        XCTAssertFalse(app.buttons["Volume down"].exists)
+    }
+
+    func testFoldedDuoKeepsVolumeInToolsAndSheets() throws {
+        try requireDuoPosture("closed")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { if original.isValidInterfaceOrientation { device.orientation = original } }
+        device.orientation = .portrait
+        for mode in ["keyboard", "keypad"] {
+            launch(openMode: false, logInput: false, additionalArguments: ["-padMode", mode])
+            XCTAssertTrue(app.buttons["closeRemoteTool"].waitForExistence(timeout: 5))
+            assertDuoVolume()
+            captureKeyboard("Duo volume " + mode)
+            app.terminate()
+        }
+        launch(openMode: false, watch: true)
+        XCTAssertTrue(app.buttons["All apps"].waitForExistence(timeout: 5))
+        assertDuoVolume()
+        captureKeyboard("Duo volume Watch")
+        app.buttons["All apps"].tap()
+        XCTAssertTrue(app.buttons["Open YouTube"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        assertDuoVolume()
+        captureKeyboard("Duo volume TV Apps")
+        app.terminate()
+
+        launch(openMode: false, additionalArguments: ["-demoSheet", "settings"])
+        XCTAssertTrue(app.switches["Haptic Feedback"].waitForExistence(timeout: 5))
+        assertDuoVolume()
+        captureKeyboard("Duo volume Settings")
+    }
+
     func testFoldedDuoTVControlsGridFitsBothOrientations() throws {
         try requireDuoPosture("closed")
         let device = XCUIDevice.shared
@@ -2666,7 +2743,7 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 5))
             let window = app.windows.firstMatch.frame
             XCTAssertEqual(window.width > window.height, orientation.isLandscape)
-            assertRemoteControlGrid()
+            assertRemoteControlGrid(verticalToolbar: true)
             XCTAssertTrue(app.buttons["Mute"].isHittable)
             XCTAssertLessThanOrEqual(app.buttons["Mute"].frame.maxY, window.maxY)
             captureKeyboard(orientation.isLandscape ? "Duo folded landscape TV controls grid" : "Duo folded portrait TV controls grid")
@@ -2674,14 +2751,28 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
-    private func assertRemoteControlGrid() {
+    private func assertDuoVolume(file: StaticString = #filePath, line: UInt = #line) {
+        func volumeButton(_ label: String) -> XCUIElement? {
+            // A sheet can leave the covered toolbar in the accessibility hierarchy.
+            let buttons = app.toolbars.buttons.matching(identifier: label).allElementsBoundByIndex.filter(\.isHittable)
+            XCTAssertEqual(buttons.count, 1, label, file: file, line: line)
+            return buttons.first
+        }
+        guard let up = volumeButton("Volume up"), let down = volumeButton("Volume down") else { return }
+        XCTAssertFalse(app.staticTexts["VOL"].exists, file: file, line: line)
+        XCTAssertEqual(up.frame.midX, down.frame.midX, accuracy: 1, file: file, line: line)
+        XCTAssertLessThan(up.frame.midY, down.frame.midY, file: file, line: line)
+    }
+
+    private func assertRemoteControlGrid(verticalToolbar: Bool = false) {
         let menu = app.buttons["Menu"]
         let input = app.buttons["Input"]
         let info = app.buttons["Info"]
         let volumeUp = app.buttons["Volume up"]
         let volumeDown = app.buttons["Volume down"]
         XCTAssertTrue(app.staticTexts["CH"].isHittable)
-        XCTAssertTrue(app.staticTexts["VOL"].isHittable)
+        if verticalToolbar { assertDuoVolume() }
+        else { XCTAssertTrue(app.staticTexts["VOL"].isHittable) }
         XCTAssertEqual(menu.frame.midY, input.frame.midY, accuracy: 1)
         XCTAssertEqual(menu.frame.midX, info.frame.midX, accuracy: 1)
         XCTAssertEqual(volumeUp.frame.midX, volumeDown.frame.midX, accuracy: 1)
@@ -2791,8 +2882,7 @@ final class JoystickUITests: XCTestCase {
         let windowFrame = app.windows.firstMatch.frame
         let volumeGroup = increase.frame.union(decrease.frame)
         if app.buttons["Mute"].exists {
-            // A wide window keeps the TV controls in the companion pane.
-            assertRemoteControlGrid()
+            assertRemoteControlGrid(verticalToolbar: true)
             XCTAssertTrue(increase.isHittable)
             XCTAssertTrue(decrease.isHittable)
             XCTAssertLessThanOrEqual(volumeGroup.maxY, windowFrame.maxY)

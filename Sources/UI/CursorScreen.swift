@@ -156,6 +156,7 @@ private struct CursorControls: View {
                 }
                 .formStyle(.grouped)
                 .navigationTitle("Cursor Settings")
+                .duoVolumeToolbar()
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { showingCursorSettings = false }

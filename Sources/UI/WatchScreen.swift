@@ -60,6 +60,7 @@ struct WatchLibrarySetupSheet: View {
                 }
             }
             .navigationTitle("Media servers")
+            .duoVolumeToolbar()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

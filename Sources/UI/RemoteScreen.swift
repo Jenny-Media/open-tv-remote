@@ -425,7 +425,6 @@ struct RemoteScreen: View {
                 if focused { hidesNativeKeyboard = false }
                 else if showsInlineKeyboard && !model.typesLive && nativeKeyboardIsActive { hidesNativeKeyboard = true }
             }
-            .preference(key: RemotePaneControlsKey.self, value: usesCompanion || tablet)
             .onChange(of: layout.controls) { _, _ in heldHardwareKeys.removeAll() }
             .onChange(of: layout.arrangement) { _, _ in heldHardwareKeys.removeAll() }
             .onChange(of: usesSystemToolbar) { _, _ in heldHardwareKeys.removeAll() }
@@ -624,10 +623,10 @@ struct RemoteScreen: View {
                                     // The native suggestion bar can leave room for just two rows.
                                     let twoRows = viewport.size.height < 160 && viewport.size.width >= 338
                                     let available = twoRows ? (viewport.size.height - 18) / 2 : (viewport.size.height - 28) / 3
-                                    TVControls(twoRows: twoRows)
+                                    TVControls(twoRows: twoRows, showsVolumeRocker: !usesSystemToolbar)
                                         .environment(\.remoteControlScale, min(48, max(44, available)) / 48)
                                 } else {
-                                    TVControls()
+                                    TVControls(showsVolumeRocker: !usesSystemToolbar)
                                 }
                                 if !compact {
                                     swapSidesButton(remoteOnRight: flat ? $tabletRemoteOnRight : $bookRemoteOnRight,
@@ -1278,7 +1277,7 @@ struct RemoteScreen: View {
                     HStack(alignment: .top, spacing: 16) {
                         pad.frame(height: mode == .keypad ? KeypadView.minimumHeight : 192)
                         if !book {
-                            TVControls()
+                            TVControls(showsVolumeRocker: !usesSystemToolbar)
                         }
                     }
                     .padding(.horizontal, 5)
@@ -1340,7 +1339,7 @@ struct RemoteScreen: View {
             ScrollView {
                 HStack(spacing: 24) {
                     DPadView().frame(width: size, height: size)
-                    TVControls().frame(maxWidth: 340)
+                    TVControls(showsVolumeRocker: !usesSystemToolbar).frame(maxWidth: 340)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height)
@@ -1361,7 +1360,7 @@ struct RemoteScreen: View {
                     pad.frame(height: compactNumbers ? KeypadView.minimumHeight : padHeight)
                         .padding(.vertical, 4)
                     if mode != .keyboard && !book {
-                        TVControls()
+                        TVControls(showsVolumeRocker: !usesSystemToolbar)
                     }
                 }
                 .padding(.bottom, compactNumbers ? 4 : 20)
@@ -1501,7 +1500,7 @@ struct RemoteScreen: View {
 }
 
 #if os(iOS)
-struct RemotePaneControlsKey: PreferenceKey {
+private struct RemotePaneControlsKey: PreferenceKey {
     static let defaultValue = false
 
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
@@ -1603,6 +1602,7 @@ private struct TVControls: View {
     var showsSectionTitles = true
     var blocksMenuAndInputDuringReconnect = false
     var twoRows = false
+    var showsVolumeRocker = true
 
     private static let menu = Control(key: .menu, symbol: "line.3.horizontal")
     private static let input = Control(key: .input, symbol: "rectangle.portrait.and.arrow.right")
@@ -1662,7 +1662,7 @@ private struct TVControls: View {
         let leadingUtilities = supported(Self.leadingUtilityColumn)
         let trailingUtilities = supported(Self.trailingUtilityColumn)
         let showsChannel = !supported(Self.channel).isEmpty
-        let showsVolume = !supported(Self.volumeRocker).isEmpty
+        let showsVolume = showsVolumeRocker && !supported(Self.volumeRocker).isEmpty
         let bottomKeys = supported(Self.bottomRow)
         return VStack(spacing: gap) {
             if !leadingUtilities.isEmpty || !trailingUtilities.isEmpty || showsChannel || showsVolume ||
@@ -1709,7 +1709,7 @@ private struct TVControls: View {
             if content == .all {
                 group("TV", keys: [Self.menu, Self.input, Self.info, Self.search])
                 group("Channel", keys: Self.channel)
-                group("Volume", keys: Self.volume)
+                group("Volume", keys: showsVolumeRocker ? Self.volume : [Self.mute])
                 group("Playback", keys: Self.playback)
             }
             if content == .volume { group("Volume", keys: Self.volume) }

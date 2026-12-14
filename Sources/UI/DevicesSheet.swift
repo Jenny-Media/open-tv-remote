@@ -104,6 +104,7 @@ struct DevicesSheet: View {
                 }
             }
             .navigationTitle("TVs")
+            .duoVolumeToolbar()
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -211,6 +212,7 @@ private struct ManualAddSheet: View {
             }
             .formStyle(.grouped)
             .navigationTitle("Add TV")
+            .duoVolumeToolbar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
