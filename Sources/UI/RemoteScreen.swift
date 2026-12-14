@@ -356,7 +356,7 @@ struct RemoteScreen: View {
                         quickTools
                             .padding(.horizontal, 16)
                     }
-                    if showsBookPlayback && selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue {
+                    if showsBookPlayback && showingCompanionWatch {
                         WatchPlaybackDock(placement: .book)
                     }
                 }
@@ -390,7 +390,6 @@ struct RemoteScreen: View {
                                     tabletopCompanion(keyboard: tabletopTyping)
                                 }
                                 quickTools.padding(.horizontal, 16)
-                                companionTabs
                             }
                             .id([companion.minX, companion.minY, companion.width, companion.height])
                         } else {
@@ -471,19 +470,14 @@ struct RemoteScreen: View {
         }
     }
 
-    private var showsCompanionTabs: Bool {
+    private var showingCompanionWatch: Bool {
         selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue
-    }
-
-    @ViewBuilder private var companionTabs: some View {
-        if showsCompanionTabs {
-            PageSwitcher(tab: selectedTab)
-        }
     }
 
     private func companionWatch(showsPlaybackDock: Bool, showsSettings: Bool, compactLibrarySetup: Bool = false) -> some View {
         WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true, showsSettings: showsSettings,
-                    compactLibrarySetup: compactLibrarySetup, openApps: toolActions.apps)
+                    compactLibrarySetup: compactLibrarySetup, openApps: toolActions.apps,
+                    closeInHeader: true, returnToRemote: { selectedTab.wrappedValue = .remote })
     }
 
     // A temporary tool can use both panes without overwriting the underlying mode's choice.
@@ -543,7 +537,7 @@ struct RemoteScreen: View {
         var actions = toolActions
         actions.fullWidth = fullWidth
         actions.sidePanelOnLeft = tabletRemoteOnRight
-        actions.hasWatchShortcut = showsCompanionTabs || showsTabletopWatchShortcut
+        actions.hasWatchShortcut = showingCompanionWatch || showsTabletopWatchShortcut
         actions.showsToolStrip = showsToolStrip
         actions.offersTVControls = offersControls
         actions.showPanelHeader = showsHeader
@@ -662,7 +656,6 @@ struct RemoteScreen: View {
                 }
                 quickTools.padding(.horizontal, 12)
             }
-            companionTabs
         }
     }
 

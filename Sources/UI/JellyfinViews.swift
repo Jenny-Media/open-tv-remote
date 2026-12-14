@@ -291,12 +291,13 @@ private struct WatchLibraryLink<Label: View>: View {
     }
 }
 
-struct WatchLibraryPage: View {
+struct WatchLibraryPage<Trailing: View>: View {
     @Environment(AppModel.self) private var model
     @Environment(\.watchBrowserIsActive) private var browserIsActive
     let route: WatchLibraryRoute
     let isCurrent: Bool
     let goBack: () -> Void
+    @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
         let library = route.provider == .jellyfin ? model.jellyfin : model.plex
@@ -336,6 +337,7 @@ struct WatchLibraryPage: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(pinned ? "Unpin" : "Pin to Watch")
                 }
+                if isCurrent { trailing() }
             }
             .padding(.horizontal, 8)
 

@@ -59,7 +59,7 @@ final class JoystickUITests: XCTestCase {
     private func assertRemoteMenu(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(toolsMenu.isHittable, file: file, line: line)
         XCTAssertGreaterThanOrEqual(toolsMenu.frame.height, 43.9, file: file, line: line)
-        for id in ["remoteKeyboardShortcut", "remoteMode-keypad", "Remote"] {
+        for id in ["remoteKeyboardShortcut", "remoteMode-keypad", "watchReturnToRemote"] {
             XCTAssertFalse(app.buttons[id].exists, id, file: file, line: line)
         }
     }
@@ -297,10 +297,10 @@ final class JoystickUITests: XCTestCase {
         let watch = splitShortcuts.first
         let watchFrame = watch?.frame
         openTool("Watch")
-        XCTAssertTrue(app.buttons["Remote"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["watchReturnToRemote"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         if let watch { XCTAssertFalse(watch.exists) }
         XCTAssertEqual(splitButtons.map(\.frame), splitPositions)
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         XCTAssertTrue(app.buttons["ipadSwapSides"].waitForExistence(timeout: 5))
         if let watch { XCTAssertEqual(watch.frame, watchFrame) }
         XCTAssertEqual(splitButtons.map(\.frame), splitPositions)
@@ -331,7 +331,7 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(button.isHittable)
             button.tap()
             if index == 0 {
-                let remote = app.buttons["Remote"]
+                let remote = app.buttons["watchReturnToRemote"]
                 XCTAssertTrue(remote.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertFalse(button.exists)
                 XCTAssertFalse(app.buttons["remoteHideSidePanel"].exists)
@@ -522,7 +522,7 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Mute"].wait(for: \.isHittable, toEqual: true, timeout: 5))
             captureKeyboard("browsing-controls-" + browser)
             app.buttons["Close TV Controls"].tap()
-            let close = app.buttons[browser == "Watch" ? "Remote" : "closeRemoteTool"]
+            let close = app.buttons[browser == "Watch" ? "watchReturnToRemote" : "closeRemoteTool"]
             XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
             close.tap()
             assertRestored()
@@ -540,7 +540,7 @@ final class JoystickUITests: XCTestCase {
         XCTAssertFalse(menuItems["Show Side Panel"].exists)
         XCTAssertFalse(menuItems["Hide Side Panel"].exists)
         menuItems["Watch"].tap()
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         device.orientation = .landscapeRight
         assertRestored()
     }
@@ -652,6 +652,18 @@ final class JoystickUITests: XCTestCase {
         if navigationOnly { return }
         menuItems["Watch"].tap()
         capture("watch", showing: app.buttons["All apps"])
+        let exitWatch = app.buttons["watchReturnToRemote"]
+        XCTAssertEqual(app.buttons.matching(identifier: "watchReturnToRemote").count, 1)
+        XCTAssertFalse(app.buttons["Watch"].exists)
+        XCTAssertTrue(exitWatch.isHittable)
+        XCTAssertGreaterThanOrEqual(exitWatch.frame.height, 44)
+        if hasCompanion {
+            XCTAssertEqual(exitWatch.label, "Close Watch")
+            XCTAssertLessThan(exitWatch.frame.maxY, app.buttons["All apps"].frame.minY)
+        } else {
+            XCTAssertEqual(exitWatch.label, "Remote")
+            XCTAssertGreaterThan(exitWatch.frame.midY, window.height * 0.8)
+        }
         if hasCompanion {
             assertGestureBack("lgCursorBack", below: cursor)
             XCTAssertEqual(app.buttons["lgCursorBack"].frame, backPosition)
@@ -661,10 +673,10 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(home.isHittable)
             XCTAssertTrue(selection.isHittable)
             XCTAssertEqual(cursor.frame, panel)
-            XCTAssertGreaterThan(home.frame.minY, app.buttons["Watch"].frame.maxY)
+            XCTAssertGreaterThan(home.frame.minY, app.buttons["watchReturnToRemote"].frame.maxY)
             XCTAssertLessThan(home.frame.maxY, cursor.frame.minY)
         }
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         XCTAssertTrue(cursor.wait(for: \.isHittable, toEqual: true, timeout: 5))
 
         openTool("TV Apps")
@@ -790,7 +802,7 @@ final class JoystickUITests: XCTestCase {
         app.buttons["closeRemoteTool"].tap()
         XCTAssertTrue(app.buttons["OK"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         openTool("Watch")
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         XCTAssertFalse(zero.exists)
     }
 
@@ -1140,7 +1152,7 @@ final class JoystickUITests: XCTestCase {
 
             for browser in ["Watch", "TV Apps"] {
                 openTool(browser)
-                let close = app.buttons[browser == "Watch" ? "Remote" : "closeRemoteTool"]
+                let close = app.buttons[browser == "Watch" ? "watchReturnToRemote" : "closeRemoteTool"]
                 XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertEqual(row.map(\.frame), positions, browser)
                 XCTAssertFalse(app.buttons["TV Controls"].exists)
@@ -1164,8 +1176,7 @@ final class JoystickUITests: XCTestCase {
         let swap = app.buttons["bookSwapSides"]
         XCTAssertTrue(swap.waitForExistence(timeout: 5))
         let initialRemoteIsOnLeft = stick.frame.midX < swap.frame.midX
-        let remote = app.buttons["Remote"]
-        let watch = app.buttons["Watch"]
+        let remote = app.buttons["watchReturnToRemote"]
         let watchTitle = app.staticTexts["Watch"].firstMatch
         let allApps = app.buttons["All apps"]
         let appsTitle = app.staticTexts["Apps"]
@@ -1192,7 +1203,8 @@ final class JoystickUITests: XCTestCase {
             assertInCompanion(watchTitle)
             assertInCompanion(allApps)
             assertInCompanion(remote)
-            assertInCompanion(watch)
+            XCTAssertEqual(remote.label, "Close Watch")
+            XCTAssertFalse(app.buttons["Watch"].exists)
             assertGestureBack("eyesFreeBack", below: stick)
             XCTAssertEqual(stick.frame, remoteFrame)
             XCTAssertFalse(swap.exists)
@@ -2257,7 +2269,7 @@ final class JoystickUITests: XCTestCase {
             }
 
             openWatchFromTabletopKeyboard(usingShortcut: buffered)
-            app.buttons["Remote"].tap()
+            app.buttons["watchReturnToRemote"].tap()
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             if buffered {
                 XCTAssertEqual(draft.value as? String, "Nature documentaries")
@@ -2712,8 +2724,8 @@ final class JoystickUITests: XCTestCase {
             watch.tap()
         }
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Watch"].isSelected)
-        XCTAssertTrue(app.buttons["Remote"].isHittable)
+        XCTAssertEqual(app.buttons["watchReturnToRemote"].label, "Close Watch")
+        XCTAssertTrue(app.buttons["watchReturnToRemote"].isHittable)
     }
 
     func testEnteringTabletopMovesTheOpenDraftInline() throws {
@@ -2805,7 +2817,7 @@ final class JoystickUITests: XCTestCase {
             XCTAssertTrue(mute.wait(for: \.isHittable, toEqual: true, timeout: 5))
             captureKeyboard("short-tabletop-" + browser)
             app.buttons["Close TV Controls"].tap()
-            let close = app.buttons[browser == "Watch" ? "Remote" : "closeRemoteTool"]
+            let close = app.buttons[browser == "Watch" ? "watchReturnToRemote" : "closeRemoteTool"]
             XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
             XCTAssertFalse(mute.exists)
             close.tap()

@@ -87,6 +87,8 @@ struct WatchScreen: View {
     var showsSettings = true
     var compactLibrarySetup = false
     var openApps: (() -> Void)?
+    var closeInHeader = false
+    var returnToRemote: (() -> Void)?
 
     private struct PlexPoll: Equatable {
         let playerID: String
@@ -132,6 +134,29 @@ struct WatchScreen: View {
             .frame(maxWidth: 1080, maxHeight: .infinity)
             .frame(maxWidth: .infinity)
         }
+        #if os(iOS)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !closeInHeader, isActive, let returnToRemote {
+                Button {
+                    Haptics.selection()
+                    returnToRemote()
+                } label: {
+                    Label("Remote", systemImage: "av.remote")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.label)
+                        .padding(.horizontal, 24)
+                        .frame(minHeight: 44)
+                        .background(KeySurface(shape: Capsule()))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("1", modifiers: .command)
+                .accessibilityIdentifier("watchReturnToRemote")
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        #endif
         .background(Theme.background.ignoresSafeArea())
         .background {
             if isActive && scenePhase == .active {
@@ -156,7 +181,9 @@ struct WatchScreen: View {
                 .accessibilityHidden(!routes.isEmpty)
             ForEach(routes.indices, id: \.self) { index in
                 let isCurrent = index == routes.count - 1
-                WatchLibraryPage(route: routes[index], isCurrent: isCurrent, goBack: goBack)
+                WatchLibraryPage(route: routes[index], isCurrent: isCurrent, goBack: goBack) {
+                    headerActions
+                }
                     .id(routes[index])
                     .opacity(isCurrent ? 1 : 0)
                     .allowsHitTesting(isCurrent)
@@ -181,39 +208,49 @@ struct WatchScreen: View {
         let libraries = model.watchLibraries
         let library = libraries.first { $0.provider == provider } ?? libraries.first
         let playbackGuidance = library?.jellyfinPlaybackGuidance(for: model.current)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: compactLibrarySetup ? 10 : 24) {
-                header
-                if libraries.count > 1, let library {
-                    Picker("Media servers", selection: Binding(get: { library.provider }, set: { provider = $0 })) {
-                        ForEach(libraries, id: \.provider) { library in
-                            Text(library.provider.name).tag(library.provider)
+        return VStack(spacing: 0) {
+            #if os(iOS)
+            header
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .frame(maxWidth: 640)
+            #endif
+            ScrollView {
+                VStack(alignment: .leading, spacing: compactLibrarySetup ? 10 : 24) {
+                    #if os(macOS)
+                    header
+                    #endif
+                    if libraries.count > 1, let library {
+                        Picker("Media servers", selection: Binding(get: { library.provider }, set: { provider = $0 })) {
+                            ForEach(libraries, id: \.provider) { library in
+                                Text(library.provider.name).tag(library.provider)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("watchBrowseProvider")
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("watchBrowseProvider")
+                    if let library {
+                        WatchJellyfinPlaybackActions(guidance: playbackGuidance).environment(library)
+                    }
+                    if let library, !library.pins.isEmpty {
+                        WatchPinnedGrid().environment(library)
+                    }
+                    if let library {
+                        WatchLibraryRows()
+                            .environment(library)
+                            .id(library.provider)
+                    }
+                    apps
+                    #if os(iOS)
+                    if library == nil && !compactLibrarySetup { librarySetup }
+                    #endif
                 }
-                if let library {
-                    WatchJellyfinPlaybackActions(guidance: playbackGuidance).environment(library)
-                }
-                if let library, !library.pins.isEmpty {
-                    WatchPinnedGrid().environment(library)
-                }
-                if let library {
-                    WatchLibraryRows()
-                        .environment(library)
-                        .id(library.provider)
-                }
-                apps
-                #if os(iOS)
-                if library == nil && !compactLibrarySetup { librarySetup }
-                #endif
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
         }
         .background(Theme.background)
         .environment(\.watchJellyfinPlaybackGuidance, playbackGuidance)
@@ -222,13 +259,37 @@ struct WatchScreen: View {
     private var header: some View {
         HStack {
             Text("Watch").font(.system(size: 28, weight: .bold, design: .rounded))
-            Spacer()
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+            Spacer(minLength: 0)
             #if os(iOS)
             if compactLibrarySetup && model.watchLibraries.isEmpty { librarySetup }
             #endif
             if showsSettings { SettingsButton() }
+            if watchPath.wrappedValue.isEmpty { headerActions }
         }
         .frame(height: 48)
+    }
+
+    @ViewBuilder private var headerActions: some View {
+        #if os(iOS)
+        if closeInHeader, isActive, let returnToRemote {
+            Button {
+                Haptics.selection()
+                returnToRemote()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.label)
+                    .frame(width: 44, height: 44)
+                    .background(KeySurface(shape: Circle()))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("1", modifiers: .command)
+            .accessibilityLabel("Close Watch")
+            .accessibilityIdentifier("watchReturnToRemote")
+        }
+        #endif
     }
 
     #if os(iOS)

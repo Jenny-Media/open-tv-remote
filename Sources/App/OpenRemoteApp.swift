@@ -264,7 +264,7 @@ private struct RemoteTabs: View {
     @State private var nextTool: SheetDestination?
     #if os(iOS)
     @State private var showsBookApps = false
-    @State private var wideWindow = false
+    @State private var fallbackLayout: RemoteWindowLayout?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hidesNativeKeyboard = false
     #endif
@@ -278,7 +278,7 @@ private struct RemoteTabs: View {
     }
     private var usesCompanion: Bool {
         #if os(iOS)
-        let wide = windowLayoutWithoutKeyboard.wrappedValue?.fitsSideBySideRemote ?? wideWindow
+        let wide = windowLayout?.fitsSideBySideRemote == true
         return isBook || isTabletop || (wide && !dynamicTypeSize.isAccessibilitySize)
         #else
         return false
@@ -289,19 +289,20 @@ private struct RemoteTabs: View {
     private var locksRemotePage: Bool { model.remoteControlMode.isGestureMode && remoteIsActive }
 
     #if os(iOS)
+    private var windowLayout: RemoteWindowLayout? {
+        windowLayoutWithoutKeyboard.wrappedValue ?? fallbackLayout
+    }
+
+    private var landscape: Bool {
+        guard let bounds = windowLayout?.controls else { return false }
+        return bounds.width > bounds.height
+    }
+
     private var showsTabletopWatchShortcut: Bool {
         isTabletop && tab == .remote && model.remoteControlMode == .keyboard &&
             model.remoteCommandsAvailable && !hidesNativeKeyboard
     }
     #endif
-
-    private var showsPageSwitcher: Bool {
-        #if os(iOS)
-        return !usesCompanion && tab == .watch
-        #else
-        return !locksRemotePage
-        #endif
-    }
 
     var body: some View {
         @Bindable var model = model
@@ -316,11 +317,13 @@ private struct RemoteTabs: View {
             }
             #endif
         }
+        #if os(macOS)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsPageSwitcher {
+            if !locksRemotePage {
                 PageSwitcher(tab: $tab)
             }
         }
+        #endif
         .background(Theme.background.ignoresSafeArea())
         .sheet(isPresented: $model.showingKeyboard, onDismiss: finishToolSheet) {
             KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing,
@@ -346,9 +349,9 @@ private struct RemoteTabs: View {
         .background {
             if windowLayoutWithoutKeyboard.wrappedValue == nil {
                 Color.clear
-                    .onGeometryChange(for: Bool.self) { geometry in
-                        RemoteWindowLayout(size: geometry.size, division: nil).fitsSideBySideRemote
-                    } action: { wideWindow = $0 }
+                    .onGeometryChange(for: RemoteWindowLayout.self) { geometry in
+                        RemoteWindowLayout(size: geometry.size, division: nil)
+                    } action: { fallbackLayout = $0 }
                     .ignoresSafeArea(.keyboard)
             }
         }
@@ -449,7 +452,8 @@ private struct RemoteTabs: View {
                 .allowsHitTesting(remoteIsActive)
                 .accessibilityHidden(!remoteIsActive || coveredBySheet)
             if !usesCompanion {
-                WatchScreen(isActive: tab == .watch, openApps: toolActions.apps)
+                WatchScreen(isActive: tab == .watch, openApps: toolActions.apps,
+                            closeInHeader: landscape, returnToRemote: { tab = .remote })
                     .opacity(tab == .watch ? 1 : 0)
                     .allowsHitTesting(tab == .watch)
                     .accessibilityHidden(tab != .watch || coveredBySheet)
@@ -585,7 +589,8 @@ extension View {
     }
 }
 
-struct PageSwitcher: View {
+#if os(macOS)
+private struct PageSwitcher: View {
     static let height: CGFloat = 44
     @Binding var tab: RemoteTab
 
@@ -605,11 +610,7 @@ struct PageSwitcher: View {
         Button {
             guard tab != target else { return }
             Haptics.selection()
-            #if os(macOS)
             withAnimation(.snappy) { tab = target }
-            #else
-            tab = target
-            #endif
         } label: {
             Label(title, systemImage: systemImage)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -624,3 +625,4 @@ struct PageSwitcher: View {
         .accessibilityAddTraits(tab == target ? .isSelected : [])
     }
 }
+#endif

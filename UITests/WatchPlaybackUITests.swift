@@ -287,7 +287,7 @@ final class WatchPlaybackUITests: XCTestCase {
         choosePlayer("demo-jellyfin", label: "Jellyfin · Living Room TV")
         XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons.matching(identifier: "Pause").firstMatch.isEnabled)
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
         app.buttons["remoteToolsMenu"].tap()
         app.collectionViews.buttons["Watch"].tap()
@@ -358,7 +358,7 @@ final class WatchPlaybackUITests: XCTestCase {
         button(containing: "After the Rain", inside: element("watchLibraryGrid")).tap()
 
         XCTAssertTrue(app.buttons["Dismiss Plex message"].waitForExistence(timeout: 5))
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         XCTAssertTrue(app.buttons["Dismiss Plex message"].isHittable)
         XCTAssertTrue(app.staticTexts["watchPlaybackFeedbackTarget"].label.contains("Living Room TV"))
         app.buttons["remoteToolsMenu"].tap()
@@ -375,7 +375,7 @@ final class WatchPlaybackUITests: XCTestCase {
         app.textFields["watchLibrarySearch"].tap()
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     }
 
@@ -485,7 +485,7 @@ final class WatchPlaybackUITests: XCTestCase {
         let play = app.buttons.matching(identifier: "Play").firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         XCTAssertTrue(pause.isEnabled)
-        app.buttons["Remote"].tap()
+        app.buttons["watchReturnToRemote"].tap()
         let switchedToRemote = NSPredicate(format: "hittable == false")
         let transition = XCTNSPredicateExpectation(predicate: switchedToRemote, object: pause)
         XCTAssertEqual(XCTWaiter.wait(for: [transition], timeout: 5), .completed)
@@ -600,7 +600,7 @@ final class WatchPlaybackUITests: XCTestCase {
         device.orientation = .landscapeLeft
         let miniPlayer = element("watchOpenPlaybackControls")
         XCTAssertTrue(miniPlayer.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Watch"].isSelected)
+        XCTAssertEqual(app.buttons["watchReturnToRemote"].label, "Close Watch")
         capture("duo-watch-after-book-to-tabletop")
 
         let searchFrame = search.frame
@@ -621,7 +621,7 @@ final class WatchPlaybackUITests: XCTestCase {
         device.orientation = .portrait
         XCTAssertTrue(playback.waitForExistence(timeout: 5))
         XCTAssertTrue(search.isHittable)
-        XCTAssertTrue(app.buttons["Watch"].isSelected)
+        XCTAssertEqual(app.buttons["watchReturnToRemote"].label, "Close Watch")
     }
 
     func testJellyfinSavedReceiverSurvivesSessionRenewal() throws {
