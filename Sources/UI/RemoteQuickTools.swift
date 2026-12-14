@@ -43,13 +43,12 @@ struct KeyboardInputPicker: View {
 
 struct RemoteToolActions {
     let keyboard: () -> Void
-    let numbers: () -> Void
-    let apps: () -> Void
-    let watch: () -> Void
+    var numbers: () -> Void
+    var apps: () -> Void
+    var watch: () -> Void
     var fullWidth: Binding<Bool>?
     var sidePanelOnLeft = false
-    var hasWatchShortcut = false
-    var showsToolStrip = false
+    var activeTool: (shortcut: RemoteShortcutLayout.Shortcut, close: () -> Void)?
     var offersTVControls = false
     var showPanelHeader = false
     var usesSystemToolbar = false
@@ -105,16 +104,18 @@ struct RemoteToolShortcut: View {
     @Environment(AppModel.self) private var model
     let shortcut: RemoteShortcutLayout.Shortcut
     let actions: RemoteToolActions
+    private var isActive: Bool { actions.activeTool?.shortcut == shortcut }
 
     var body: some View {
         switch shortcut {
         case .watch:
             button(symbol: "play.rectangle.on.rectangle", action: actions.watch)
+                .keyboardShortcut(isActive ? nil : KeyboardShortcut("2", modifiers: .command))
         case .keyboard:
             button(symbol: "keyboard", action: actions.keyboard)
         case .apps:
             button(symbol: "square.grid.2x2", action: actions.apps)
-                .disabled(model.current == nil)
+                .disabled(model.current == nil && !isActive)
         case .numbers:
             button(symbol: "123.rectangle", action: actions.numbers)
         }
@@ -123,15 +124,17 @@ struct RemoteToolShortcut: View {
     private func button(symbol: String, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.selection()
-            action()
+            if let tool = actions.activeTool, tool.shortcut == shortcut { tool.close() }
+            else { action() }
         } label: {
-            RemoteBarLabel(symbol: symbol, title: shortcut.title)
+            RemoteBarLabel(symbol: symbol, title: shortcut.title, highlight: isActive ? .tool : .none)
                 .symbolVariant(.fill)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(shortcut.title)
         .accessibilityIdentifier("remoteShortcut-" + shortcut.rawValue)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
@@ -139,6 +142,7 @@ struct RemoteToolsMenu: View {
     static var title: String { String(localized: "More") }
     @Environment(AppModel.self) private var model
     let actions: RemoteToolActions
+    let watchInRow: Bool
     @State private var showingControls = false
 
     var body: some View {
@@ -160,7 +164,7 @@ struct RemoteToolsMenu: View {
             }
             Divider()
             Button("Watch", systemImage: "play.rectangle.on.rectangle", action: actions.watch)
-                .keyboardShortcut("2", modifiers: .command)
+                .keyboardShortcut(watchInRow ? nil : KeyboardShortcut("2", modifiers: .command))
         } label: {
             RemoteBarLabel(symbol: "ellipsis", title: Self.title)
                 .contentShape(Rectangle())
@@ -236,6 +240,7 @@ struct RemoteQuickTools: View {
                 .accessibilityIdentifier(showingApps ? "appsNumberShortcut" : "remoteMode-keypad")
             if model.current != nil {
                 tool("TV Apps", symbol: "square.grid.2x2.fill", selected: showingApps, showsLabels: showsLabels, action: apps)
+                    .accessibilityIdentifier("remoteAppsShortcut")
             }
         }
     }

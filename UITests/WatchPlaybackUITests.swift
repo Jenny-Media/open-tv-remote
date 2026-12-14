@@ -53,7 +53,9 @@ final class WatchPlaybackUITests: XCTestCase {
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
         device.orientation = .landscapeLeft
-        launch(provider: "plex", scenario: "plexIdle", additionalArguments: ["-padMode", "eyesFree"])
+        launch(provider: "plex", scenario: "plexIdle", additionalArguments: [
+            "-padMode", "eyesFree", "-demo.default.remote.fullWidth.eyesFree", "NO"
+        ])
         let close = app.buttons["watchReturnToRemote"]
         let picker = element("watchPlaybackPlayerPicker")
         XCTAssertTrue(button(containing: "Demo Library").waitForExistence(timeout: 8))
@@ -64,6 +66,19 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(app.buttons["eyesFreeBack"].isHittable)
         XCTAssertFalse(element("watchMiniPlayer").exists)
         capture("joystick-watch")
+        let watch = app.buttons["remoteShortcut-watch"]
+        if watch.exists {
+            let row = [app.buttons["remoteMode-eyesFree"], watch, app.buttons["remoteToolsMenu"]]
+            let frames = row.map(\.frame)
+            XCTAssertTrue(watch.isSelected)
+            watch.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+            XCTAssertFalse(watch.isSelected)
+            XCTAssertEqual(row.map(\.frame), frames)
+            watch.tap()
+            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(watch.isSelected)
+        }
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["eyesFreeBack"].isHittable)

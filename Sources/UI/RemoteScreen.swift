@@ -67,6 +67,7 @@ struct RemoteScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private let tabletColumnSpacing: CGFloat = 24
+    private let tabletopNavigationInset: CGFloat = 20
     #endif
 
     var body: some View {
@@ -363,7 +364,7 @@ struct RemoteScreen: View {
                     .id(layout.arrangement)
                     .id(usesSystemToolbar)
                     .id(editing || split ? [] : paneID)
-                    if showsBookPlayback && showingCompanionWatch {
+                    if showsBookPlayback && activeShortcut == .watch {
                         WatchPlaybackDock(placement: .book)
                     }
                 }
@@ -448,36 +449,52 @@ struct RemoteScreen: View {
         return RemoteWindowLayout(size: geometry.size, division: nil)
     }
 
-    private var showsToolStrip: Bool {
-        showsBookApps.wrappedValue || (selectedTab.wrappedValue == .remote && model.remoteControlMode.isTool)
-    }
-
-    @ViewBuilder private var quickTools: some View {
-        if showsToolStrip {
-            let showingApps = showsBookApps.wrappedValue
-            let actions = toolActions
-            let finishTyping = {
-                if mode == .keyboard { setNativeKeyboardHidden(true) }
-            }
-            RemoteQuickTools(showingApps: showingApps, coveredBySheet: model.showingApps || model.showingKeyboard,
-                             keyboard: actions.keyboard,
-                             numbers: { finishTyping(); actions.numbers() },
-                             apps: { finishTyping(); actions.apps() }) {
-                finishTyping()
-                if showingApps { showsBookApps.wrappedValue = false }
-                else { model.closeRemoteTool() }
-            }
+    private var activeShortcut: RemoteShortcutLayout.Shortcut? {
+        // Apps can cover Watch, and Watch can cover a Tabletop keyboard draft.
+        if showsBookApps.wrappedValue { return .apps }
+        if selectedTab.wrappedValue == .watch { return .watch }
+        switch mode {
+        case .keyboard: return .keyboard
+        case .keypad: return .numbers
+        case .dpad: return nil
         }
     }
 
-    private var showingCompanionWatch: Bool {
-        selectedTab.wrappedValue == .watch && !showsBookApps.wrappedValue
+    private func finishTyping() {
+        if mode == .keyboard { setNativeKeyboardHidden(true) }
+    }
+
+    private func openNumbers() {
+        finishTyping()
+        toolActions.numbers()
+    }
+
+    private func openApps() {
+        finishTyping()
+        toolActions.apps()
+    }
+
+    private func closeTool() {
+        if activeShortcut == .watch {
+            selectedTab.wrappedValue = .remote
+            return
+        }
+        finishTyping()
+        if showsBookApps.wrappedValue { showsBookApps.wrappedValue = false }
+        else { model.closeRemoteTool() }
+    }
+
+    @ViewBuilder private var quickTools: some View {
+        if let activeShortcut, activeShortcut != .watch {
+            RemoteQuickTools(showingApps: activeShortcut == .apps, coveredBySheet: model.showingApps || model.showingKeyboard,
+                             keyboard: toolActions.keyboard, numbers: openNumbers, apps: openApps, done: closeTool)
+        }
     }
 
     private func companionWatch(showsPlaybackDock: Bool, showsSettings: Bool, compactLibrarySetup: Bool = false) -> some View {
         WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true, showsSettings: showsSettings,
                     compactLibrarySetup: compactLibrarySetup, openApps: toolActions.apps,
-                    closeInHeader: true, returnToRemote: { selectedTab.wrappedValue = .remote })
+                    closeInHeader: true, returnToRemote: closeTool)
     }
 
     // A temporary tool can use both panes without overwriting the underlying mode's choice.
@@ -537,8 +554,12 @@ struct RemoteScreen: View {
         var actions = toolActions
         actions.fullWidth = fullWidth
         actions.sidePanelOnLeft = tabletRemoteOnRight
-        actions.hasWatchShortcut = showingCompanionWatch || showsTabletopWatchShortcut
-        actions.showsToolStrip = showsToolStrip
+        actions.activeTool = activeShortcut.map { ($0, closeTool) }
+        actions.numbers = openNumbers
+        actions.apps = openApps
+        if showsTabletopWatchShortcut {
+            actions.watch = { selectedTab.wrappedValue = .watch }
+        }
         actions.offersTVControls = offersControls
         actions.showPanelHeader = showsHeader
         actions.usesSystemToolbar = usesSystemToolbar
@@ -889,7 +910,7 @@ struct RemoteScreen: View {
                 sendNavigation(key)
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, tabletopNavigationInset)
         .padding(.vertical, 4)
     }
 
@@ -967,6 +988,10 @@ struct RemoteScreen: View {
     }
 
     private func tabletopKeyboardControls(in viewport: CGSize) -> some View {
+        // Keep the separate Watch button only when the navigation row can't fit it.
+        let row = RemoteShortcutLayout(width: viewport.width - 2 * tabletopNavigationInset, scale: 1,
+                                       accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        let needsWatchButton = showsTabletopWatchShortcut && !row.shortcuts.contains(.watch)
         #if DEBUG
         let width = min(viewport.width, DemoMode.shortTabletopCompanionWidth ?? .infinity)
         #else
@@ -997,7 +1022,7 @@ struct RemoteScreen: View {
                             .environment(\.layoutDirection, layoutDirection)
                         Spacer(minLength: minimumGap)
                             .frame(maxWidth: 64)
-                        tabletopDirectionPad(size: sideBySideSize, sideButtons: sideButtons)
+                        tabletopDirectionPad(size: sideBySideSize, showsWatch: needsWatchButton, sideButtons: sideButtons)
                             .environment(\.layoutDirection, layoutDirection)
                     }
                     // Keep the D-pad on the physical right in every language.
@@ -1005,18 +1030,18 @@ struct RemoteScreen: View {
                 } else {
                     VStack(spacing: 12) {
                         tvControls
-                        tabletopDirectionPad(size: stackedSize)
+                        tabletopDirectionPad(size: stackedSize, showsWatch: needsWatchButton)
                     }
                 }
             } else {
-                tabletopDirectionPad(size: stackedSize)
+                tabletopDirectionPad(size: stackedSize, showsWatch: needsWatchButton)
             }
         }
         .frame(maxWidth: controlsWidth)
         .padding(.horizontal, 20)
     }
 
-    private func tabletopDirectionPad(size: CGFloat, sideButtons: Bool = false) -> some View {
+    private func tabletopDirectionPad(size: CGFloat, showsWatch: Bool, sideButtons: Bool = false) -> some View {
         let layout = sideButtons ? AnyLayout(HStackLayout(spacing: 16)) : AnyLayout(VStackLayout(spacing: 8))
         let actions = sideButtons ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
@@ -1026,7 +1051,7 @@ struct RemoteScreen: View {
             }
             .frame(width: size, height: size)
             actions {
-                if showsTabletopWatchShortcut { tabletopWatchShortcut }
+                if showsWatch { tabletopWatchShortcut }
                 KeyboardClearButton { sendNativeKeyboardControl(.clear) }
                     .frame(width: 64, height: 44)
                 let hidden = model.typesLive ? hidesNativeKeyboard : !draftFocused
