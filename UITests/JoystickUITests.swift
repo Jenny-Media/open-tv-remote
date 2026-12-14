@@ -1122,6 +1122,42 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(log.label, "0:None")
     }
 
+    func testBookDPadRowStaysFixedWhileBrowsing() throws {
+        try requireDuoPosture("book")
+        // Without Cursor, the narrower side has just enough room for English captions.
+        for right in [true, false] {
+            launch(openMode: false, logInput: false, additionalArguments: [
+                "-padMode", "standard", "-demoLGCursor", "NO", "-duo.bookRemoteOnRight", right ? "YES" : "NO",
+                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+            ])
+            let swap = app.buttons["bookSwapSides"]
+            XCTAssertTrue(swap.waitForExistence(timeout: 5))
+            XCTAssertEqual(navigationBack.frame.midX > swap.frame.midX, right)
+            let row = [navigationBack] + modeControls.filter(\.exists) + [toolsMenu, app.buttons["Home"]]
+            let positions = row.map(\.frame)
+            let side = right ? "right" : "left"
+            captureKeyboard("book-\(side)-remote")
+
+            for browser in ["Watch", "TV Apps"] {
+                openTool(browser)
+                let close = app.buttons[browser == "Watch" ? "Remote" : "closeRemoteTool"]
+                XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                XCTAssertEqual(row.map(\.frame), positions, browser)
+                XCTAssertFalse(app.buttons["TV Controls"].exists)
+                captureKeyboard("book-\(side)-\(browser)")
+
+                openTool("TV Controls")
+                XCTAssertTrue(app.popovers.buttons["Mute"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+                app.buttons["Close TV Controls"].tap()
+                XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                close.tap()
+                XCTAssertTrue(swap.waitForExistence(timeout: 5))
+                XCTAssertEqual(row.map(\.frame), positions, browser)
+            }
+            app.terminate()
+        }
+    }
+
     func testBookWatchAndAppsStayOppositeActiveRemote() throws {
         try requireDuoPosture("book")
         launch()

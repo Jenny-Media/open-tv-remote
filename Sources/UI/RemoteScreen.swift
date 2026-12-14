@@ -1290,12 +1290,7 @@ struct RemoteScreen: View {
     private func standardMode(compactHeight: Bool, book: Bool, wide: Bool) -> some View {
         let usesCompactPad = compactHeight && mode != .keyboard
         return RemoteModeLayout {
-            HStack(spacing: 8) {
-                navRow
-                if book && model.current != nil && (selectedTab.wrappedValue == .watch || showsBookApps.wrappedValue) {
-                    TVControlsButton(prefersPopover: true)
-                }
-            }
+            navRow
         } controls: {
             if wide && mode == .dpad {
                 wideDirectionalControls
@@ -1540,7 +1535,6 @@ private struct RemotePaneControlsKey: PreferenceKey {
 private struct TVControlsButton: View {
     @Environment(\.remoteControlScale) private var controlScale
     @State private var showingControls = false
-    var prefersPopover = false
 
     var body: some View {
         KeyCap(shape: Circle(), accessibilityLabel: String(localized: "TV Controls")) {
@@ -1553,9 +1547,6 @@ private struct TVControlsButton: View {
         .popover(isPresented: $showingControls) {
             TVControlsPanel()
                 .frame(idealWidth: 340, idealHeight: 420)
-                #if os(iOS)
-                .presentationCompactAdaptation(prefersPopover ? .popover : .automatic)
-                #endif
         }
     }
 }
