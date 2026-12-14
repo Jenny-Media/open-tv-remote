@@ -1072,6 +1072,7 @@ private struct WatchPlayerPicker: View {
                     }
                 }
                 .navigationTitle("Now Playing")
+                .duoVolumeToolbar()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") { showingPlayers = false }

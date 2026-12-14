@@ -406,6 +406,7 @@ struct AppsSheet: View {
             .navigationTitle("Apps")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .duoVolumeToolbar()
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 1) {
