@@ -309,6 +309,13 @@ private struct RemoteTabs: View {
         remoteIsActive && browserExpansion?.wrappedValue != true
     }
 
+    // On the folded display the software keyboard leaves room for just the
+    // two volume keys in the side toolbar. Keep Power and Settings by the TV.
+    private var foldedKeyboard: Bool {
+        guard usesSystemToolbar, model.remoteControlMode == .keyboard, let layout = windowLayout else { return false }
+        return layout.isFlat && layout.controls.width < 640
+    }
+
     private var landscape: Bool {
         guard let bounds = windowLayout?.controls else { return false }
         return bounds.width > bounds.height
@@ -397,7 +404,7 @@ private struct RemoteTabs: View {
         }
         #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
-        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, remoteIsActive: showsRemoteControls))
+        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, showsActions: showsRemoteControls && !foldedKeyboard))
         #endif
     }
 
@@ -418,7 +425,8 @@ private struct RemoteTabs: View {
 
     private var remote: some View {
         #if os(iOS)
-        RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { showsRemoteControls },
+        RemoteScreen(usesSystemToolbar: usesSystemToolbar, foldedKeyboard: foldedKeyboard,
+                     pageIsActive: { showsRemoteControls },
                      selectedTab: $tab, showsBookApps: $showsBookApps, usesCompanion: usesCompanion,
                      browserExpansion: browserExpansion,
                      windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard.wrappedValue,
@@ -509,14 +517,14 @@ private struct RemoteTabs: View {
 private struct DuoRemoteToolbar: ViewModifier {
     @Environment(AppModel.self) private var model
     let isVisible: Bool
-    let remoteIsActive: Bool
+    let showsActions: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
             content
                 .toolbar {
-                    if isVisible && remoteIsActive { actions }
+                    if isVisible && showsActions { actions }
                     DuoVolumeControls()
                 }
                 .toolbar(isVisible ? .visible : .automatic, for: .navigationBar)

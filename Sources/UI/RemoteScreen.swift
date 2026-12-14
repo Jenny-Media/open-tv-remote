@@ -22,6 +22,7 @@ extension GeometryProxy {
 struct RemoteScreen: View {
     @Environment(AppModel.self) private var model
     var usesSystemToolbar = false
+    var foldedKeyboard = false
     var pageIsActive: () -> Bool = { true }
     var selectedTab: Binding<RemoteTab> = .constant(.remote)
     var showsBookApps: Binding<Bool> = .constant(false)
@@ -67,7 +68,6 @@ struct RemoteScreen: View {
     @Environment(\.watchBrowser) private var watchBrowser
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     private let tabletColumnSpacing: CGFloat = 24
     private let tabletopNavigationInset: CGFloat = 20
     #endif
@@ -304,12 +304,9 @@ struct RemoteScreen: View {
             let bounds = (split ? windowLayoutWithoutKeyboard : nil)?.controls ?? layout.controls
             let paneID = [bounds.minX, bounds.minY, bounds.width, bounds.height]
             let availableHeight = geometry.size.height
-            // Keep inline typing where the remote has room above the system keyboard.
-            let shortDuoLandscape = usesSystemToolbar && !book &&
-                verticalSizeClass == .compact && geometry.size.width < 640
             let compactTablet = tablet && geometry.size.width < 640
             // Keep recovery in the main view so the pairing sheet can present there.
-            let canEditInline = tabletop || !(shortDuoLandscape || compactTablet) || !model.canSendKeyboardPadText
+            let canEditInline = tabletop || !compactTablet || !model.canSendKeyboardPadText
             let showsInlineKeyboard = editing && canEditInline
             // Accessibility sizes use one pane. Reserve the same scrollable toolbar there
             // so the input picker and draft never have to share space with the D-pad.
@@ -357,12 +354,13 @@ struct RemoteScreen: View {
                                 }
                             }
                         }
-                        // The suggestion bar can switch between one and two columns while
-                        // Compose gains focus. Keep one draft field mounted across both.
-                        if shortLandscape && showsInlineKeyboard && !model.typesLive {
+                        // Keep the focused field mounted as the suggestion bar changes
+                        // the columns or the folded Duo rotates between layouts.
+                        if (shortLandscape || foldedKeyboard) && showsInlineKeyboard && !model.typesLive {
                             draftEntry
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
+                                .padding(.horizontal, shortLandscape ? 8 : 20)
+                                .padding(.top, shortLandscape ? 2 : 6)
+                                .padding(.bottom, shortLandscape ? 2 : 0)
                         } else if tablet && !usesCompanion && !tightKeyboard && showsInlineKeyboard {
                             inlineKeyboardEditor.padding(.vertical, 8)
                         }
@@ -537,7 +535,9 @@ struct RemoteScreen: View {
                 } else {
                     keyboardRecovery
                 }
-                if model.supportsLiveTyping { KeyboardInputPicker() }
+                if model.supportsLiveTyping {
+                    KeyboardInputPicker(wrapsLabels: foldedKeyboard && dynamicTypeSize.isAccessibilitySize)
+                }
             }
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -545,7 +545,7 @@ struct RemoteScreen: View {
 
     private var keyboardRecovery: some View {
         HStack(spacing: 8) {
-            TVSelectionButton().frame(minHeight: 44)
+            if !foldedKeyboard { TVSelectionButton().frame(minHeight: 44) }
             if let action = StatusBanner.content(for: model)?.action {
                 StatusBanner.actionButton(action, minimumHeight: 44)
                     .fixedSize(horizontal: true, vertical: false)
@@ -575,7 +575,12 @@ struct RemoteScreen: View {
         let expandedBrowser = browserExpansion?.wrappedValue == true
         let showsCompanion = !fullWidth && !tightKeyboard
         return VStack(spacing: compact ? 4 : 12) {
-            if !expandedBrowser && (!compact || (fullWidth && StatusBanner.content(for: model) != nil)) {
+            if foldedKeyboard {
+                // The compact keyboard row already provides the connection recovery action.
+                TopBar()
+                    .environment(\.remoteControlScale, 44.0 / 48)
+                    .padding(.horizontal, 8)
+            } else if !expandedBrowser && (!compact || (fullWidth && StatusBanner.content(for: model) != nil)) {
                 remoteHeader(showTV: true, showsShortcuts: !usesSystemToolbar)
                     .padding(.horizontal, 20)
             }
@@ -604,6 +609,17 @@ struct RemoteScreen: View {
         .overlay(alignment: .bottomTrailing) { inputLog }
     }
 
+    // Share the navigation row with Close when a separate heading would crowd the keyboard.
+    private func keyboardNavigation(compact: Bool, includesClose: Bool) -> some View {
+        HStack(spacing: foldedKeyboard ? 8 : 12) {
+            navigationRow(enabled: model.remoteCommandsAvailable, compact: compact) { sendNavigation($0) }
+            if includesClose {
+                ToolHeaderButton(symbol: "xmark", title: "Close Keyboard", action: closeTool)
+                    .accessibilityIdentifier("closeRemoteTool")
+            }
+        }
+    }
+
     private func primaryPane(compact: Bool, showsInlineKeyboard: Bool, tightKeyboard: Bool, fullWidth: Bool) -> some View {
         VStack(spacing: compact && mode == .keyboard ? 4 : 8) {
             switch model.navigationStyle {
@@ -615,13 +631,7 @@ struct RemoteScreen: View {
             case .keyboard:
                 // Keep the menu mounted when presenting it dismisses the system
                 // keyboard and makes room for the second column again.
-                HStack(spacing: 12) {
-                    navigationRow(enabled: model.remoteCommandsAvailable, compact: compact) { sendNavigation($0) }
-                    if tightKeyboard {
-                        ToolHeaderButton(symbol: "xmark", title: "Close Keyboard", action: closeTool)
-                            .accessibilityIdentifier("closeRemoteTool")
-                    }
-                }
+                keyboardNavigation(compact: compact, includesClose: tightKeyboard)
                 if tightKeyboard {
                     compactKeyboardControls
                 } else {
@@ -1280,7 +1290,9 @@ struct RemoteScreen: View {
         #endif
         let shortKeyboard = phoneKeyboard && usesSystemToolbar && !book && !wide
         return VStack(spacing: compactHeight || shortKeyboard ? 6 : 12) {
-            if !inlineTVSelection {
+            if foldedKeyboard {
+                TopBar()
+            } else if !inlineTVSelection {
                 remoteHeader(showTV: showHeader, showsShortcuts: showsShortcuts)
             }
             switch book ? model.navigationStyle : model.remoteControlMode {
@@ -1294,12 +1306,18 @@ struct RemoteScreen: View {
                             navRow
                         }
                         StatusBanner()
+                    } else if foldedKeyboard {
+                        #if os(iOS)
+                        keyboardNavigation(compact: true, includesClose: true)
+                            .labelStyle(.titleOnly)
+                            .minimumScaleFactor(0.65)
+                        #endif
                     } else {
                         navigationRow(enabled: model.remoteCommandsAvailable, compact: shortKeyboard) { sendNavigation($0) }
                     }
                 } controls: {
                     #if os(iOS)
-                    if !book { inputToolHeader }
+                    if !book && !foldedKeyboard { inputToolHeader }
                     keyboardControls(showsInlineKeyboard: showsInlineKeyboard, maximumPadSize: book || wide ? 380 : 340, editorHere: !book)
                     #endif
                 }
@@ -1317,7 +1335,7 @@ struct RemoteScreen: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.top, foldedKeyboard ? 0 : 8)
         .frame(maxWidth: wide || compactHeight ? .infinity : 600)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottomTrailing) { inputLog }
@@ -1377,7 +1395,7 @@ struct RemoteScreen: View {
     private var inlineKeyboardEditor: some View {
         VStack(spacing: 6) {
             if model.supportsLiveTyping { KeyboardInputPicker() }
-            if !model.typesLive { draftEntry.frame(maxWidth: 420) }
+            if !model.typesLive && !foldedKeyboard { draftEntry.frame(maxWidth: 420) }
         }
     }
 
@@ -1387,7 +1405,23 @@ struct RemoteScreen: View {
             DPadView().padding(12)
         } else if showsInlineKeyboard {
             VStack(spacing: 6) {
-                nativeKeyboardControls(maximumPadSize: maximumPadSize)
+                if foldedKeyboard, let recovery = StatusBanner.content(for: model) {
+                    // Keep the action above the picker even when a failed send needs two lines.
+                    ScrollView {
+                        HStack(spacing: 12) {
+                            Text(recovery.message)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            keyboardRecovery
+                        }
+                        .padding(12)
+                        .background(Theme.well, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                } else {
+                    nativeKeyboardControls(maximumPadSize: maximumPadSize)
+                }
                 if editorHere {
                     inlineKeyboardEditor
                 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// Switch input behavior without changing the remote's navigation style or startup tool.
 struct KeyboardInputPicker: View {
     @Environment(AppModel.self) private var model
+    var wrapsLabels = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -24,7 +25,8 @@ struct KeyboardInputPicker: View {
         } label: {
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+                .lineLimit(wrapsLabels ? 2 : 1)
+                .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.7)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, minHeight: 36)

@@ -1035,7 +1035,7 @@ final class JoystickUITests: XCTestCase {
         XCTAssertEqual(keyboardLog.label, "0:None")
     }
 
-    func testFoldedDuoDoneAfterRotatingKeyboardSheet() throws {
+    func testFoldedDuoClosesInlineKeyboardAfterRotation() throws {
         try requireDuoPosture("closed")
         let device = XCUIDevice.shared
         let original = device.orientation
@@ -1043,7 +1043,9 @@ final class JoystickUITests: XCTestCase {
         device.orientation = .landscapeLeft
         launch(openMode: false, additionalArguments: ["-padMode", "standard"])
         openTool("Keyboard")
-        XCTAssertTrue(app.buttons["liveKeyboardSheetOK"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        assertInlineTool("Close Keyboard")
+        assertDuoVolume()
         device.orientation = .portrait
         let done = app.buttons["closeRemoteTool"].firstMatch
         XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -2111,9 +2113,49 @@ final class JoystickUITests: XCTestCase {
             device.orientation = orientation
             launch(openMode: false, additionalArguments: ["-padMode", "standard"])
             selectMode("keyboard", title: "Keyboard")
+            assertInlineTool("Close Keyboard")
             assertLiveKeyboard(capture: orientation.isLandscape ? "Duo folded landscape" : "Duo folded portrait")
+            assertDuoVolume()
             app.terminate()
         }
+    }
+
+    func testFoldedDuoComposeKeepsNavigationAndVolumeReachable() throws {
+        try requireDuoPosture("closed")
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        launch(openMode: false, logInput: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "keyboard"])
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.buttons["keyboardInput-compose"].tap()
+        let field = app.textFields["Search or type…"]
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        tapSystemKey("d", on: keyboard)
+        for orientation: UIDeviceOrientation in [.portrait, .landscapeLeft, .landscapeRight] {
+            device.orientation = orientation
+            XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual((field.value as? String)?.lowercased(), "d")
+            assertInlineTool("Close Keyboard")
+            assertDuoVolume()
+            XCTAssertTrue(toolsMenu.isHittable)
+            XCTAssertTrue(app.buttons["Settings"].isHittable)
+            XCTAssertTrue(app.buttons["Turn off TV"].isHittable)
+            let picker = app.buttons["keyboardInput-live"].frame.union(app.buttons["keyboardInput-compose"].frame)
+            for title in ["Left", "Up", "OK", "Down", "Right", "Clear typed text", "Hide keyboard", "Send text"] {
+                let button = app.buttons[title]
+                XCTAssertTrue(button.isHittable, title)
+                let frame = button.frame
+                XCTAssertGreaterThanOrEqual(frame.width, 43.9, title)
+                XCTAssertGreaterThanOrEqual(frame.height, 43.9, title)
+                XCTAssertLessThanOrEqual(frame.maxY, keyboard.frame.minY + 1, title)
+                XCTAssertFalse(frame.intersects(picker), title)
+                XCTAssertFalse(frame.intersects(field.frame), title)
+            }
+            captureKeyboard("Folded Compose \(orientation.rawValue)")
+        }
+        checkTVControlsInMore()
     }
 
     func testFoldedDuoUsesTheLGPowerOffLabel() throws {
