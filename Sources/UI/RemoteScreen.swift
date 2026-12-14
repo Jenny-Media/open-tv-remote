@@ -320,9 +320,11 @@ struct RemoteScreen: View {
             let keyboardHeaderInPanel = editing && split && shortLandscape && visibleLayout.controls.height < 300
             let controlsCovered = usesCompanion &&
                 (mode == .keypad || selectedTab.wrappedValue == .watch || showsBookApps.wrappedValue)
+            let needsStandaloneControls = !usesCompanion && model.current != nil &&
+                (tablet ? !tabletShowsFullControls : model.remoteControlMode.isGestureMode || editing)
             // Presenting the menu can dismiss the keyboard. Keep its contents stable across that resize.
             let actions = paneTools(fullWidth: split ? landscapePreference : nil,
-                                    offersControls: (shortLandscape && editing) || controlsCovered,
+                                    offersControls: needsStandaloneControls || (shortLandscape && editing) || controlsCovered,
                                     showsHeader: (split || tightKeyboard) && windowHeight < 480)
             let wide = UIDevice.current.userInterfaceIdiom == .phone && usesSystemToolbar && layout.hasWideFlatSurface
             let showsBookPlayback = book && !model.navigationStyle.isGestureMode && mode != .keyboard &&
@@ -720,7 +722,7 @@ struct RemoteScreen: View {
         // The system keyboard changes the available height. Keep header and navigation sizing stable.
         let scale = min(1.32, max(1, width / 640))
         return VStack(spacing: 12) {
-            TopBar(showsTVControls: model.current != nil && !tabletShowsFullControls)
+            TopBar()
             StatusBanner()
             switch model.remoteControlMode {
             case .eyesFree:
@@ -1591,25 +1593,6 @@ private struct RemotePaneControlsKey: PreferenceKey {
 
 #endif
 
-private struct TVControlsButton: View {
-    @Environment(\.remoteControlScale) private var controlScale
-    @State private var showingControls = false
-
-    var body: some View {
-        KeyCap(shape: Circle(), accessibilityLabel: String(localized: "TV Controls")) {
-            showingControls = true
-        } label: {
-            Image(systemName: "av.remote.fill")
-                .font(.system(size: 16 * controlScale, weight: .semibold))
-        }
-        .frame(width: 48 * controlScale, height: 48 * controlScale)
-        .popover(isPresented: $showingControls) {
-            TVControlsPanel()
-                .frame(idealWidth: 340, idealHeight: 420)
-        }
-    }
-}
-
 struct TVControlsPanel: View {
     @Environment(\.dismiss) private var dismiss
     var showsHeader = false
@@ -1842,7 +1825,6 @@ private struct TopBar: View {
     @Environment(\.remoteControlScale) private var controlScale
     var showsTVSelection = true
     var vertical = false
-    var showsTVControls = false
     var powerOnRight = false
 
     var body: some View {
@@ -1875,7 +1857,6 @@ private struct TopBar: View {
             } else {
                 SettingsButton(diameter: buttonSize)
             }
-            if showsTVControls { TVControlsButton() }
         }
     }
 }

@@ -365,12 +365,27 @@ struct WatchScreen: View {
     }
     #endif
 
+    @State private var favoriteCapacity = 0
+    private static let tileWidth: CGFloat = 100
+    private static let tileGap: CGFloat = 10
+
+    private func favoriteColumns(count: Int) -> [GridItem] {
+        // Use the fewest columns that preserve the row count, e.g. 3 + 3 instead of 5 + 1.
+        if favoriteCapacity > 0, count > favoriteCapacity {
+            let rows = (count + favoriteCapacity - 1) / favoriteCapacity
+            let columns = (count + rows - 1) / rows
+            return Array(repeating: GridItem(.flexible(), spacing: Self.tileGap), count: columns)
+        }
+        return [GridItem(.adaptive(minimum: Self.tileWidth), spacing: Self.tileGap)]
+    }
+
     @ViewBuilder private var apps: some View {
         if model.current != nil {
+            let favorites = model.watchApps
             VStack(alignment: .leading, spacing: 10) {
                 #if os(iOS)
                 HStack {
-                    if !model.watchApps.isEmpty { SectionTitle(String(localized: "Favorites")) }
+                    if !favorites.isEmpty { SectionTitle(String(localized: "Favorites")) }
                     Spacer()
                     Button {
                         if let openApps { openApps() }
@@ -387,8 +402,8 @@ struct WatchScreen: View {
                 #else
                 SectionTitle(String(localized: "Apps"))
                 #endif
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
-                    ForEach(model.watchApps, id: \.app.id) { entry in
+                LazyVGrid(columns: favoriteColumns(count: favorites.count), spacing: Self.tileGap) {
+                    ForEach(favorites, id: \.app.id) { entry in
                         AppTile(app: entry.app, style: entry.style, height: 56) { model.launch(entry.app) }
                     }
                     #if os(macOS)
@@ -405,6 +420,11 @@ struct WatchScreen: View {
                     .buttonStyle(.plain)
                     #endif
                 }
+                #if os(iOS)
+                .onGeometryChange(for: Int.self) { geometry in
+                    max(1, Int((geometry.size.width + Self.tileGap) / (Self.tileWidth + Self.tileGap)))
+                } action: { favoriteCapacity = $0 }
+                #endif
             }
             #if os(iOS)
             let recent = model.recentApps

@@ -82,6 +82,16 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
+    private func checkTVControlsInMore(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(app.buttons["TV Controls"].exists, file: file, line: line)
+        openTool("TV Controls", file: file, line: line)
+        let close = app.buttons["Close TV Controls"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5), file: file, line: line)
+        XCTAssertTrue(app.buttons["Mute"].exists, file: file, line: line)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), file: file, line: line)
+    }
+
     private func assertGestureBack(_ id: String, below surface: XCUIElement,
                                    file: StaticString = #filePath, line: UInt = #line) {
         let back = app.buttons[id]
@@ -318,6 +328,10 @@ final class JoystickUITests: XCTestCase {
         let watchFrame = watch?.frame
         openTool("Watch")
         XCTAssertTrue(app.buttons["watchReturnToRemote"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        // The six demo favorites should never leave a single tile on the last row.
+        let favorites = ["Netflix", "YouTube", "Prime Video", "Disney+", "Apple TV", "Jellyfin"]
+        let rows = Dictionary(grouping: favorites) { app.buttons["Open " + $0].frame.minY.rounded() }
+        XCTAssertEqual(Set(rows.values.map(\.count)).count, 1)
         if let watch {
             XCTAssertTrue(watch.isSelected)
             XCTAssertEqual(watch.frame, watchFrame)
@@ -710,6 +724,7 @@ final class JoystickUITests: XCTestCase {
         capture("menu", showing: menuItems["Watch"])
         XCTAssertEqual(menuItems["Hide Side Panel"].exists, flatLandscape)
         XCTAssertFalse(menuItems["Show Side Panel"].exists)
+        XCTAssertEqual(menuItems["TV Controls"].exists, !hasCompanion)
         var previousY = -CGFloat.infinity
         for item in ["Keyboard", "Number pad", "TV Apps", "Watch"] {
             let entry = menuItems[item]
@@ -1434,7 +1449,11 @@ final class JoystickUITests: XCTestCase {
             XCTAssertGreaterThan(power.frame.height, 48)
             assertRemoteMenu()
             assertGestureBack("eyesFreeBack", below: stick)
-            XCTAssertTrue(app.buttons[orientation.isLandscape ? "Volume up" : "TV Controls"].isHittable)
+            if orientation.isLandscape {
+                XCTAssertTrue(app.buttons["Volume up"].isHittable)
+            } else {
+                checkTVControlsInMore()
+            }
             XCTAssertGreaterThanOrEqual(stick.frame.height, 259)
             XCTAssertGreaterThanOrEqual(back.frame.minY - stick.frame.maxY, 11)
             XCTAssertEqual(app.buttons["ipadSwapSides"].exists, orientation.isLandscape)
@@ -1524,7 +1543,17 @@ final class JoystickUITests: XCTestCase {
         XCTAssertFalse(app.buttons["TV Controls"].exists)
         captureKeyboard("iPad portrait directional pad and TV Controls")
 
-        selectMode("keypad", title: "Number pad")
+        let settings = app.buttons["Settings"].frame
+        selectMode("eyesFree", title: "Joystick")
+        XCTAssertTrue(stick.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["Settings"].frame, settings)
+        checkTVControlsInMore()
+        selectMode("standard", title: "D-pad")
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        toolsMenu.tap()
+        XCTAssertTrue(menuItems["Number pad"].waitForExistence(timeout: 5))
+        XCTAssertFalse(menuItems["TV Controls"].exists)
+        menuItems["Number pad"].tap()
         XCTAssertTrue(app.buttons["0"].isHittable)
         assertRemoteControlGrid()
         XCTAssertLessThan(app.buttons["0"].frame.maxY, menu.frame.minY)
@@ -2220,7 +2249,11 @@ final class JoystickUITests: XCTestCase {
             XCTAssertGreaterThan(backBar.frame.height, app.buttons["Home"].frame.height * 1.1)
             XCTAssertGreaterThanOrEqual(touchpad.frame.height, 259)
         }
-        XCTAssertTrue(app.buttons[accessibilityText ? "TV Controls" : "Volume up"].isHittable)
+        if accessibilityText {
+            checkTVControlsInMore()
+        } else {
+            XCTAssertTrue(app.buttons["Volume up"].isHittable)
+        }
         let stripStartedOnLeft = strip.frame.midX < touchpad.frame.midX
         defer {
             if strip.isHittable && (strip.frame.midX < touchpad.frame.midX) != stripStartedOnLeft {
