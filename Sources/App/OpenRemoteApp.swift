@@ -275,8 +275,6 @@ private struct RemoteTabs: View {
     @AppStorage("page") private var storedTab = RemoteTab.remote.rawValue
     @State private var tab = RemoteTab.remote
     @State private var playbackSheet: WatchPlaybackSheet?
-    private enum SheetDestination { case numbers, keyboard, apps }
-    @State private var nextTool: SheetDestination?
     #if os(iOS)
     @State private var showsBookApps = false
     @AppStorage(RemoteScreen.layoutKey + "watch") private var fullWidthWatch = false
@@ -331,11 +329,6 @@ private struct RemoteTabs: View {
         return layout.isFlat && layout.controls.width < 640
     }
 
-    private var landscape: Bool {
-        guard let bounds = windowLayout?.controls else { return false }
-        return bounds.width > bounds.height
-    }
-
     private var showsTabletopWatchShortcut: Bool {
         isTabletop && tab == .remote && model.remoteControlMode == .keyboard &&
             model.remoteCommandsAvailable && !hidesNativeKeyboard
@@ -373,12 +366,11 @@ private struct RemoteTabs: View {
             case .destination(let provider): WatchPlayerSheet(destinationProvider: provider)
             }
         }
-        .sheet(isPresented: $model.showingKeyboard, onDismiss: finishToolSheet) {
-            KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing,
-                          openNumbers: { nextTool = .numbers }, openApps: { nextTool = .apps })
+        .sheet(isPresented: $model.showingKeyboard, onDismiss: model.presentPendingRemoteShortcut) {
+            KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing)
         }
-        .sheet(isPresented: $model.showingApps, onDismiss: finishToolSheet) {
-            AppsSheet(openKeyboard: { nextTool = .keyboard }, openNumbers: { nextTool = .numbers })
+        .sheet(isPresented: $model.showingApps, onDismiss: model.presentPendingRemoteShortcut) {
+            AppsSheet()
         }
         .onAppear {
             #if os(iOS)
@@ -422,21 +414,6 @@ private struct RemoteTabs: View {
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
         .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, showsActions: showsRemoteControls && !foldedKeyboard))
         #endif
-    }
-
-    private func finishToolSheet() {
-        // Use the current layout after dismissal, even if the device rotated with a sheet open.
-        #if os(iOS)
-        let destination = nextTool
-        nextTool = nil
-        switch destination {
-        case .keyboard: toolActions.keyboard()
-        case .numbers: toolActions.numbers()
-        case .apps: toolActions.apps()
-        case nil: break
-        }
-        #endif
-        model.presentPendingRemoteShortcut()
     }
 
     private var remote: some View {
@@ -494,7 +471,7 @@ private struct RemoteTabs: View {
                 .accessibilityHidden(!remoteIsActive || coveredBySheet)
             if !usesCompanion {
                 WatchScreen(isActive: tab == .watch, openApps: toolActions.apps,
-                            closeInHeader: landscape, returnToRemote: { tab = .remote })
+                            returnToRemote: { tab = .remote })
                     .opacity(tab == .watch ? 1 : 0)
                     .allowsHitTesting(tab == .watch)
                     .accessibilityHidden(tab != .watch || coveredBySheet)

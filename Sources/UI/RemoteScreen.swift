@@ -516,7 +516,7 @@ struct RemoteScreen: View {
 
     @ViewBuilder private var inputToolHeader: some View {
         switch activeShortcut {
-        case .keyboard:
+        case .keyboard where !model.showingKeyboard:
             RemoteToolHeader(title: "Keyboard", closeTitle: "Close Keyboard", close: closeTool)
         case .numbers:
             RemoteToolHeader(title: "Number pad", closeTitle: "Close number pad", close: closeTool)
@@ -529,7 +529,7 @@ struct RemoteScreen: View {
                                 expansion: Binding<Bool>? = nil) -> some View {
         WatchScreen(playbackInRemotePane: showsPlaybackDock, inCompanionPane: true, showsSettings: showsSettings,
                     compactLibrarySetup: compactLibrarySetup, openApps: toolActions.apps,
-                    closeInHeader: true, expansion: expansion, returnToRemote: closeTool)
+                    expansion: expansion, returnToRemote: closeTool)
     }
 
     // A temporary tool can use both panes without overwriting the underlying mode's choice.

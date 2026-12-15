@@ -26,7 +26,14 @@ final class WatchPlaybackUITests: XCTestCase {
         library.tap()
         XCTAssertTrue(element("watchLibraryGrid").waitForExistence(timeout: 5))
         XCTAssertTrue(picker.isHittable)
-        XCTAssertFalse(picker.frame.intersects(app.buttons["watchReturnToRemote"].frame))
+        let close = app.buttons["watchReturnToRemote"]
+        let back = app.buttons["watchLibraryBack"]
+        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(close.isHittable)
+        XCTAssertEqual(close.label, "Close Watch")
+        XCTAssertGreaterThanOrEqual(close.frame.minX, picker.frame.maxX)
+        XCTAssertEqual(close.frame.midY, back.frame.midY, accuracy: 2)
+        capture("watch-library")
         picker.tap()
         let target = element("watchCurrentDestination")
         XCTAssertTrue(target.waitForExistence(timeout: 5))

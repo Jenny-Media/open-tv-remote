@@ -159,8 +159,6 @@ struct KeyboardSheet: View {
     @State private var sendFailed = false
     @FocusState private var focused: Bool
     var continuesPadEditing = false
-    var openNumbers: () -> Void = {}
-    var openApps: () -> Void = {}
 
     private var usesPadDraft: Bool { continuesPadEditing && !model.typesLive }
     private var tracksLiveText: Bool { continuesPadEditing && model.typesLive }
@@ -171,24 +169,20 @@ struct KeyboardSheet: View {
                 #if os(iOS)
                 if continuesPadEditing && model.supportsLiveTyping {
                     KeyboardInputPicker()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     keyboardTitle
                 }
+                ToolHeaderButton(symbol: "xmark", title: "Close Keyboard", action: closeKeyboard)
+                    .accessibilityIdentifier("closeRemoteTool")
                 #else
                 keyboardTitle
+                Button("Done") { closeKeyboard() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
                 #endif
-                if !continuesPadEditing {
-                    Button("Done") { closeKeyboard() }.buttonStyle(.plain).foregroundStyle(Theme.accent).fontWeight(.semibold)
-                }
             }
+            // The compact iPad editor can fill a window beneath its window controls.
+            .padding(.top, continuesPadEditing ? 20 : 0)
             entry
-            #if os(iOS)
-            if continuesPadEditing {
-                RemoteQuickTools(keyboard: { focused = true },
-                                 numbers: { openNumbers(); closeKeyboard() },
-                                 apps: { openApps(); closeKeyboard() }, done: closeKeyboard)
-            }
-            #endif
         }
         .padding(20)
         .background(Theme.background.ignoresSafeArea())
@@ -210,7 +204,7 @@ struct KeyboardSheet: View {
             }
         }
         .presentationDetents(dynamicTypeSize.isAccessibilitySize && continuesPadEditing
-                             ? [.large] : [.height(continuesPadEditing ? 290 : 210)])
+                             ? [.large] : [.height(continuesPadEditing ? 240 : 210)])
         .presentationCompactAdaptation(continuesPadEditing ? .fullScreenCover : .automatic)
         #else
         .frame(width: 400, height: 180)
@@ -386,43 +380,23 @@ struct KeyboardSheet: View {
 // MARK: - Apps
 
 struct AppsSheet: View {
-    let openKeyboard: () -> Void
-    let openNumbers: () -> Void
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                TVAppGrid { dismiss() }
-                #if os(iOS)
-                RemoteQuickTools(showingApps: true, keyboard: { openKeyboard(); dismiss() },
-                                 numbers: { openNumbers(); dismiss() }, apps: { dismiss() }, done: { dismiss() })
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                #endif
-            }
-            .background(Theme.background.ignoresSafeArea())
-            .navigationTitle("Apps")
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            .duoVolumeToolbar()
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 1) {
-                        Text("TV Apps").font(.headline)
-                        if let name = model.current?.name {
-                            Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
+            TVAppsPane(showsTVName: true) { dismiss() }
+                .background(Theme.background.ignoresSafeArea())
+                .duoVolumeToolbar()
+            #else
+            TVAppGrid { dismiss() }
+                .background(Theme.background.ignoresSafeArea())
+                .navigationTitle("Apps")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
                     }
                 }
-            }
-            #else
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
             #endif
         }
         #if os(macOS)
