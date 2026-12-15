@@ -233,17 +233,22 @@ struct RemoteToolHeader: View {
     let close: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: tvName == nil ? 24 : 20, weight: .bold, design: .rounded))
+                    .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
                 if let tvName {
-                    Text(tvName).font(.caption).foregroundStyle(Theme.secondary)
+                    Text(tvName)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(3)
                 }
             }
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 44)
             Spacer(minLength: 0)
             if let expansion {
                 BrowserWidthButton(expanded: expansion, expandTitle: "Expand TV Apps",
@@ -253,88 +258,6 @@ struct RemoteToolHeader: View {
             ToolHeaderButton(symbol: "xmark", title: closeTitle, action: close)
                 .accessibilityIdentifier("closeRemoteTool")
         }
-        .frame(height: 44)
     }
 }
-
-/// Standalone sheets cover the mode bar, so they keep direct switching and Done.
-struct RemoteQuickTools: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.remoteControlScale) private var scale
-    var showingApps = false
-    let keyboard: () -> Void
-    let numbers: () -> Void
-    let apps: () -> Void
-    let done: () -> Void
-
-    private var activeMode: RemoteControlMode? {
-        !showingApps && model.remoteControlMode.isTool ? model.remoteControlMode : nil
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                tools(showsLabels: true)
-                tools(showsLabels: false)
-            }
-            Button(action: done) { doneLabel }
-                .accessibilityIdentifier("closeRemoteTool")
-        }
-        .frame(maxWidth: 480)
-        .padding(.vertical, 2)
-    }
-
-    private var doneLabel: some View {
-        Text("Done")
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(minWidth: 52, minHeight: 46 * scale)
-            .contentShape(Rectangle())
-            .layoutPriority(1)
-    }
-
-    private func tools(showsLabels: Bool) -> some View {
-        HStack(spacing: 8) {
-            tool("Keyboard", symbol: "keyboard", selected: activeMode == .keyboard, showsLabels: showsLabels, action: keyboard)
-                .accessibilityIdentifier(showingApps ? "appsKeyboardShortcut" : "remoteKeyboardShortcut")
-            tool("Number pad", symbol: nil, selected: activeMode == .keypad, showsLabels: showsLabels, action: numbers)
-                .accessibilityIdentifier(showingApps ? "appsNumberShortcut" : "remoteMode-keypad")
-            if model.current != nil {
-                tool("TV Apps", symbol: "square.grid.2x2.fill", selected: showingApps, showsLabels: showsLabels, action: apps)
-                    .accessibilityIdentifier("remoteAppsShortcut")
-            }
-        }
-    }
-
-    private func tool(_ title: LocalizedStringResource, symbol: String?, selected: Bool,
-                      showsLabels: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.selection()
-            action()
-        } label: {
-            Group {
-                if let symbol {
-                    HStack(spacing: 5) {
-                        Image(systemName: symbol)
-                        if showsLabels {
-                            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
-                        }
-                    }
-                } else {
-                    Text(verbatim: "123").font(.system(size: 17 * scale, weight: .semibold, design: .rounded))
-                }
-            }
-            .padding(.horizontal, 4)
-            .frame(minWidth: showsLabels ? 106 : 44, maxWidth: .infinity, minHeight: 46 * scale)
-            .background(RoundedRectangle(cornerRadius: 16).fill(selected ? Theme.accent : Theme.well))
-            .foregroundStyle(selected ? Color.black : Theme.label)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(title))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
 #endif

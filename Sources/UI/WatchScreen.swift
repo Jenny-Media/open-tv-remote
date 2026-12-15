@@ -103,7 +103,6 @@ struct WatchScreen: View {
     var showsSettings = true
     var compactLibrarySetup = false
     var openApps: (() -> Void)?
-    var closeInHeader = false
     var expansion: Binding<Bool>?
     var returnToRemote: (() -> Void)?
 
@@ -156,29 +155,6 @@ struct WatchScreen: View {
             .frame(maxWidth: expanded ? .infinity : 1080, maxHeight: .infinity)
             .frame(maxWidth: .infinity)
         }
-        #if os(iOS)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !closeInHeader, isActive, let returnToRemote {
-                Button {
-                    Haptics.selection()
-                    returnToRemote()
-                } label: {
-                    Label("Remote", systemImage: "av.remote")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.label)
-                        .padding(.horizontal, 24)
-                        .frame(minHeight: 44)
-                        .background(KeySurface(shape: Capsule()))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("1", modifiers: .command)
-                .accessibilityIdentifier("watchReturnToRemote")
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity)
-            }
-        }
-        #endif
         .background(Theme.background.ignoresSafeArea())
         .background {
             if isActive && scenePhase == .active {
@@ -325,7 +301,7 @@ struct WatchScreen: View {
         #endif
         if watchPath.wrappedValue.isEmpty && showsSettings { SettingsButton() }
         #if os(iOS)
-        if closeInHeader, isActive, let returnToRemote {
+        if isActive, let returnToRemote {
             if let expansion {
                 BrowserWidthButton(expanded: expansion, expandTitle: "Expand Watch",
                                    collapseTitle: "Show Watch side by side")
