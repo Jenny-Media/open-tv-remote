@@ -35,6 +35,7 @@ final class JoystickUITests: XCTestCase {
 
     private var navigationBack: XCUIElement { app.buttons["remoteNavigationBack"] }
     private var toolsMenu: XCUIElement { app.buttons["remoteToolsMenu"] }
+    private var tvAppsSheet: XCUIElement { app.otherElements["tvAppsSheet"] }
     // The same actions can also be visible behind the menu on a wide remote.
     private var menuItems: XCUIElementQuery { app.collectionViews.buttons }
     private var styleButtons: [XCUIElement] {
@@ -979,43 +980,94 @@ final class JoystickUITests: XCTestCase {
     }
 
     func testClosingAllAppsReturnsToWatchBeforeRemote() throws {
+        try checkClosingAllApps(orientation: .portrait)
+    }
+
+    func testClosingAllAppsInLeftCompanionPane() throws {
+        try checkClosingAllApps(orientation: .landscapeLeft, remoteOnRight: true)
+    }
+
+    private func checkClosingAllApps(orientation: UIDeviceOrientation, remoteOnRight: Bool = false) throws {
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
-        device.orientation = .portrait
-        launch(openMode: false, watch: true, additionalArguments: ["-padMode", "standard"])
+        device.orientation = orientation
+        launch(openMode: false, watch: true, additionalArguments: [
+            "-padMode", "standard", "-demoLayoutProfile", UUID().uuidString,
+            "-ipad.remoteOnRight", remoteOnRight ? "YES" : "NO"
+        ])
         let apps = app.buttons["All apps"]
         XCTAssertTrue(apps.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if remoteOnRight {
+            try XCTSkipUnless(app.buttons["watchToggleWidth"].exists, "Requires a side-by-side layout.")
+        }
+        let watchPane = app.scrollViews.containing(.button, identifier: "All apps").firstMatch
         let watchClose = app.buttons["watchReturnToRemote"]
         XCTAssertEqual(watchClose.label, "Close Watch")
         XCTAssertLessThan(watchClose.frame.maxY, apps.frame.minY)
-        XCTAssertGreaterThan(watchClose.frame.midX, app.frame.midX)
-        captureKeyboard("watch-portrait")
+        XCTAssertGreaterThan(watchClose.frame.midX, watchPane.frame.midX)
+        // Duo's side toolbar can shift the divider away from the window midpoint.
+        if remoteOnRight { XCTAssertLessThanOrEqual(watchClose.frame.maxX, navigationBack.frame.minX) }
+        captureKeyboard(remoteOnRight ? "watch-left" : "watch-portrait")
         apps.tap()
-        XCTAssertTrue(app.buttons["Open YouTube"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let tile = app.buttons["Open YouTube"]
+        XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 5))
         assertToolHeader("Close TV Apps")
+        let appsPane = app.scrollViews.containing(.button, identifier: "Open YouTube").firstMatch
         let close = app.buttons["closeRemoteTool"]
-        XCTAssertGreaterThan(close.frame.midX, app.frame.midX)
-        XCTAssertLessThanOrEqual(close.frame.maxY, app.buttons["Open YouTube"].frame.minY)
-        captureKeyboard("apps-portrait")
-        // The covered remote can still expose its own TV label to XCTest.
-        let names = app.staticTexts.matching(identifier: "Living Room TV")
-        let tvName = try XCTUnwrap(names.allElementsBoundByIndex.first(where: \.isHittable))
-        XCTAssertLessThanOrEqual(tvName.frame.maxX, close.frame.minX)
-        XCTAssertLessThanOrEqual(tvName.frame.maxY, close.frame.maxY + 1)
+        XCTAssertGreaterThan(close.frame.midX, appsPane.frame.midX)
+        XCTAssertLessThanOrEqual(close.frame.maxY, tile.frame.minY)
+        captureKeyboard(remoteOnRight ? "apps-left" : "apps-portrait")
+        let presentedAsSheet = tvAppsSheet.exists
+        if remoteOnRight {
+            XCTAssertFalse(presentedAsSheet)
+            XCTAssertLessThanOrEqual(close.frame.maxX, navigationBack.frame.minX)
+        }
+        if presentedAsSheet {
+            let tvName = tvAppsSheet.staticTexts["Living Room TV"]
+            XCTAssertLessThanOrEqual(tvName.frame.maxX, close.frame.minX)
+            XCTAssertLessThanOrEqual(tvName.frame.maxY, close.frame.maxY + 1)
+        }
         close.tap()
         XCTAssertTrue(apps.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        if presentedAsSheet && UIDevice.current.userInterfaceIdiom == .phone {
             apps.tap()
-            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
-            let start = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: app.frame.width / 2, dy: close.frame.midY - app.frame.minY))
-            start.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+            let sheetClose = tvAppsSheet.buttons["closeRemoteTool"]
+            XCTAssertTrue(sheetClose.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let start = tvAppsSheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                .withOffset(CGVector(dx: 0, dy: sheetClose.frame.midY - tvAppsSheet.frame.minY))
+            let end = tvAppsSheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+            start.press(forDuration: 0.08, thenDragTo: end)
             XCTAssertTrue(apps.wait(for: \.isHittable, toEqual: true, timeout: 5))
         }
         watchClose.tap()
         XCTAssertTrue(toolsMenu.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(app.buttons["remoteMode-standard"].isSelected)
+    }
+
+    func testTVAppsSheetFitsLargestText() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .portrait
+        let name = "Bedroom Roku Streaming Stick Plus"
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-demoSheet", "apps", "-demoTVName", name,
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        ])
+        let close = tvAppsSheet.buttons["closeRemoteTool"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        captureKeyboard("apps-largest-text")
+        let title = tvAppsSheet.staticTexts["TV Apps"].frame
+        let tvName = tvAppsSheet.staticTexts[name].frame
+        XCTAssertGreaterThanOrEqual(title.minY, close.frame.minY - 1)
+        XCTAssertLessThanOrEqual(title.maxY, tvName.minY + 1)
+        // One line of the largest caption can already be taller than the Close button.
+        XCTAssertGreaterThan(tvName.height, 2 * close.frame.height)
+        XCTAssertLessThanOrEqual(tvName.maxX, close.frame.minX)
+        XCTAssertLessThanOrEqual(tvName.maxY, tvAppsSheet.buttons["Open YouTube"].frame.minY)
+        close.tap()
+        XCTAssertTrue(toolsMenu.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     func testLandscapeBufferedKeyboardSwitchesToCompanionApps() {
@@ -1436,7 +1488,7 @@ final class JoystickUITests: XCTestCase {
             assertInCompanion(youtube)
             assertGestureBack("eyesFreeBack", below: stick)
             XCTAssertEqual(stick.frame, remoteFrame)
-            XCTAssertFalse(app.sheets.firstMatch.exists)
+            XCTAssertFalse(tvAppsSheet.exists)
             youtube.tap()
             XCTAssertTrue(swap.waitForExistence(timeout: 5))
             swap.tap()
@@ -2590,7 +2642,7 @@ final class JoystickUITests: XCTestCase {
         XCTAssertLessThan(play.frame.maxY, stick.frame.minY)
         XCTAssertLessThan(volume.frame.maxY, stick.frame.minY)
         XCTAssertGreaterThan(stick.frame.width, app.windows.firstMatch.frame.width * 0.85)
-        XCTAssertFalse(app.sheets.firstMatch.exists)
+        XCTAssertFalse(tvAppsSheet.exists)
         play.tap()
         XCTAssertEqual(log.label, "1:Play or pause")
 

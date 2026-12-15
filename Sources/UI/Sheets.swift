@@ -386,6 +386,8 @@ struct AppsSheet: View {
         NavigationStack {
             #if os(iOS)
             TVAppsPane(showsTVName: true) { dismiss() }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("tvAppsSheet")
                 .background(Theme.background.ignoresSafeArea())
                 .duoVolumeToolbar()
             #else

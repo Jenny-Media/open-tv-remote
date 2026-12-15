@@ -233,17 +233,22 @@ struct RemoteToolHeader: View {
     let close: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: tvName == nil ? 24 : 20, weight: .bold, design: .rounded))
+                    .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
                 if let tvName {
-                    Text(tvName).font(.caption).foregroundStyle(Theme.secondary)
+                    Text(tvName)
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(3)
                 }
             }
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 44)
             Spacer(minLength: 0)
             if let expansion {
                 BrowserWidthButton(expanded: expansion, expandTitle: "Expand TV Apps",
@@ -253,7 +258,6 @@ struct RemoteToolHeader: View {
             ToolHeaderButton(symbol: "xmark", title: closeTitle, action: close)
                 .accessibilityIdentifier("closeRemoteTool")
         }
-        .frame(height: 44)
     }
 }
 #endif
