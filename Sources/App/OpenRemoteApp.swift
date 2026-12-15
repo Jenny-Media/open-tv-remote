@@ -204,12 +204,16 @@ struct RootView: View {
 
     @ViewBuilder
     private var remoteTabs: some View {
-        #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
+        #if os(iOS)
+        #if compiler(>=6.4) && !IPHONE_SDK_27_0
         if #available(iOS 27.1, *) {
             DuoRemoteLayout()
         } else {
-            RemoteTabs().toolbar(.hidden)
+            MobileRemoteLayout().toolbar(.hidden)
         }
+        #else
+        MobileRemoteLayout().toolbar(.hidden)
+        #endif
         #else
         RemoteTabs().toolbar(.hidden)
         #endif
@@ -229,6 +233,16 @@ struct RootView: View {
 @available(iOS 27.1, *)
 private struct DuoRemoteLayout: View {
     @Environment(\.toolbarVerticalEdge) private var toolbarEdge
+
+    var body: some View {
+        MobileRemoteLayout(usesSystemToolbar: toolbarEdge != nil)
+    }
+}
+#endif
+
+#if os(iOS)
+private struct MobileRemoteLayout: View {
+    var usesSystemToolbar = false
     @State private var windowLayoutWithoutKeyboard: RemoteWindowLayout?
 
     var body: some View {
@@ -236,13 +250,13 @@ private struct DuoRemoteLayout: View {
             // Measure the fold across the whole window, including the area behind the keyboard.
             Color.clear
                 .onGeometryChange(for: RemoteWindowLayout.self) { geometry in
-                    geometry.duoWindowLayout()
+                    geometry.remoteWindowLayout()
                 } action: { windowLayoutWithoutKeyboard = $0 }
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 .allowsHitTesting(false)
             GeometryReader { geometry in
-                RemoteTabs(usesSystemToolbar: toolbarEdge != nil,
-                           initialIsBook: windowLayoutWithoutKeyboard == nil && geometry.duoWindowLayout().arrangement == .book,
+                RemoteTabs(usesSystemToolbar: usesSystemToolbar,
+                           initialIsBook: windowLayoutWithoutKeyboard == nil && geometry.remoteWindowLayout().arrangement == .book,
                            windowLayoutWithoutKeyboard: $windowLayoutWithoutKeyboard)
             }
         }
@@ -260,11 +274,13 @@ private struct RemoteTabs: View {
     @Environment(\.watchPath) private var watchPath
     @AppStorage("page") private var storedTab = RemoteTab.remote.rawValue
     @State private var tab = RemoteTab.remote
+    @State private var playbackSheet: WatchPlaybackSheet?
     private enum SheetDestination { case numbers, keyboard, apps }
     @State private var nextTool: SheetDestination?
     #if os(iOS)
     @State private var showsBookApps = false
-    @State private var wideWindow = false
+    @AppStorage(RemoteScreen.layoutKey + "watch") private var fullWidthWatch = false
+    @AppStorage(RemoteScreen.layoutKey + "apps") private var fullWidthApps = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hidesNativeKeyboard = false
     #endif
@@ -278,30 +294,53 @@ private struct RemoteTabs: View {
     }
     private var usesCompanion: Bool {
         #if os(iOS)
-        let wide = windowLayoutWithoutKeyboard.wrappedValue?.fitsSideBySideRemote ?? wideWindow
-        return isBook || isTabletop || (wide && !dynamicTypeSize.isAccessibilitySize)
+        return isBook || isTabletop || canSplitLandscape
         #else
         return false
         #endif
     }
     private var remoteIsActive: Bool { usesCompanion || tab == .remote }
-    private var isTabletop: Bool { windowLayoutWithoutKeyboard.wrappedValue?.arrangement == .tabletop }
     private var locksRemotePage: Bool { model.remoteControlMode.isGestureMode && remoteIsActive }
 
     #if os(iOS)
+    private var isTabletop: Bool { windowLayout?.arrangement == .tabletop }
+
+    private var windowLayout: RemoteWindowLayout? {
+        windowLayoutWithoutKeyboard.wrappedValue
+    }
+
+    private var canSplitLandscape: Bool {
+        windowLayout?.fitsSideBySideRemote == true && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    // Apps can temporarily cover Watch. Only the visible browser controls its width.
+    private var browserExpansion: Binding<Bool>? {
+        guard canSplitLandscape else { return nil }
+        if showsBookApps { return $fullWidthApps }
+        return tab == .watch ? $fullWidthWatch : nil
+    }
+
+    private var showsRemoteControls: Bool {
+        remoteIsActive && browserExpansion?.wrappedValue != true
+    }
+
+    // On the folded display the software keyboard leaves room for just the
+    // two volume keys in the side toolbar. Keep Power and Settings by the TV.
+    private var foldedKeyboard: Bool {
+        guard usesSystemToolbar, model.remoteControlMode == .keyboard, let layout = windowLayout else { return false }
+        return layout.isFlat && layout.controls.width < 640
+    }
+
+    private var landscape: Bool {
+        guard let bounds = windowLayout?.controls else { return false }
+        return bounds.width > bounds.height
+    }
+
     private var showsTabletopWatchShortcut: Bool {
         isTabletop && tab == .remote && model.remoteControlMode == .keyboard &&
             model.remoteCommandsAvailable && !hidesNativeKeyboard
     }
     #endif
-
-    private var showsPageSwitcher: Bool {
-        #if os(iOS)
-        return !usesCompanion && tab == .watch
-        #else
-        return !locksRemotePage
-        #endif
-    }
 
     var body: some View {
         @Bindable var model = model
@@ -316,12 +355,24 @@ private struct RemoteTabs: View {
             }
             #endif
         }
+        #if os(macOS)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsPageSwitcher {
+            if !locksRemotePage {
                 PageSwitcher(tab: $tab)
             }
         }
+        #endif
         .background(Theme.background.ignoresSafeArea())
+        // A refresh can remove the mini player or the entire playback sidebar.
+        // Keep the user's in-progress choice attached to the window.
+        .environment(\.watchPlaybackSheet, $playbackSheet)
+        .sheet(item: $playbackSheet) { sheet in
+            switch sheet {
+            case .controls: WatchPlaybackControlsSheet()
+            case .players: WatchPlayerSheet()
+            case .destination(let provider): WatchPlayerSheet(destinationProvider: provider)
+            }
+        }
         .sheet(isPresented: $model.showingKeyboard, onDismiss: finishToolSheet) {
             KeyboardSheet(continuesPadEditing: model.keyboardSheetContinuesPadEditing,
                           openNumbers: { nextTool = .numbers }, openApps: { nextTool = .apps })
@@ -343,15 +394,6 @@ private struct RemoteTabs: View {
         .onChange(of: tab) { _, new in storedTab = new.rawValue }
         .onChange(of: storedTab) { _, new in tab = RemoteTab(rawValue: new) ?? .remote }
         #if os(iOS)
-        .background {
-            if windowLayoutWithoutKeyboard.wrappedValue == nil {
-                Color.clear
-                    .onGeometryChange(for: Bool.self) { geometry in
-                        RemoteWindowLayout(size: geometry.size, division: nil).fitsSideBySideRemote
-                    } action: { wideWindow = $0 }
-                    .ignoresSafeArea(.keyboard)
-            }
-        }
         .onChange(of: tab) { _, next in
             showsBookApps = false
             if next == .watch && model.remoteControlMode == .keypad { model.closeRemoteTool() }
@@ -378,7 +420,7 @@ private struct RemoteTabs: View {
         }
         #endif
         #if os(iOS) && compiler(>=6.4) && !IPHONE_SDK_27_0
-        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, remoteIsActive: remoteIsActive))
+        .modifier(DuoRemoteToolbar(isVisible: usesSystemToolbar, showsActions: showsRemoteControls && !foldedKeyboard))
         #endif
     }
 
@@ -399,9 +441,11 @@ private struct RemoteTabs: View {
 
     private var remote: some View {
         #if os(iOS)
-        RemoteScreen(usesSystemToolbar: usesSystemToolbar, pageIsActive: { remoteIsActive },
+        RemoteScreen(usesSystemToolbar: usesSystemToolbar, foldedKeyboard: foldedKeyboard,
+                     pageIsActive: { showsRemoteControls },
                      selectedTab: $tab, showsBookApps: $showsBookApps, usesCompanion: usesCompanion,
-                     windowLayoutWithoutKeyboard: windowLayoutWithoutKeyboard.wrappedValue,
+                     browserExpansion: browserExpansion,
+                     windowLayoutWithoutKeyboard: windowLayout,
                      showsTabletopWatchShortcut: showsTabletopWatchShortcut,
                      toolActions: toolActions,
                      hidesNativeKeyboard: $hidesNativeKeyboard)
@@ -449,7 +493,8 @@ private struct RemoteTabs: View {
                 .allowsHitTesting(remoteIsActive)
                 .accessibilityHidden(!remoteIsActive || coveredBySheet)
             if !usesCompanion {
-                WatchScreen(isActive: tab == .watch, openApps: toolActions.apps)
+                WatchScreen(isActive: tab == .watch, openApps: toolActions.apps,
+                            closeInHeader: landscape, returnToRemote: { tab = .remote })
                     .opacity(tab == .watch ? 1 : 0)
                     .allowsHitTesting(tab == .watch)
                     .accessibilityHidden(tab != .watch || coveredBySheet)
@@ -488,14 +533,14 @@ private struct RemoteTabs: View {
 private struct DuoRemoteToolbar: ViewModifier {
     @Environment(AppModel.self) private var model
     let isVisible: Bool
-    let remoteIsActive: Bool
+    let showsActions: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
             content
                 .toolbar {
-                    if isVisible && remoteIsActive { actions }
+                    if isVisible && showsActions { actions }
                     DuoVolumeControls()
                 }
                 .toolbar(isVisible ? .visible : .automatic, for: .navigationBar)
@@ -585,7 +630,8 @@ extension View {
     }
 }
 
-struct PageSwitcher: View {
+#if os(macOS)
+private struct PageSwitcher: View {
     static let height: CGFloat = 44
     @Binding var tab: RemoteTab
 
@@ -605,11 +651,7 @@ struct PageSwitcher: View {
         Button {
             guard tab != target else { return }
             Haptics.selection()
-            #if os(macOS)
             withAnimation(.snappy) { tab = target }
-            #else
-            tab = target
-            #endif
         } label: {
             Label(title, systemImage: systemImage)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -624,3 +666,4 @@ struct PageSwitcher: View {
         .accessibilityAddTraits(tab == target ? .isSelected : [])
     }
 }
+#endif

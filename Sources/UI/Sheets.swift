@@ -432,23 +432,19 @@ struct AppsSheet: View {
 }
 
 #if os(iOS)
-struct BookAppsPane: View {
+struct TVAppsPane: View {
     @Environment(AppModel.self) private var model
     var showsTVName: Bool
+    var expansion: Binding<Bool>?
     var onClose: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Apps").font(.system(size: 28, weight: .bold, design: .rounded))
-                Spacer()
-                if showsTVName, let name = model.current?.name {
-                    Text(name).font(.subheadline.weight(.medium))
-                        .foregroundStyle(Theme.secondary).lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            RemoteToolHeader(title: "TV Apps", closeTitle: "Close TV Apps",
+                             tvName: showsTVName ? model.current?.name : nil,
+                             expansion: expansion, close: onClose)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
             GeometryReader { pane in
                 // Two 140-point tiles, their gap and both margins need 332 points.
                 TVAppGrid(compact: pane.size.width < 332, onLaunch: onClose)

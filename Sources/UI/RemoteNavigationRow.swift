@@ -29,13 +29,31 @@ private struct RemoteBarCaptions {
 #endif
 
 struct RemoteBarLabel: View {
+    enum Highlight { case none, navigation, tool }
+
     @Environment(\.remoteControlScale) private var scale
     #if os(iOS)
     @Environment(\.remoteBarCaptions) private var captions
     #endif
     let symbol: String
     let title: String
-    var selected = false
+    var highlight: Highlight = .none
+
+    private var foreground: Color {
+        switch highlight {
+        case .none: Theme.secondary
+        case .navigation: .black
+        case .tool: Theme.accent
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch highlight {
+        case .none: .clear
+        case .navigation: Theme.accent
+        case .tool: Theme.accent.opacity(0.14)
+        }
+    }
 
     var body: some View {
         VStack(spacing: 2) {
@@ -46,9 +64,9 @@ struct RemoteBarLabel: View {
             if let captions { captions.label(title) }
             #endif
         }
-        .foregroundStyle(selected ? Color.black : Theme.secondary)
+        .foregroundStyle(foreground)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Capsule().fill(selected ? Theme.accent : .clear))
+        .background(Capsule().fill(backgroundColor))
         .padding(.vertical, 5)
     }
 }
@@ -117,27 +135,17 @@ struct RemoteNavigationRow: View {
                 RemoteModePicker(selection: $selection, modes: styles, showsSelection: showsSelection,
                                  horizontalInset: 0)
                 if let tools {
-                    shortcuts(layout, tools: tools)
-                    RemoteToolsMenu(actions: tools).frame(width: layout.itemWidth, height: height)
+                    ForEach(layout.shortcuts, id: \.self) { shortcut in
+                        RemoteToolShortcut(shortcut: shortcut, actions: tools)
+                            .frame(width: layout.itemWidth, height: height)
+                    }
+                    RemoteToolsMenu(actions: tools, watchInRow: layout.shortcuts.contains(.watch))
+                        .frame(width: layout.itemWidth, height: height)
                 }
             }
             .padding(.horizontal, layout.capsuleInset)
             .remoteBarWell()
             navigationButton("Home", symbol: "house.fill", width: layout.actionWidth, action: home)
-        }
-    }
-
-    private func shortcuts(_ layout: RemoteShortcutLayout, tools: RemoteToolActions) -> some View {
-        ForEach(layout.shortcuts, id: \.self) { shortcut in
-            if shortcut == .watch ? !tools.hasWatchShortcut : !tools.showsToolStrip {
-                RemoteToolShortcut(shortcut: shortcut, actions: tools)
-                    .frame(width: layout.itemWidth, height: height)
-            } else {
-                // Keep the other targets fixed when the open tool already provides this action.
-                Color.clear.frame(width: layout.itemWidth, height: height)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
         }
     }
     #endif
@@ -187,7 +195,8 @@ private struct RemoteModePicker: View {
                         Button {
                             select(mode)
                         } label: {
-                            RemoteBarLabel(symbol: mode.symbol, title: mode.styleTitle, selected: selected)
+                            RemoteBarLabel(symbol: mode.symbol, title: mode.styleTitle,
+                                           highlight: selected ? .navigation : .none)
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)

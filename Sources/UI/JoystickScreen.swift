@@ -155,7 +155,8 @@ private struct JoystickControls: View {
                         VStack(spacing: 8) {
                             Image(systemName: "hand.draw").font(.system(size: 48, weight: .light))
                             Text(enabled ? movementHint : "Connect to a TV to start")
-                                .font(.subheadline)
+                                .font(.subheadline.weight(enabled ? .medium : .regular))
+                                .foregroundStyle(enabled ? Theme.label : Theme.secondary)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 8)
                         }
