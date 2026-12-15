@@ -7,7 +7,13 @@ struct WatchBrowserState {
     var selectedSeasons: [WatchLibraryRoute: String] = [:]
 }
 
+enum WatchPlaybackSheet: Identifiable {
+    case controls, players, destination
+    var id: Self { self }
+}
+
 extension EnvironmentValues {
+    @Entry var watchPlaybackSheet: Binding<WatchPlaybackSheet?> = .constant(nil)
     @Entry var watchBrowser: Binding<WatchBrowserState> = .constant(WatchBrowserState())
     @Entry var watchPath: Binding<[WatchLibraryRoute]> = .constant([])
     @Entry var watchBrowserIsActive = true
@@ -88,7 +94,7 @@ struct WatchScreen: View {
     @Environment(\.watchBrowser) private var watchBrowser
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var showingDestinations = false
+    @Environment(\.watchPlaybackSheet) private var playbackSheet
     @AppStorage(WatchProvider.browsePreferenceKey) private var provider = WatchProvider.jellyfin
 
     var isActive = true
@@ -151,10 +157,6 @@ struct WatchScreen: View {
             .frame(maxWidth: .infinity)
         }
         #if os(iOS)
-        // Keep the sheet attached if a playback refresh replaces the idle button with transport controls.
-        .sheet(isPresented: $showingDestinations) {
-            WatchPlayerSheet(showsDestination: true)
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !closeInHeader, isActive, let returnToRemote {
                 Button {
@@ -300,7 +302,7 @@ struct WatchScreen: View {
         #if os(iOS)
         if isActive, !model.showsWatchPlaybackDock, let library = model.watchPlaybackLibrary {
             Button {
-                showingDestinations = true
+                playbackSheet.wrappedValue = .destination
             } label: {
                 headerIcon("tv")
             }

@@ -48,14 +48,15 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(element("watchLibraryGrid").isHittable)
     }
 
-    func testIdleWatchWithJoystickInLandscape() {
+    func testIdleWatchWithJoystickInLandscape() throws {
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
-        device.orientation = .landscapeLeft
+        device.orientation = watchLandscapeOrientation
         launch(provider: "plex", scenario: "plexIdle", additionalArguments: [
-            "-padMode", "eyesFree", "-demo.default.remote.fullWidth.eyesFree", "NO"
+            "-padMode", "eyesFree", "-demoLayoutProfile", UUID().uuidString
         ])
+        try requireResizableWatch()
         let close = app.buttons["watchReturnToRemote"]
         let picker = element("watchPlaybackPlayerPicker")
         XCTAssertTrue(button(containing: "Demo Library").waitForExistence(timeout: 8))
@@ -87,6 +88,41 @@ final class WatchPlaybackUITests: XCTestCase {
     private var watchLandscapeOrientation: UIDeviceOrientation {
         // The fully unfolded Duo has a landscape inner display when held upright.
         ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] == "flat-landscape" ? .portrait : .landscapeLeft
+    }
+
+    func testWatchSeriesTitleFitsBesideOrBelowActions() throws {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = watchLandscapeOrientation
+        openLibrary(provider: "plex", scenario: "plexIdle", additionalArguments: [
+            "-padMode", "standard", "-demoLayoutProfile", UUID().uuidString
+        ])
+        try requireResizableWatch()
+        button(containing: "Northbound", inside: element("watchLibraryGrid")).tap()
+        // The previous library page stays mounted for scroll restoration.
+        let title = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "watchPageTitle", "Northbound"
+        )).firstMatch
+        let back = app.buttons["watchLibraryBack"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let toggle = app.buttons["watchToggleWidth"]
+        let splitTitle = title.frame
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(splitTitle))
+        XCTAssertGreaterThan(splitTitle.height, 0)
+        if ProcessInfo.processInfo.environment["OPEN_REMOTE_DUO_POSTURE"] == "closed" {
+            XCTAssertGreaterThanOrEqual(splitTitle.minY, back.frame.maxY)
+        }
+        for action in [back, toggle, app.buttons["watchReturnToRemote"], element("watchPlaybackPlayerPicker")] {
+            XCTAssertTrue(action.isHittable)
+            XCTAssertFalse(action.frame.intersects(splitTitle))
+        }
+        capture("series-side-by-side")
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Show Watch side by side", timeout: 5))
+        XCTAssertGreaterThanOrEqual(splitTitle.width + 1, title.frame.width)
+        XCTAssertTrue((back.frame.minY...back.frame.maxY).contains(title.frame.midY))
+        capture("series-expanded")
     }
 
     private func requireResizableWatch() throws {
@@ -456,6 +492,38 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(open.isHittable)
     }
 
+    func testPlayerPickerSurvivesReceiverDisappearing() {
+        launch(provider: "jellyfin", scenario: "jellyfinAlternateDisappearsWhileChoosing",
+               additionalArguments: ["-padMode", "standard"])
+        let compact = element("watchOpenPlaybackControls")
+        let picker = element("watchPlaybackPlayerPicker")
+        XCTAssertTrue(button(containing: "Demo Library").waitForExistence(timeout: 8))
+        let usesMiniPlayer = compact.exists
+        if usesMiniPlayer { compact.tap() }
+        picker.tap()
+        let bedroom = app.buttons["watchChoosePlayback-demo-jellyfin-bedroom"]
+        XCTAssertTrue(bedroom.waitForExistence(timeout: 5))
+        bedroom.tap()
+        XCTAssertTrue(app.navigationBars["Now Playing"].waitForNonExistence(timeout: 5))
+        if usesMiniPlayer { app.buttons["Done"].tap() }
+        let library = button(containing: "Demo Library")
+        if !library.isHittable { app.swipeUp() }
+        library.tap()
+        if usesMiniPlayer { compact.tap() }
+        picker.tap()
+        XCTAssertTrue(bedroom.waitForExistence(timeout: 4))
+        capture("players-before-disconnect")
+        XCTAssertTrue(bedroom.waitForNonExistence(timeout: 12))
+        let livingRoom = app.buttons["watchChoosePlayback-demo-jellyfin"]
+        XCTAssertTrue(livingRoom.isHittable)
+        capture("players-after-disconnect")
+        livingRoom.tap()
+        XCTAssertTrue(app.navigationBars["Now Playing"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(playingTitle(containing: "Signal Fires").waitForExistence(timeout: 5))
+        if usesMiniPlayer { app.buttons["Done"].tap() }
+        XCTAssertTrue(element("watchLibraryGrid").isHittable)
+    }
+
     func testUnavailableJellyfinTargetOffersAnotherListedPlayer() throws {
         try requirePlacement("compact")
         launch(provider: "jellyfin", scenario: "jellyfinAlternateDisappears")
@@ -474,8 +542,15 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(element("watchLibraryGrid").waitForExistence(timeout: 5))
         let message = app.staticTexts["The selected Jellyfin player is unavailable."]
         XCTAssertTrue(message.waitForExistence(timeout: 8))
-        XCTAssertTrue(element("watchChooseAlternatePlayer").isHittable)
         capture("jellyfin-alternate-player-available")
+        // Home and the gallery can both offer recovery. Exercise the visible menu.
+        let menus = app.descendants(matching: .any).matching(identifier: "watchChooseAlternatePlayer")
+        let menu = try XCTUnwrap(menus.allElementsBoundByIndex.first(where: \.isHittable))
+        menu.tap()
+        let player = app.buttons["Living Room TV"]
+        XCTAssertTrue(player.waitForExistence(timeout: 5))
+        player.tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 5))
     }
 
     func testBrowsingPlexDoesNotChangeDefaultJellyfinControlsAfterRelaunch() throws {

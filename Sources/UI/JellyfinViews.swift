@@ -303,41 +303,12 @@ struct WatchLibraryPage<Trailing: View>: View {
         let library = route.provider == .jellyfin ? model.jellyfin : model.plex
         let isSeries = route.item.type == "Series"
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if isCurrent {
-                    Button(action: goBack) {
-                        Image(systemName: "chevron.backward")
-                            .font(.body.weight(.semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Back")
-                    .accessibilityIdentifier("watchLibraryBack")
-                    .keyboardShortcut(browserIsActive ? KeyboardShortcut("[", modifiers: .command) : nil)
-                } else {
-                    Color.clear.frame(width: 44, height: 44)
+            ViewThatFits(in: .horizontal) {
+                header(library: library, inlineTitle: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    header(library: library, inlineTitle: false)
+                    pageTitle.padding(.horizontal, 8).padding(.bottom, 4)
                 }
-
-                Text(route.item.name)
-                    .font(.headline)
-                    .lineLimit(2)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-
-                if isSeries && route.server == library.server && library.isReady {
-                    let pinned = library.isPinned(route.item)
-                    Button {
-                        library.togglePin(route.item)
-                    } label: {
-                        Image(systemName: pinned ? "pin.slash" : "pin")
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(pinned ? "Unpin" : "Pin to Watch")
-                }
-                if isCurrent { trailing() }
             }
             .padding(.horizontal, 8)
 
@@ -356,6 +327,51 @@ struct WatchLibraryPage<Trailing: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.background)
+    }
+
+    private var pageTitle: some View {
+        Text(route.item.name)
+            .font(.headline)
+            .lineLimit(2)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("watchPageTitle")
+    }
+
+    private func header(library: WatchLibraryStore, inlineTitle: Bool) -> some View {
+        let isSeries = route.item.type == "Series"
+        return HStack(spacing: 8) {
+            if isCurrent {
+                Button(action: goBack) {
+                    Image(systemName: "chevron.backward")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("watchLibraryBack")
+                .keyboardShortcut(browserIsActive ? KeyboardShortcut("[", modifiers: .command) : nil)
+            } else {
+                Color.clear.frame(width: 44, height: 44)
+            }
+
+            if inlineTitle { pageTitle.fixedSize(horizontal: true, vertical: false) }
+            Spacer(minLength: 0)
+
+            if isSeries && route.server == library.server && library.isReady {
+                let pinned = library.isPinned(route.item)
+                Button {
+                    library.togglePin(route.item)
+                } label: {
+                    Image(systemName: pinned ? "pin.slash" : "pin")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pinned ? "Unpin" : "Pin to Watch")
+            }
+            if isCurrent { trailing() }
+        }
     }
 }
 
@@ -816,38 +832,20 @@ struct WatchPlaybackDock: View {
     enum Placement { case sidebar, book, compact }
 
     @Environment(AppModel.self) private var model
-    @State private var showsControls = false
+    @Environment(\.watchPlaybackSheet) private var playbackSheet
     let placement: Placement
 
     var body: some View {
         if model.showsWatchPlaybackDock, let library = model.watchPlaybackLibrary {
             switch placement {
             case .sidebar:
-                WatchPlayerPanel(library: library, showsArtwork: true)
+                WatchPlayerPanel(library: library, showsArtwork: true) { playbackSheet.wrappedValue = .players }
             case .book:
-                WatchPlayerPanel(library: library)
+                WatchPlayerPanel(library: library) { playbackSheet.wrappedValue = .players }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             case .compact:
                 miniPlayer(library)
-                    .sheet(isPresented: $showsControls) {
-                        ScrollView {
-                            VStack(spacing: 12) {
-                                HStack {
-                                    Spacer()
-                                    Button("Done") { showsControls = false }
-                                }
-                                if let selected = model.watchPlaybackLibrary {
-                                    WatchPlayerPanel(library: selected)
-                                }
-                            }
-                            .padding(20)
-                        }
-                        .background(Theme.background)
-                        #if os(macOS)
-                        .frame(minWidth: 340, minHeight: 240)
-                        #endif
-                    }
             }
         }
     }
@@ -856,7 +854,7 @@ struct WatchPlaybackDock: View {
         let session = library.playbackPresentation(for: model.current)
         return HStack(spacing: 12) {
             Button {
-                showsControls = true
+                playbackSheet.wrappedValue = .controls
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     if let session {
@@ -1029,15 +1027,48 @@ struct WatchJellyfinPlaybackActions: View {
     }
 }
 
-private struct WatchPlayerPicker: View {
+struct WatchPlaybackControlsSheet: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var showingPlayers = false
-    let library: WatchLibraryStore
 
     var body: some View {
-        Button {
-            showingPlayers = true
-        } label: {
+        ScrollView {
+            VStack(spacing: 12) {
+                HStack {
+                    Spacer()
+                    Button("Done") { dismiss() }
+                }
+                if let selected = model.watchPlaybackLibrary {
+                    WatchPlayerPanel(library: selected) { showingPlayers = true }
+                }
+            }
+            .padding(20)
+        }
+        .background(Theme.background)
+        #if os(macOS)
+        .frame(minWidth: 340, minHeight: 240)
+        #endif
+        .sheet(isPresented: $showingPlayers, onDismiss: dismissIfIdle) {
+            WatchPlayerSheet()
+        }
+        .onChange(of: model.showsWatchPlaybackDock, initial: true) { _, _ in
+            if !showingPlayers { dismissIfIdle() }
+        }
+    }
+
+    private func dismissIfIdle() {
+        if !model.showsWatchPlaybackDock { dismiss() }
+    }
+}
+
+private struct WatchPlayerPicker: View {
+    @Environment(AppModel.self) private var model
+    let library: WatchLibraryStore
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
             HStack {
                 WatchPlayerTarget(label: library.playbackTargetLabel(for: model.current))
                 Image(systemName: "chevron.down").font(.caption2)
@@ -1047,9 +1078,6 @@ private struct WatchPlayerPicker: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("watchPlaybackPlayerPicker")
-        .sheet(isPresented: $showingPlayers) {
-            WatchPlayerSheet()
-        }
     }
 }
 
@@ -1134,12 +1162,13 @@ private struct WatchPlayerPanel: View {
     @Environment(AppModel.self) private var model
     let library: WatchLibraryStore
     var showsArtwork = false
+    let openPicker: () -> Void
 
     var body: some View {
         let session = library.playbackPresentation(for: model.current)
         VStack(alignment: .leading, spacing: showsArtwork ? 12 : 6) {
             Text("Now Playing").font(.headline)
-            WatchPlayerPicker(library: library)
+            WatchPlayerPicker(library: library, open: openPicker)
             if let session {
                 if let item = session.item, showsArtwork {
                     Rectangle().fill(Theme.well)

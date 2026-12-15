@@ -740,7 +740,7 @@ final class JoystickUITests: XCTestCase {
         assertWatchShortcut()
         XCTAssertTrue(exitWatch.isHittable)
         XCTAssertGreaterThanOrEqual(exitWatch.frame.height, 44)
-        if hasCompanion {
+        if hasCompanion || window.width > window.height {
             XCTAssertEqual(exitWatch.label, "Close Watch")
             XCTAssertLessThan(exitWatch.frame.maxY, app.buttons["All apps"].frame.minY)
         } else {
@@ -1822,6 +1822,45 @@ final class JoystickUITests: XCTestCase {
             captureKeyboard("draft-" + title)
             app.terminate()
         }
+    }
+
+    func testLandscapeComposeCanScrollFromFailedSendToRetryAtLargestText() throws {
+        try requireStandardIPhone()
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        device.orientation = .landscapeRight
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-padMode", "keyboard", "-demoUnreachableTV", "YES",
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+        ])
+        let compose = app.buttons["keyboardInput-compose"]
+        XCTAssertTrue(compose.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        compose.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        tapSystemKey("d", on: keyboard)
+        app.buttons["Send text"].tap()
+        let error = app.staticTexts["Couldn’t send text. Check your TV connection and try again."]
+        XCTAssertTrue(error.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThanOrEqual(error.frame.maxY, keyboard.frame.minY + 1)
+        XCTAssertGreaterThan(error.frame.height, 55)
+        captureKeyboard("large-text-send-failure")
+        let field = app.textFields["Search or type…"]
+        let retry = app.buttons["Try again"]
+        let close = app.buttons["closeRemoteTool"]
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let x = app.frame.width * 0.3
+        origin.withOffset(CGVector(dx: x, dy: keyboard.frame.minY * 0.3))
+            .press(forDuration: 0.08, thenDragTo: origin.withOffset(CGVector(dx: x, dy: keyboard.frame.minY - 5)))
+        XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertGreaterThanOrEqual(retry.frame.minY, close.frame.maxY - 1)
+        XCTAssertLessThanOrEqual(retry.frame.maxY, field.frame.minY + 1)
+        XCTAssertLessThanOrEqual(retry.frame.maxY, keyboard.frame.minY)
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertEqual((field.value as? String)?.lowercased(), "d")
+        captureKeyboard("large-text-retry")
     }
 
     func testLandscapeKeyboardKeepsTVHeaderReachable() throws {
@@ -3005,6 +3044,7 @@ final class JoystickUITests: XCTestCase {
         ])
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(shortcuts[0].exists)
+        captureKeyboard("tabletop-keyboard-watch")
         openWatchFromTabletopKeyboard()
         app.buttons["watchReturnToRemote"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))

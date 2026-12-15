@@ -6,7 +6,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
         case jellyfinSessionRenews, jellyfinNoPlayer, jellyfinAcceptedWithoutPlayback
         case jellyfinLostReceipt, jellyfinLostRestart, jellyfinRejectedRokuPlayer
-        case jellyfinIdleReceiverRejectsPlay, jellyfinAlternateDisappears
+        case jellyfinIdleReceiverRejectsPlay, jellyfinAlternateDisappears, jellyfinAlternateDisappearsWhileChoosing
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
         case multipleSeasons
@@ -22,7 +22,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     private var otherPlexPlayerIsPlaying = false
     private var otherEpisode = 1
     private var jellyfinSessionRenewed = false
-    private var jellyfinAlternateDisappeared = false
+    private var jellyfinAlternateExpiresAt: ContinuousClock.Instant?
     private var libraryReads = 0
     private var sessionReads = 0
 
@@ -60,7 +60,13 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     func nextUp(user: String, series: String) async throws -> WatchItem? { episode(2) }
     func items(user: String, parent: String, search: String?) async throws -> [WatchItem] {
         if provider == .jellyfin && scenario == .jellyfinSessionRenews { jellyfinSessionRenewed = true }
-        if provider == .jellyfin && scenario == .jellyfinAlternateDisappears { jellyfinAlternateDisappeared = true }
+        if provider == .jellyfin, jellyfinAlternateExpiresAt == nil {
+            if scenario == .jellyfinAlternateDisappears { jellyfinAlternateExpiresAt = .now }
+            if scenario == .jellyfinAlternateDisappearsWhileChoosing {
+                // Allow a full polling interval to reopen the player list after entering the library.
+                jellyfinAlternateExpiresAt = .now + .seconds(5)
+            }
+        }
         let items = [item("show", show, type: "Series"), item("movie", "After the Rain", type: "Movie")]
         guard let search else { return items }
         return items.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -100,7 +106,9 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
                                        client: provider.name, remoteEndPoint: "192.168.1.31", remoteControl: true,
                                        nowPlaying: episode(1), playState: nil, userID: players[0].userID))
         }
-        if provider == .jellyfin, scenario == .jellyfinAlternateDisappears, !jellyfinAlternateDisappeared {
+        if provider == .jellyfin,
+           scenario == .jellyfinAlternateDisappears || scenario == .jellyfinAlternateDisappearsWhileChoosing,
+           jellyfinAlternateExpiresAt.map({ .now < $0 }) ?? true {
             players.append(WatchPlayer(id: "demo-jellyfin-bedroom", deviceID: "bedroom", deviceName: "Bedroom TV",
                                        client: provider.name, remoteEndPoint: "192.168.1.31", remoteControl: true,
                                        nowPlaying: episode(1), playState: nil, userID: players[0].userID))
