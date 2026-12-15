@@ -291,7 +291,7 @@ struct WatchScreen: View {
             Button {
                 playbackSheet.wrappedValue = .destination(library.provider)
             } label: {
-                headerIcon("tv")
+                playbackDestinationIcon
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Playback destination")
@@ -315,12 +315,17 @@ struct WatchScreen: View {
     }
 
     #if os(iOS)
-    private func headerIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(Theme.label)
-            .frame(width: 44, height: 44)
-            .background(KeySurface(shape: Circle()))
+    private var playbackDestinationIcon: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "play.tv")
+                .font(.system(size: 16, weight: .semibold))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8, weight: .bold))
+        }
+        .foregroundStyle(Theme.label)
+        .frame(width: 44, height: 44)
+        .background(KeySurface(shape: Circle()))
+        .contentShape(Rectangle())
     }
 
     private var librarySetup: some View {
