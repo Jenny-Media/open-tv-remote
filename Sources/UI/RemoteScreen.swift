@@ -186,7 +186,7 @@ struct RemoteScreen: View {
 
     private func nativeKeyboardControls(maximumPadSize: CGFloat) -> some View {
         GeometryReader { geometry in
-            let buttonWidth: CGFloat = 68
+            let buttonWidth: CGFloat = foldedKeyboard ? 44 : 68
             let buttonSpacing: CGFloat = 8
             if geometry.size.height < 88 && geometry.size.width >= RemoteWindowLayout.keyboardRowWidth {
                 keyboardButtonRow
@@ -202,18 +202,21 @@ struct RemoteScreen: View {
                         .frame(width: size, height: size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     HStack(spacing: buttonSpacing) {
-                        nativeKeyboardEditingButtons(width: buttonWidth)
+                        nativeKeyboardEditingButtons(width: buttonWidth, iconOnly: foldedKeyboard)
                     }
                 }
             } else {
-                // Reserve one editing column and the six-point backing around the pad.
+                // The pad backing extends six points on each side. On the folded
+                // display the gap to the editing column includes its trailing edge.
+                let gap: CGFloat = foldedKeyboard ? 12 : 16
+                let inset: CGFloat = foldedKeyboard ? 6 : 12
                 let size = max(0, min(maximumPadSize, geometry.size.height - 12,
-                                      geometry.size.width - buttonWidth - 28))
-                HStack(spacing: 16) {
+                                      geometry.size.width - buttonWidth - gap - inset))
+                HStack(spacing: gap) {
                     DPadView { sendNativeKeyboardControl(.press($0)) }
                         .frame(width: size, height: size)
                     VStack(spacing: buttonSpacing) {
-                        nativeKeyboardEditingButtons(width: buttonWidth)
+                        nativeKeyboardEditingButtons(width: buttonWidth, iconOnly: foldedKeyboard)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -525,22 +528,38 @@ struct RemoteScreen: View {
         }
     }
 
+    // On the folded Duo, reserve Close beside the controls so it stays below
+    // Home even if the controls scroll or a connection prompt replaces them.
+    @ViewBuilder
+    private func keyboardToolRow<Controls: View>(@ViewBuilder controls: () -> Controls) -> some View {
+        if foldedKeyboard {
+            HStack(alignment: .top, spacing: 8) {
+                controls().frame(maxWidth: .infinity)
+                closeKeyboardButton
+            }
+        } else {
+            controls()
+        }
+    }
+
     // The SE leaves 151 points above the landscape keyboard. Give the
     // directions and input picker one row and let taller input methods scroll.
     private var compactKeyboardControls: some View {
-        ScrollView {
-            HStack(spacing: 12) {
-                if model.canSendKeyboardPadText {
-                    keyboardButtonRow
-                } else {
-                    keyboardRecovery
-                }
-                if model.supportsLiveTyping {
-                    KeyboardInputPicker(wrapsLabels: foldedKeyboard && dynamicTypeSize.isAccessibilitySize)
+        keyboardToolRow {
+            ScrollView {
+                HStack(spacing: 12) {
+                    if model.canSendKeyboardPadText {
+                        keyboardButtonRow
+                    } else {
+                        keyboardRecovery
+                    }
+                    if model.supportsLiveTyping {
+                        KeyboardInputPicker(compact: foldedKeyboard)
+                    }
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     private var keyboardRecovery: some View {
@@ -609,15 +628,9 @@ struct RemoteScreen: View {
         .overlay(alignment: .bottomTrailing) { inputLog }
     }
 
-    // Share the navigation row with Close when a separate heading would crowd the keyboard.
-    private func keyboardNavigation(compact: Bool, includesClose: Bool) -> some View {
-        HStack(spacing: foldedKeyboard ? 8 : 12) {
-            navigationRow(enabled: model.remoteCommandsAvailable, compact: compact) { sendNavigation($0) }
-            if includesClose {
-                ToolHeaderButton(symbol: "xmark", title: "Close Keyboard", action: closeTool)
-                    .accessibilityIdentifier("closeRemoteTool")
-            }
-        }
+    private var closeKeyboardButton: some View {
+        ToolHeaderButton(symbol: "xmark", title: "Close Keyboard", action: closeTool)
+            .accessibilityIdentifier("closeRemoteTool")
     }
 
     private func primaryPane(compact: Bool, showsInlineKeyboard: Bool, tightKeyboard: Bool, fullWidth: Bool) -> some View {
@@ -631,7 +644,10 @@ struct RemoteScreen: View {
             case .keyboard:
                 // Keep the menu mounted when presenting it dismisses the system
                 // keyboard and makes room for the second column again.
-                keyboardNavigation(compact: compact, includesClose: tightKeyboard)
+                HStack(spacing: 12) {
+                    navigationRow(enabled: model.remoteCommandsAvailable, compact: compact) { sendNavigation($0) }
+                    if tightKeyboard && !foldedKeyboard { closeKeyboardButton }
+                }
                 if tightKeyboard {
                     compactKeyboardControls
                 } else {
@@ -1308,7 +1324,7 @@ struct RemoteScreen: View {
                         StatusBanner()
                     } else if foldedKeyboard {
                         #if os(iOS)
-                        keyboardNavigation(compact: true, includesClose: true)
+                        navigationRow(enabled: model.remoteCommandsAvailable, compact: true) { sendNavigation($0) }
                             .labelStyle(.titleOnly)
                             .minimumScaleFactor(0.65)
                         #endif
@@ -1405,22 +1421,24 @@ struct RemoteScreen: View {
             DPadView().padding(12)
         } else if showsInlineKeyboard {
             VStack(spacing: 6) {
-                if foldedKeyboard, let recovery = StatusBanner.content(for: model) {
-                    // Keep the action above the picker even when a failed send needs two lines.
-                    ScrollView {
-                        HStack(spacing: 12) {
-                            Text(recovery.message)
-                                .font(.footnote)
-                                .foregroundStyle(Theme.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            keyboardRecovery
+                keyboardToolRow {
+                    if foldedKeyboard, let recovery = StatusBanner.content(for: model) {
+                        // Keep the action above the picker even when a failed send needs two lines.
+                        ScrollView {
+                            HStack(spacing: 12) {
+                                Text(recovery.message)
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                keyboardRecovery
+                            }
+                            .padding(12)
+                            .background(Theme.well, in: RoundedRectangle(cornerRadius: 16))
                         }
-                        .padding(12)
-                        .background(Theme.well, in: RoundedRectangle(cornerRadius: 16))
+                        .scrollBounceBehavior(.basedOnSize)
+                    } else {
+                        nativeKeyboardControls(maximumPadSize: maximumPadSize)
                     }
-                    .scrollBounceBehavior(.basedOnSize)
-                } else {
-                    nativeKeyboardControls(maximumPadSize: maximumPadSize)
                 }
                 if editorHere {
                     inlineKeyboardEditor

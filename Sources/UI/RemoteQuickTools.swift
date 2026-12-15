@@ -4,30 +4,31 @@ import SwiftUI
 /// Switch input behavior without changing the remote's navigation style or startup tool.
 struct KeyboardInputPicker: View {
     @Environment(AppModel.self) private var model
-    var wrapsLabels = false
+    var compact = false
 
     var body: some View {
         HStack(spacing: 0) {
-            choice(.live, title: "Live Typing")
-            choice(.compose, title: "Compose & Send")
+            choice(.live, title: "Live Typing", shortTitle: "Live")
+            choice(.compose, title: "Compose & Send", shortTitle: "Compose")
         }
         .padding(.horizontal, 4)
         .frame(maxWidth: 380)
         .background(Capsule().fill(Theme.well))
     }
 
-    private func choice(_ mode: KeyboardInputMode, title: LocalizedStringResource) -> some View {
+    private func choice(_ mode: KeyboardInputMode, title: LocalizedStringResource,
+                        shortTitle: LocalizedStringResource) -> some View {
         let selected = model.keyboardInputMode == mode
         return Button {
             guard !selected else { return }
             Haptics.selection()
             model.selectKeyboardMode(mode)
         } label: {
-            Text(title)
+            Text(compact ? shortTitle : title)
                 .font(.subheadline.weight(.semibold))
-                .lineLimit(wrapsLabels ? 2 : 1)
+                .lineLimit(1)
                 .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(compact ? 0.55 : 0.7)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, minHeight: 36)
                 .background(Capsule().fill(selected ? Color.white.opacity(0.14) : .clear))
@@ -36,6 +37,7 @@ struct KeyboardInputPicker: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
         .disabled(mode == .live && !model.canSendKeyboardPadText)
         .opacity(mode == .live && !model.canSendKeyboardPadText ? 0.45 : 1)
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -2104,6 +2104,17 @@ final class JoystickUITests: XCTestCase {
                       "Duo uses its posture-specific keyboard tests.")
     }
 
+    private func assertFoldedKeyboardClose(file: StaticString = #filePath, line: UInt = #line) {
+        assertInlineTool("Close Keyboard", file: file, line: line)
+        let close = app.buttons["closeRemoteTool"].frame
+        let home = app.buttons["Home"].frame
+        XCTAssertGreaterThan(close.minY, home.maxY, file: file, line: line)
+        XCTAssertEqual(close.maxX, home.maxX, accuracy: 1, file: file, line: line)
+        for id in ["keyboardInput-live", "keyboardInput-compose", "Clear typed text", "remoteNativeKeyboardToggle"] {
+            XCTAssertFalse(close.intersects(app.buttons[id].frame), id, file: file, line: line)
+        }
+    }
+
     func testFoldedDuoUsesTheSystemKeyboardInPortraitAndLandscape() throws {
         try requireDuoPosture("closed")
         let device = XCUIDevice.shared
@@ -2113,7 +2124,7 @@ final class JoystickUITests: XCTestCase {
             device.orientation = orientation
             launch(openMode: false, additionalArguments: ["-padMode", "standard"])
             selectMode("keyboard", title: "Keyboard")
-            assertInlineTool("Close Keyboard")
+            assertFoldedKeyboardClose()
             assertLiveKeyboard(capture: orientation.isLandscape ? "Duo folded landscape" : "Duo folded portrait")
             assertDuoVolume()
             app.terminate()
@@ -2137,7 +2148,7 @@ final class JoystickUITests: XCTestCase {
             device.orientation = orientation
             XCTAssertTrue(keyboard.wait(for: \.isHittable, toEqual: true, timeout: 5))
             XCTAssertEqual((field.value as? String)?.lowercased(), "d")
-            assertInlineTool("Close Keyboard")
+            assertFoldedKeyboardClose()
             assertDuoVolume()
             XCTAssertTrue(toolsMenu.isHittable)
             XCTAssertTrue(app.buttons["Settings"].isHittable)
