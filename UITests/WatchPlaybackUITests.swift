@@ -43,9 +43,42 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(element("watchNowPlayingPanel").waitForNonExistence(timeout: 8))
         XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertEqual(picker.label, "Playback destination")
-        XCTAssertTrue((picker.value as? String)?.contains("Jellyfin") == true)
+        // Stopping Jellyfin leaves the Plex library open.
+        XCTAssertTrue((picker.value as? String)?.contains("Plex") == true)
         XCTAssertFalse(element("watchMiniPlayer").exists)
         XCTAssertTrue(element("watchLibraryGrid").isHittable)
+    }
+
+    func testIdleDestinationMatchesPlayWhenControllingAnotherProvider() {
+        openLibrary(provider: "plex", scenario: "plexIdle", additionalArguments: [
+            "-demoRokuPlayer", "YES", "-padMode", "standard", "-demoLayoutProfile", UUID().uuidString
+        ])
+        let picker = element("watchPlaybackPlayerPicker")
+        picker.tap()
+        let livingRoom = app.buttons["watchChoosePlayback-demo-plex"]
+        XCTAssertTrue(livingRoom.waitForExistence(timeout: 5))
+        livingRoom.tap()
+        XCTAssertTrue(app.navigationBars["Playback destination"].waitForNonExistence(timeout: 5))
+        picker.tap()
+        // Leave Jellyfin controls on the selected Roku while browsing Plex.
+        app.buttons["Use selected TV"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Playback destination"].waitForNonExistence(timeout: 5))
+        button(containing: "Northbound", inside: element("watchLibraryGrid")).tap()
+        let episode = button(containing: "Last Light", inside: element("watchEpisodeList"))
+        XCTAssertTrue(episode.waitForExistence(timeout: 5))
+        let expected = "Plex · Living Room TV"
+        XCTAssertEqual(picker.value as? String, expected)
+        picker.tap()
+        let target = element("watchCurrentDestination")
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        XCTAssertEqual(target.label, expected)
+        capture("plex-destination")
+        app.buttons["Done"].tap()
+        episode.tap()
+        let feedback = app.staticTexts["watchPlaybackFeedbackTarget"]
+        XCTAssertTrue(feedback.waitForExistence(timeout: 3))
+        XCTAssertEqual(feedback.label, expected)
+        capture("plex-playback")
     }
 
     func testIdleWatchWithJoystickInLandscape() throws {

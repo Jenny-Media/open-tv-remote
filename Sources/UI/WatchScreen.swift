@@ -7,8 +7,8 @@ struct WatchBrowserState {
     var selectedSeasons: [WatchLibraryRoute: String] = [:]
 }
 
-enum WatchPlaybackSheet: Identifiable {
-    case controls, players, destination
+enum WatchPlaybackSheet: Hashable, Identifiable {
+    case controls, players, destination(WatchProvider)
     var id: Self { self }
 }
 
@@ -229,9 +229,20 @@ struct WatchScreen: View {
         if !watchPath.wrappedValue.isEmpty { watchPath.wrappedValue.removeLast() }
     }
 
+    private var homeLibrary: WatchLibraryStore? {
+        let libraries = model.watchLibraries
+        return libraries.first { $0.provider == provider } ?? libraries.first
+    }
+
+    // Play uses the open library's saved receiver, even when Now Playing controls another server.
+    private var destinationLibrary: WatchLibraryStore? {
+        guard let route = watchPath.wrappedValue.last else { return homeLibrary }
+        return model.watchLibraries.first { $0.provider == route.provider && $0.server == route.server }
+    }
+
     private var home: some View {
         let libraries = model.watchLibraries
-        let library = libraries.first { $0.provider == provider } ?? libraries.first
+        let library = homeLibrary
         let playbackGuidance = library?.jellyfinPlaybackGuidance(for: model.current)
         return VStack(spacing: 0) {
             #if os(iOS)
@@ -300,9 +311,9 @@ struct WatchScreen: View {
 
     @ViewBuilder private var headerActions: some View {
         #if os(iOS)
-        if isActive, !model.showsWatchPlaybackDock, let library = model.watchPlaybackLibrary {
+        if isActive, !model.showsWatchPlaybackDock, let library = destinationLibrary {
             Button {
-                playbackSheet.wrappedValue = .destination
+                playbackSheet.wrappedValue = .destination(library.provider)
             } label: {
                 headerIcon("tv")
             }

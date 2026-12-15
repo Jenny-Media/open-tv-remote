@@ -370,7 +370,7 @@ private struct RemoteTabs: View {
             switch sheet {
             case .controls: WatchPlaybackControlsSheet()
             case .players: WatchPlayerSheet()
-            case .destination: WatchPlayerSheet(showsDestination: true)
+            case .destination(let provider): WatchPlayerSheet(destinationProvider: provider)
             }
         }
         .sheet(isPresented: $model.showingKeyboard, onDismiss: finishToolSheet) {

@@ -320,6 +320,8 @@ struct RemoteScreen: View {
             let shortLandscape = layout.isFlat && layout.controls.width >= 560 && windowHeight < 480
             let tightKeyboard = showsInlineKeyboard && shortLandscape &&
                 (!split || !visibleLayout.fitsLandscapeKeyboardColumn)
+            // On the folded display, recovery and a multiline error can outgrow portrait too.
+            let scrollsKeyboard = tightKeyboard || (foldedKeyboard && !split && StatusBanner.content(for: model) != nil)
             // Leave space for the tool header and TV controls above the software keyboard.
             let keyboardHeaderInPanel = editing && split && shortLandscape && visibleLayout.controls.height < 300
             let controlsCovered = usesCompanion &&
@@ -339,7 +341,7 @@ struct RemoteScreen: View {
                     // The Duo toolbar can resize the controls while presenting a sheet.
                     // Reset moving inputs without dismissing the playback destination picker.
                     keyboardViewport(editing: showsInlineKeyboard && (shortLandscape || foldedKeyboard),
-                                     compact: tightKeyboard, height: layout.controls.height) {
+                                     scrolls: scrollsKeyboard, height: layout.controls.height) {
                         VStack(spacing: 0) {
                             if tabletop && !tabletopTyping && layout.controls.height >= 250 {
                                 tabletopNavigation(bufferedTyping: false)
@@ -364,9 +366,9 @@ struct RemoteScreen: View {
                                 }
                             }
                             if (shortLandscape || foldedKeyboard) && showsInlineKeyboard && !model.typesLive {
-                                if tightKeyboard { Spacer(minLength: 0) }
+                                if scrollsKeyboard { Spacer(minLength: 0) }
                                 draftEntry
-                                    .fixedSize(horizontal: false, vertical: tightKeyboard)
+                                    .fixedSize(horizontal: false, vertical: scrollsKeyboard)
                                     .id("keyboardDraft")
                                     .padding(.horizontal, shortLandscape ? 8 : 20)
                                     .padding(.top, shortLandscape ? 2 : 6)
@@ -451,18 +453,18 @@ struct RemoteScreen: View {
     // Keep the field and the menu mounted as the keyboard changes height or the Duo rotates.
     // A short window can scroll the navigation, recovery, draft and full error as one unit.
     @ViewBuilder
-    private func keyboardViewport<Content: View>(editing: Bool, compact: Bool, height: CGFloat,
+    private func keyboardViewport<Content: View>(editing: Bool, scrolls: Bool, height: CGFloat,
                                                   @ViewBuilder content: @escaping () -> Content) -> some View {
         if editing {
             ScrollViewReader { proxy in
                 ScrollView {
                     content()
-                        .frame(height: compact ? nil : height)
+                        .frame(height: scrolls ? nil : height)
                         .frame(minHeight: height, alignment: .top)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: draftSendFailed) { _, failed in
-                    if failed && compact { proxy.scrollTo("keyboardDraft", anchor: .bottom) }
+                    if failed && scrolls { proxy.scrollTo("keyboardDraft", anchor: .bottom) }
                 }
             }
         } else {
@@ -1433,19 +1435,16 @@ struct RemoteScreen: View {
             VStack(spacing: 6) {
                 keyboardToolRow {
                     if foldedKeyboard, let recovery = StatusBanner.content(for: model) {
-                        // Keep the action above the picker even when a failed send needs two lines.
-                        ScrollView {
-                            HStack(spacing: 12) {
-                                Text(recovery.message)
-                                    .font(.footnote)
-                                    .foregroundStyle(Theme.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                keyboardRecovery
-                            }
-                            .padding(12)
-                            .background(Theme.well, in: RoundedRectangle(cornerRadius: 16))
+                        HStack(spacing: 12) {
+                            Text(recovery.message)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            keyboardRecovery
                         }
-                        .scrollBounceBehavior(.basedOnSize)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(12)
+                        .background(Theme.well, in: RoundedRectangle(cornerRadius: 16))
                     } else {
                         nativeKeyboardControls(maximumPadSize: maximumPadSize)
                     }

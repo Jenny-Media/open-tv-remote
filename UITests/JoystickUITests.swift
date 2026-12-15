@@ -906,11 +906,12 @@ final class JoystickUITests: XCTestCase {
         tapSystemKey("d", on: app.keyboards.firstMatch)
         captureKeyboard("keyboard-compose")
         let play = app.buttons["Play or pause"]
-        let picker = app.buttons["keyboardInput-live"]
+        let picker = app.buttons["keyboardInput-live"].frame.union(app.buttons["keyboardInput-compose"].frame)
         if play.exists {
             XCTAssertTrue(play.isHittable)
             XCTAssertGreaterThanOrEqual(play.frame.height, 43.9)
-            XCTAssertLessThanOrEqual(play.frame.maxY, picker.frame.minY)
+            // Playback can sit beside the picker on a wide phone.
+            XCTAssertFalse(play.frame.intersects(picker))
         }
         XCTAssertLessThanOrEqual(field.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
         close.tap()
@@ -1826,10 +1827,19 @@ final class JoystickUITests: XCTestCase {
 
     func testLandscapeComposeCanScrollFromFailedSendToRetryAtLargestText() throws {
         try requireStandardIPhone()
+        checkLargeTextRecovery(in: .landscapeRight)
+    }
+
+    func testFoldedDuoPortraitCanScrollFromFailedSendToRetryAtLargestText() throws {
+        try requireDuoPosture("closed")
+        checkLargeTextRecovery(in: .portrait)
+    }
+
+    private func checkLargeTextRecovery(in orientation: UIDeviceOrientation) {
         let device = XCUIDevice.shared
         let original = device.orientation
         defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
-        device.orientation = .landscapeRight
+        device.orientation = orientation
         launch(openMode: false, logInput: false, additionalArguments: [
             "-padMode", "keyboard", "-demoUnreachableTV", "YES",
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
@@ -1855,12 +1865,18 @@ final class JoystickUITests: XCTestCase {
             .press(forDuration: 0.08, thenDragTo: origin.withOffset(CGVector(dx: x, dy: keyboard.frame.minY - 5)))
         XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(close.isHittable)
-        XCTAssertGreaterThanOrEqual(retry.frame.minY, close.frame.maxY - 1)
+        if orientation.isPortrait {
+            XCTAssertFalse(retry.frame.intersects(close.frame))
+        } else {
+            XCTAssertGreaterThanOrEqual(retry.frame.minY, close.frame.maxY - 1)
+        }
         XCTAssertLessThanOrEqual(retry.frame.maxY, field.frame.minY + 1)
         XCTAssertLessThanOrEqual(retry.frame.maxY, keyboard.frame.minY)
         XCTAssertTrue(keyboard.exists)
         XCTAssertEqual((field.value as? String)?.lowercased(), "d")
         captureKeyboard("large-text-retry")
+        retry.tap()
+        XCTAssertEqual((field.value as? String)?.lowercased(), "d")
     }
 
     func testLandscapeKeyboardKeepsTVHeaderReachable() throws {

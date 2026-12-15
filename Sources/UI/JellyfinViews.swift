@@ -1084,12 +1084,13 @@ private struct WatchPlayerPicker: View {
 struct WatchPlayerSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    var showsDestination = false
+    var destinationProvider: WatchProvider?
 
     var body: some View {
         NavigationStack {
             List {
-                if showsDestination, let library = model.watchPlaybackLibrary {
+                if let destinationProvider,
+                   let library = model.watchLibraries.first(where: { $0.provider == destinationProvider }) {
                     WatchPlayerTarget(label: library.playbackTargetLabel(for: model.current))
                         .accessibilityIdentifier("watchCurrentDestination")
                 }
@@ -1114,7 +1115,7 @@ struct WatchPlayerSheet: View {
                     }
                 }
             }
-            .navigationTitle(showsDestination ? "Playback destination" : "Now Playing")
+            .navigationTitle(destinationProvider != nil ? "Playback destination" : "Now Playing")
             .duoVolumeToolbar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
