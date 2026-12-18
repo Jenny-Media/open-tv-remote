@@ -129,7 +129,8 @@ final class SamsungDriver: TVDriver {
         }
     }
 
-    func supports(_ key: RemoteKey) -> Bool { Self.keyName(key) != nil }
+    static func supportsKey(_ key: RemoteKey) -> Bool { keyName(key) != nil }
+    func supports(_ key: RemoteKey) -> Bool { Self.supportsKey(key) }
 
     func send(_ key: RemoteKey) {
         if key == .powerOff {

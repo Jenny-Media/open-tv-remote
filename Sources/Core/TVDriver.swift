@@ -24,6 +24,20 @@ enum ConnectionState: Equatable, Sendable {
 
 enum InteractionOutcome: Equatable { case success, error }
 
+struct TVInput: Identifiable, Equatable, Sendable {
+    let id: String
+    let port: String
+    let name: String?
+    let isCurrent: Bool
+}
+
+/// TVs that enumerate sources and can switch directly to a specific input.
+@MainActor
+protocol TVInputProvider: TVDriver {
+    func externalInputs() async -> [TVInput]?
+    func switchInput(to input: TVInput) async -> Bool
+}
+
 struct PairingFeedback {
     private var isActive = false
 

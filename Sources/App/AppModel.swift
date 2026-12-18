@@ -11,6 +11,7 @@ final class AppModel: TVDriverDelegate {
     private(set) var currentID: String? = DeviceStore.currentID {
         didSet {
             if currentID != oldValue {
+                inputTV = nil
                 directLaunchID = nil
                 recentAppIDs.removeAll()
                 jellyfinRokuLaunchUnconfirmed = false
@@ -22,6 +23,7 @@ final class AppModel: TVDriverDelegate {
     }
     private(set) var state: ConnectionState = .idle {
         didSet {
+            if oldValue.isConnected != state.isConnected { inputSessionID = UUID() }
             // After a disconnect the TV may have moved focus to another text field.
             if oldValue.isConnected && !state.isConnected {
                 cancelPendingTypeDelete()
@@ -40,6 +42,7 @@ final class AppModel: TVDriverDelegate {
     var showingKeyboard = false
     private(set) var keyboardSheetContinuesPadEditing = false
     var showingApps = false
+    var inputTV: TVDevice?
     var showingSettings = false
     var showingLibrarySetup = false
     var showingRemoteGuide = false
@@ -117,7 +120,7 @@ final class AppModel: TVDriverDelegate {
 
     private var inputAvailability: RemoteInputAvailability {
         RemoteInputAvailability(state: state, showingDevices: showingDevices,
-                                showingKeyboard: showingKeyboard, showingApps: showingApps,
+                                showingKeyboard: showingKeyboard, showingApps: showingApps || inputTV != nil,
                                 showingSettings: showingSettings || showingRemoteGuide || showingLibrarySetup)
     }
 
@@ -203,6 +206,7 @@ final class AppModel: TVDriverDelegate {
 
     @ObservationIgnored private var driver: TVDriver? {
         didSet {
+            inputSessionID = UUID()
             supportsCursor = driver?.supportsCursor == true
             reportedForegroundApp = nil
         }
@@ -541,10 +545,12 @@ final class AppModel: TVDriverDelegate {
             return
         }
         pendingRemoteShortcut = url
-        let dismissing = showingDevices || showingKeyboard || showingApps || showingSettings || showingRemoteGuide || showingLibrarySetup
+        let dismissing = showingDevices || showingKeyboard || showingApps || inputTV != nil ||
+            showingSettings || showingRemoteGuide || showingLibrarySetup
         showingDevices = false
         showingKeyboard = false
         showingApps = false
+        inputTV = nil
         showingSettings = false
         showingLibrarySetup = false
         showingRemoteGuide = false
@@ -555,7 +561,8 @@ final class AppModel: TVDriverDelegate {
     func presentPendingRemoteShortcut() {
         #if os(iOS)
         guard let url = pendingRemoteShortcut,
-              !showingDevices, !showingKeyboard, !showingApps, !showingSettings, !showingRemoteGuide, !showingLibrarySetup else { return }
+              !showingDevices, !showingKeyboard, !showingApps, inputTV == nil,
+              !showingSettings, !showingRemoteGuide, !showingLibrarySetup else { return }
         pendingRemoteShortcut = nil
         guard remoteActivity.accepts(url, selectedID: currentID) else { return }
         if case .pairing = state { return }
@@ -670,6 +677,29 @@ final class AppModel: TVDriverDelegate {
     }
 
     func supports(_ key: RemoteKey) -> Bool { driver?.supports(key) ?? true }
+
+    // A port ID such as HDMI_1 can belong to many TVs. Discard the list on reconnect.
+    private(set) var inputSessionID = UUID()
+
+    private func inputProvider(for session: UUID) -> TVInputProvider? {
+        guard session == inputSessionID, current?.brand == .lg, driver?.device.id == currentID,
+              state.isConnected, !isConnectionPaused, !Task.isCancelled else { return nil }
+        return driver as? TVInputProvider
+    }
+
+    func externalInputs(in session: UUID) async -> [TVInput]? {
+        let inputs = await inputProvider(for: session)?.externalInputs()
+        return session == inputSessionID ? inputs : nil
+    }
+
+    func switchInput(to input: TVInput, in session: UUID) async -> Bool {
+        guard let provider = inputProvider(for: session) else { return false }
+        #if os(iOS)
+        remoteActivity.noteInteraction()
+        #endif
+        let switched = await provider.switchInput(to: input)
+        return switched && session == inputSessionID && !Task.isCancelled
+    }
 
     #if os(iOS)
     var keyboardNavigationUsesSeparateTransport: Bool { driver is LGDriver }

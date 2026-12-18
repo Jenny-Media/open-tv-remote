@@ -5,7 +5,7 @@ import Foundation
 /// Launch with `-demo` (optionally `-padMode keyboard|keypad`, `-demoSheet apps|devices|keyboard|settings`).
 /// Simulator-only `-demoLiveActivity YES` opts in to the system Live Activity with the fake TV.
 @MainActor
-final class DemoDriver: TVDriver {
+final class DemoDriver: TVInputProvider {
     let device: TVDevice
     weak var delegate: TVDriverDelegate?
     private var delayedConnection: Task<Void, Never>?
@@ -50,12 +50,36 @@ final class DemoDriver: TVDriver {
         delayedConnection = nil
     }
     func supports(_ key: RemoteKey) -> Bool {
-        if DemoMode.showsRokuPlayer {
-            return ![.input, .volumeUp, .volumeDown, .mute, .powerOff].contains(key)
+        switch device.brand {
+        case .androidTV: return key != .powerOff
+        case .lg: return LGDriver.supportsKey(key)
+        case .samsung: return SamsungDriver.supportsKey(key)
+        case .roku:
+            let isTV = !DemoMode.showsRokuPlayer
+            let capabilities = RokuDriver.KeyCapabilities(isTV: isTV, playerVolume: false, playerPower: false)
+            return capabilities.keyName(key) != nil
         }
-        return device.brand != .lg || key != .powerOff
     }
-    var typesLive: Bool { !UserDefaults.standard.bool(forKey: "demoBufferedKeyboard") }
+
+    private var activeInput = "com.webos.app.hdmi1"
+
+    func externalInputs() async -> [TVInput]? {
+        guard device.brand == .lg, state.isConnected else { return nil }
+        return LGDriver.parseInputs([
+            ["id": "HDMI_1", "label": "Apple TV", "appId": "com.webos.app.hdmi1"],
+            ["id": "HDMI_2", "label": "PlayStation 5", "appId": "com.webos.app.hdmi2"],
+            ["id": "HDMI_3", "label": "Cable Box", "appId": "com.webos.app.hdmi3"],
+            ["id": "HDMI_4", "label": "HDMI 4", "appId": "com.webos.app.hdmi4"],
+        ], foreground: activeInput)
+    }
+
+    func switchInput(to input: TVInput) async -> Bool {
+        guard device.brand == .lg, state.isConnected, !Task.isCancelled else { return false }
+        activeInput = "com.webos.app." + input.id.lowercased().replacingOccurrences(of: "_", with: "")
+        return true
+    }
+
+    var typesLive: Bool { device.brand != .samsung && !UserDefaults.standard.bool(forKey: "demoBufferedKeyboard") }
     var supportsCursor: Bool { device.brand == .lg }
     func send(_ key: RemoteKey) {}
     func sendCursor(_ command: CursorCommand, request: RemoteInputRequest) async -> Bool { request.canDispatch }
@@ -77,6 +101,12 @@ enum DemoMode {
     static var devices: [TVDevice] {
         if showsRokuPlayer {
             return [TVDevice(name: "Roku Player", brand: .roku, host: "127.0.0.1")]
+        }
+        if UserDefaults.standard.bool(forKey: "demoRokuTV") {
+            return [TVDevice(name: "Roku TV", brand: .roku, host: "127.0.0.1")]
+        }
+        if UserDefaults.standard.bool(forKey: "demoSamsung") {
+            return [TVDevice(name: "Samsung TV", brand: .samsung, host: "127.0.0.1", token: "demo")]
         }
         let primary = UserDefaults.standard.bool(forKey: "demoLGCursor")
             ? TVDevice(name: "Living Room LG", brand: .lg, host: "192.168.1.20", token: "demo")

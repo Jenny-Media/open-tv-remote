@@ -5,12 +5,14 @@ import Observation
 @MainActor
 @Observable
 final class RokuDriver: TVDriver {
-    private struct KeyCapabilities: Equatable {
-        var isTV = false
+    struct KeyCapabilities: Equatable {
+        var isTV: Bool?
         var playerVolume: Bool?
+        var playerPower: Bool?
 
-        // The flag describes streaming players. Older firmware may omit it.
-        var supportsVolume: Bool { isTV || playerVolume != false }
+        // These flags describe streaming players. Older firmware may omit either.
+        var supportsVolume: Bool { isTV == true || playerVolume != false }
+        var supportsPower: Bool { isTV == true || playerPower != false }
     }
 
     private(set) var device: TVDevice
@@ -96,6 +98,9 @@ final class RokuDriver: TVDriver {
         if let volume = info.fields["supports-audio-volume-control"].flatMap(Bool.init) {
             capabilities.playerVolume = volume
         }
+        if let power = info.fields["supports-tv-power-control"].flatMap(Bool.init) {
+            capabilities.playerPower = power
+        }
         if capabilities != keyCapabilities {
             keyCapabilities = capabilities
         }
@@ -129,16 +134,16 @@ final class RokuDriver: TVDriver {
         state = .idle
     }
 
-    func supports(_ key: RemoteKey) -> Bool { keyName(key) != nil }
+    func supports(_ key: RemoteKey) -> Bool { keyCapabilities.keyName(key) != nil }
 
     func send(_ key: RemoteKey) {
-        guard let name = keyName(key) else { return }
+        guard let name = keyCapabilities.keyName(key) else { return }
         enqueue("keypress/\(name)", key: key)
     }
 
     func sendInteractive(_ key: RemoteKey, request: RemoteInputRequest) async {
         guard state == .connected, !request.isCancelled, !Task.isCancelled,
-              let name = keyName(key) else { return }
+              let name = keyCapabilities.keyName(key) else { return }
         let operation = enqueue("keypress/" + name, key: key, request: request)
         await withTaskCancellationHandler {
             await operation.value
@@ -190,7 +195,7 @@ final class RokuDriver: TVDriver {
                 guard !Task.isCancelled, token == self.generation, self.state == .connected else { return }
             }
             guard isCurrent() else { return }
-            if let key, self.keyName(key) == nil { return }
+            if let key, !self.supports(key) { return }
             if let repeatAvailability, repeatAvailability != self.availabilityGeneration { return }
             if let request {
                 guard self.state == .connected, request.beginDispatch() else { return }
@@ -216,10 +221,12 @@ final class RokuDriver: TVDriver {
         queue = operation
         return operation
     }
+}
 
-    private func keyName(_ key: RemoteKey) -> String? {
+extension RokuDriver.KeyCapabilities {
+    func keyName(_ key: RemoteKey) -> String? {
         switch key {
-        case .power: "Power"
+        case .power: supportsPower ? "Power" : nil
         case .powerOff: nil
         case .up: "Up"
         case .down: "Down"
@@ -228,14 +235,15 @@ final class RokuDriver: TVDriver {
         case .select: "Select"
         case .back: "Back"
         case .home, .exit: "Home"
-        case .menu, .info: "Info"
-        case .input: keyCapabilities.isTV ? "InputTuner" : nil
+        case .menu: nil
+        case .info: "Info"
+        case .input: isTV == true ? "InputTuner" : nil
         case .search: "Search"
-        case .volumeUp: keyCapabilities.supportsVolume ? "VolumeUp" : nil
-        case .volumeDown: keyCapabilities.supportsVolume ? "VolumeDown" : nil
-        case .mute: keyCapabilities.supportsVolume ? "VolumeMute" : nil
-        case .channelUp: "ChannelUp"
-        case .channelDown: "ChannelDown"
+        case .volumeUp: supportsVolume ? "VolumeUp" : nil
+        case .volumeDown: supportsVolume ? "VolumeDown" : nil
+        case .mute: supportsVolume ? "VolumeMute" : nil
+        case .channelUp: isTV == false ? nil : "ChannelUp"
+        case .channelDown: isTV == false ? nil : "ChannelDown"
         case .playPause: "Play"
         case .rewind: "Rev"
         case .fastForward: "Fwd"
