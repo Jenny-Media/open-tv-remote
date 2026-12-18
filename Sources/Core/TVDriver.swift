@@ -28,14 +28,18 @@ struct TVInput: Identifiable, Equatable, Sendable {
     let id: String
     let port: String
     let name: String?
-    let isCurrent: Bool
+    var isCurrent: Bool
+}
+
+enum TVInputSwitchResult: Equatable, Sendable {
+    case switched, rejected, unconfirmed
 }
 
 /// TVs that enumerate sources and can switch directly to a specific input.
 @MainActor
 protocol TVInputProvider: TVDriver {
     func externalInputs() async -> [TVInput]?
-    func switchInput(to input: TVInput) async -> Bool
+    func switchInput(to input: TVInput) async -> TVInputSwitchResult
 }
 
 struct PairingFeedback {

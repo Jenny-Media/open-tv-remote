@@ -73,10 +73,10 @@ final class DemoDriver: TVInputProvider {
         ], foreground: activeInput)
     }
 
-    func switchInput(to input: TVInput) async -> Bool {
-        guard device.brand == .lg, state.isConnected, !Task.isCancelled else { return false }
+    func switchInput(to input: TVInput) async -> TVInputSwitchResult {
+        guard device.brand == .lg, state.isConnected, !Task.isCancelled else { return .rejected }
         activeInput = "com.webos.app." + input.id.lowercased().replacingOccurrences(of: "_", with: "")
-        return true
+        return .switched
     }
 
     var typesLive: Bool { device.brand != .samsung && !UserDefaults.standard.bool(forKey: "demoBufferedKeyboard") }

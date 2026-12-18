@@ -1493,7 +1493,7 @@ struct RemoteDriverTests {
         let change = Task { await driver.switchInput(to: inputs[0]) }
         let payload = try await answerLG(control, endpoint: "tv/switchInput", payload: #"{"returnValue":true}"#)
         #expect(payload["inputId"] as? String == "HDMI_1")
-        #expect(await change.value)
+        #expect(await change.value == .switched)
         #expect(control.sent.filter { $0.contains("switchInput") }.count == 1)
         #expect(pointer.sent.isEmpty)
     }
@@ -1512,10 +1512,37 @@ struct RemoteDriverTests {
         #expect(!input.isCurrent)
         let change = Task { await driver.switchInput(to: input) }
         _ = try await answerLG(control, endpoint: "tv/switchInput", payload: #"{"returnValue":false}"#)
-        #expect(await change.value == false)
+        #expect(await change.value == .rejected)
         let ambiguous = LGDriver.parseInputs([["id": "HDMI_1", "appId": "tv"], ["id": "AV", "appId": "tv"]],
                                              foreground: "tv")
         #expect(!ambiguous.contains { $0.isCurrent })
+    }
+
+    @Test func lgMarksOneValidPortDespiteDuplicateOrMalformedRecords() {
+        let rows: [[String: Any]] = [
+            ["id": "HDMI_1", "label": "Console"], ["id": "HDMI_1", "appId": "hdmi1"],
+            ["id": "HDMI_1", "appId": "hdmi1"], ["appId": "hdmi1"], ["id": "  ", "appId": "hdmi1"],
+        ]
+        #expect(LGDriver.parseInputs(rows, foreground: "hdmi1") == [
+            TVInput(id: "HDMI_1", port: "HDMI 1", name: "Console", isCurrent: true)
+        ])
+        let ambiguous = rows + [["id": "HDMI_2", "appId": "hdmi1"]]
+        #expect(!LGDriver.parseInputs(ambiguous, foreground: "hdmi1").contains { $0.isCurrent })
+    }
+
+    @Test func lgSwitchTimeoutNeverResendsOrAcceptsALateAcknowledgement() async throws {
+        let (driver, control, _) = connectLG()
+        defer { driver.disconnect() }
+        let input = TVInput(id: "HDMI_2", port: "HDMI 2", name: nil, isCurrent: false)
+        #expect(await driver.switchInput(to: input) == .unconfirmed)
+        let read = Task { await driver.externalInputs() }
+        _ = try await answerLG(control, endpoint: "tv/switchInput", payload: #"{"returnValue":true}"#)
+        _ = try await answerLG(control, endpoint: "tv/getExternalInputList",
+                               payload: #"{"devices":[{"id":"HDMI_2","appId":"hdmi2"}]}"#)
+        _ = try await answerLG(control, endpoint: "com.webos.applicationManager/getForegroundAppInfo",
+                               payload: #"{"appId":"hdmi2"}"#)
+        #expect(await read.value?.first?.isCurrent == true)
+        #expect(control.sent.filter { $0.contains("switchInput") }.count == 1)
     }
 
     @Test func lgInputRequestsEndOnCancellationAndDisconnect() async {
@@ -1528,8 +1555,8 @@ struct RemoteDriverTests {
         let change = Task { await driver.switchInput(to: input) }
         await waitUntil { control.sent.contains { $0.contains("switchInput") } }
         control.peerClosed()
-        #expect(await change.value == false)
-        #expect(await driver.switchInput(to: input) == false)
+        #expect(await change.value == .unconfirmed)
+        #expect(await driver.switchInput(to: input) == .rejected)
         #expect(control.sent.filter { $0.contains("switchInput") }.count == 1)
         #expect(LocalWebSocket.instances.count == 2)
     }
@@ -1610,6 +1637,126 @@ struct RemoteDriverTests {
         #expect(pointer.sent == ["type:click\n\n"])
     }
 
+    @Test(arguments: [false, true])
+    func lgPickerDropsOldButtonsBeforeAndDuringPointerHandshake(_ hasPointerURL: Bool) async throws {
+        LocalWebSocket.instances = []
+        LocalWebSocket.delayedOpenPaths = ["/pointer"]
+        let model = AppModel()
+        let tv = TVDevice(name: "LG", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer {
+            model.forget(tv)
+            LocalWebSocket.delayedOpenPaths = []
+        }
+        model.select(tv)
+        let control = try #require(LocalWebSocket.instances.first)
+        control.onText?(#"{"id":"register_0","type":"registered","payload":{}}"#)
+        model.press(.search)
+        if hasPointerURL { respondToPointerRequest(control) }
+        model.press(.select)
+        var started = false
+        let pending = Task {
+            started = true
+            await model.pressInteractively(.home, request: RemoteInputRequest())
+        }
+        await waitUntil { started }
+        model.showInputs(in: .sheet)
+        let input = TVInput(id: "HDMI_2", port: "HDMI 2", name: nil, isCurrent: false)
+        let change = Task { await model.switchInput(to: input, in: model.inputSessionID) }
+        _ = try await answerLG(control, endpoint: "tv/switchInput", payload: #"{"returnValue":true}"#)
+        #expect(await change.value == .switched)
+        model.closeInputs(in: .sheet)
+        if !hasPointerURL {
+            _ = try await answerLG(control, endpoint: "com.webos.service.networkinput/getPointerInputSocket",
+                                   payload: #"{"socketPath":"ws://192.0.2.35/pointer"}"#)
+        }
+        let pointer = try #require(LocalWebSocket.instances.last)
+        #expect(pointer.sent.isEmpty)
+        model.press(.right)
+        pointer.completeHandshake()
+        await pending.value
+        #expect(pointer.sent == ["type:button\nname:RIGHT\n\n"])
+    }
+
+    @Test func lgInputRetryReplacesOnlyTheStalledRegistrationAndDropsOldSearch() throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let tv = TVDevice(name: "LG", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(tv) }
+        model.select(tv)
+        let first = try #require(LocalWebSocket.instances.first)
+        model.press(.search)
+        first.peerClosed()
+        model.showInputs(in: .sheet)
+        let stalled = try #require(LocalWebSocket.instances.last)
+        #expect(stalled !== first)
+        let session = model.inputSessionID
+        model.retryInputConnection(in: session)
+        let replacement = try #require(LocalWebSocket.instances.last)
+        #expect(replacement !== stalled)
+        let registration = #"{"id":"register_0","type":"registered","payload":{}}"#
+        stalled.onText?(registration)
+        #expect(model.state == .connecting)
+        replacement.onText?(registration)
+        respondToPointerRequest(replacement)
+        let pointer = try #require(LocalWebSocket.instances.last)
+        #expect(model.state.isConnected)
+        model.retryInputConnection(in: session)
+        #expect(model.state.isConnected)
+        #expect(pointer.sent.isEmpty)
+        model.closeInputs(in: .sheet)
+        model.press(.search)
+        #expect(pointer.sent == ["type:button\nname:SEARCH\n\n"])
+    }
+
+    @Test func lgInputReconnectDoesNotReplaySearchEvenWithoutARetry() throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let tv = TVDevice(name: "LG", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(tv) }
+        model.select(tv)
+        model.press(.search)
+        LocalWebSocket.instances.first?.peerClosed()
+        model.showInputs(in: .controls)
+        let control = try #require(LocalWebSocket.instances.last)
+        control.onText?(#"{"id":"register_0","type":"registered","payload":{}}"#)
+        respondToPointerRequest(control)
+        #expect(LocalWebSocket.instances.last?.sent.isEmpty == true)
+    }
+
+    @Test func lgInputSelectionEndsLiveEditingAndSupersedesLocalPlaybackOnlyOnSelection() async throws {
+        LocalWebSocket.instances = []
+        let model = AppModel()
+        let tv = TVDevice(name: "LG", brand: .lg, host: "192.0.2.35", token: "fixture")
+        defer { model.forget(tv) }
+        model.select(tv)
+        let control = try #require(LocalWebSocket.instances.first)
+        control.onText?(#"{"id":"register_0","type":"registered","payload":{}}"#)
+        respondToPointerRequest(control)
+        model.keyboardDraft = "Keep this draft"
+        model.type("abc")
+        model.showInputs(in: .sheet)
+        #expect(model.typed == "abc")
+        #expect(model.plex.supersededTVIDs.isEmpty)
+        #expect(model.jellyfin.supersededTVIDs.isEmpty)
+        let input = TVInput(id: "HDMI_2", port: "HDMI 2", name: nil, isCurrent: false)
+        let change = Task { await model.switchInput(to: input, in: model.inputSessionID) }
+        await waitUntil { control.sent.contains { $0.contains("switchInput") } }
+        #expect(model.typed.isEmpty)
+        #expect(model.plex.supersededTVIDs == [tv.id])
+        #expect(model.jellyfin.supersededTVIDs == [tv.id])
+        _ = try await answerLG(control, endpoint: "tv/switchInput", payload: #"{"returnValue":true}"#)
+        #expect(await change.value == .switched)
+        model.closeInputs(in: .sheet)
+        model.type("x")
+        model.typeClear()
+        #expect(control.sent.filter { $0.contains("deleteCharacters") }.count == 1)
+        model.type("old")
+        model.press(.search)
+        model.typeClear()
+        #expect(control.sent.filter { $0.contains("deleteCharacters") }.count == 1)
+        #expect(model.keyboardDraft == "Keep this draft")
+    }
+
     @Test func lgPickerFromAnEarlierSessionCannotSwitchTheReconnectedTV() async throws {
         LocalWebSocket.instances = []
         let model = AppModel()
@@ -1629,7 +1776,7 @@ struct RemoteDriverTests {
         #expect(!model.remoteCommandsAvailable)
         #expect(!model.remoteInputAvailable)
         let input = TVInput(id: "HDMI_1", port: "HDMI 1", name: nil, isCurrent: false)
-        #expect(await model.switchInput(to: input, in: session) == false)
+        #expect(await model.switchInput(to: input, in: session) == .rejected)
         #expect(!next.sent.contains { $0.contains("switchInput") })
         model.closeInputs(in: .sheet)
         #expect(model.remoteCommandsAvailable)

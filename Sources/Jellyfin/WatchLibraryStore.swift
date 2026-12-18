@@ -974,6 +974,11 @@ final class WatchLibraryStore {
     }
 
     func supersedePlayback(on tv: TVDevice) {
+        if tv.brand == .lg {
+            // Selecting an input supersedes a pending native launch or Play on this TV.
+            if destination(for: tv).targetsSelectedTV { cancelPlayAttempt() }
+            return
+        }
         rokuPlayback?.supersede(on: tv, destination: destination(for: tv), sessions: locatedSessions(for: tv))
         cancelUnsentRokuPlaybackIfSuperseded()
         if let destination = plexTransport?.destination {

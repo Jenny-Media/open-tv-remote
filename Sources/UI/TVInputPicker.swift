@@ -12,17 +12,23 @@ struct TVInputPicker: View {
     @State private var reload = 0
     @State private var switchingID: String?
     @State private var switchTask: Task<Void, Never>?
-    @State private var switchFailed = false
+    @State private var switchError: LocalizedStringKey?
 
     var body: some View {
         presentation
             .task(id: reload) {
                 guard model.currentID == tv.id else { close(); return }
                 loading = true
-                let result = await model.externalInputs(in: session)
-                guard !Task.isCancelled else { return }
-                inputs = result
-                loading = model.state == .connecting
+                if model.state == .connecting {
+                    // Registration creates a new input session and remounts this picker.
+                    // Bound this wait even if the socket stays open without registering.
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                } else {
+                    let result = await model.externalInputs(in: session)
+                    guard !Task.isCancelled, session == model.inputSessionID else { return }
+                    inputs = result
+                }
+                loading = false
             }
             .onChange(of: model.state) { _, state in
                 if !state.isConnected && state != .connecting { loading = false }
@@ -69,8 +75,8 @@ struct TVInputPicker: View {
             if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let inputs, !inputs.isEmpty {
-                if switchFailed {
-                    Text("Couldn’t switch inputs. Try again.").foregroundStyle(Theme.power)
+                if let switchError {
+                    Text(switchError).foregroundStyle(Theme.power)
                 }
                 ScrollView {
                     VStack(spacing: 8) {
@@ -83,7 +89,7 @@ struct TVInputPicker: View {
                     Text(inputs == nil ? "Couldn’t load TV inputs." : "No inputs available.")
                         .foregroundStyle(Theme.secondary)
                     Button("Try again") {
-                        if !model.state.isConnected { model.reconnect() }
+                        model.retryInputConnection(in: session)
                         reload += 1
                     }
                     .tint(Theme.accent)
@@ -139,13 +145,26 @@ struct TVInputPicker: View {
     private func select(_ input: TVInput) {
         guard switchingID == nil, model.currentID == tv.id else { return }
         switchingID = input.id
-        switchFailed = false
+        switchError = nil
         switchTask = Task {
-            let success = await model.switchInput(to: input, in: session)
+            let result = await model.switchInput(to: input, in: session)
             guard !Task.isCancelled, session == model.inputSessionID else { return }
+            switch result {
+            case .switched: break
+            case .rejected:
+                switchError = "Couldn’t switch inputs. Try again."
+            case .unconfirmed:
+                // The TV may already have switched. Read back once without resending the command.
+                if let index = inputs?.firstIndex(where: \.isCurrent) { inputs?[index].isCurrent = false }
+                let refreshed = await model.externalInputs(in: session)
+                guard !Task.isCancelled, session == model.inputSessionID else { return }
+                if refreshed?.contains(where: { $0.id == input.id && $0.isCurrent }) != true {
+                    switchError = "Couldn’t confirm the input. Check your TV."
+                }
+            }
             switchingID = nil
-            Haptics.outcome(success ? .success : .error)
-            if success { close() } else { switchFailed = true }
+            Haptics.outcome(switchError == nil ? .success : .error)
+            if switchError == nil { close() }
         }
     }
 }

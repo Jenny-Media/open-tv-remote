@@ -28,8 +28,7 @@ final class AppModel: TVDriverDelegate {
             if oldValue.isConnected != state.isConnected { inputSessionID = UUID() }
             // After a disconnect the TV may have moved focus to another text field.
             if oldValue.isConnected && !state.isConnected {
-                cancelPendingTypeDelete()
-                liveText = ""
+                resetLiveTyping()
             }
         }
     }
@@ -79,8 +78,7 @@ final class AppModel: TVDriverDelegate {
 
     func selectKeyboardMode(_ mode: KeyboardInputMode) {
         guard supportsLiveTyping, mode != keyboardInputMode else { return }
-        cancelPendingTypeDelete()
-        liveText = ""
+        resetLiveTyping()
         keyboardInputMode = mode
         remoteModes.setKeyboardMode(mode, for: keyboardPreferenceID)
     }
@@ -407,9 +405,8 @@ final class AppModel: TVDriverDelegate {
         // Only an existing session with this TV can keep its active tool and draft.
         let continuing = driver != nil && (isRelocation || currentID == device.id)
         if continuing {
-            cancelPendingTypeDelete()
             // A replacement driver cannot know which text field now has focus.
-            liveText = ""
+            resetLiveTyping()
         } else {
             resetKeyboardPad()
         }
@@ -659,6 +656,7 @@ final class AppModel: TVDriverDelegate {
     #endif
 
     func press(_ key: RemoteKey) {
+        if key == .search, current?.brand == .lg { resetLiveTyping() }
         if isConnectionPaused { reconnect() }
         #if os(iOS)
         remoteActivity.noteInteraction()
@@ -670,7 +668,7 @@ final class AppModel: TVDriverDelegate {
     }
 
     func pressInteractively(_ key: RemoteKey, request: RemoteInputRequest) async {
-        guard state == .connected, !request.isCancelled, !Task.isCancelled else { return }
+        guard inputPicker == nil, state == .connected, !request.isCancelled, !Task.isCancelled else { return }
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
@@ -694,12 +692,20 @@ final class AppModel: TVDriverDelegate {
         guard canShowInputs, remoteCommandsAvailable else { return }
         // Cancel presses waiting for the pointer socket before the picker can switch sources.
         for press in pendingCursorPresses { press.cancel() }
+        (driver as? LGDriver)?.cancelPendingInput()
         if !state.isConnected { reconnect() }
         if canShowInputs { inputPicker = location }
     }
 
     func closeInputs(in location: InputPickerLocation) {
         if inputPicker == location { inputPicker = nil }
+    }
+
+    func retryInputConnection(in session: UUID) {
+        guard session == inputSessionID, inputPicker != nil, canShowInputs, !state.isConnected else { return }
+        // The picker offers retry only after its connection wait expires or the socket fails.
+        if state == .connecting { driver?.disconnect() }
+        reconnect()
     }
 
     // A port ID such as HDMI_1 can belong to many TVs. Discard the list on reconnect.
@@ -716,13 +722,19 @@ final class AppModel: TVDriverDelegate {
         return session == inputSessionID ? inputs : nil
     }
 
-    func switchInput(to input: TVInput, in session: UUID) async -> Bool {
-        guard let provider = inputProvider(for: session) else { return false }
+    func switchInput(to input: TVInput, in session: UUID) async -> TVInputSwitchResult {
+        guard let provider = inputProvider(for: session) else { return .rejected }
+        // Once dispatched, the TV can change focus even if the acknowledgement is lost.
+        resetLiveTyping()
+        directLaunchID = nil
+        jellyfin.supersedePlayback(on: provider.device)
+        plex.supersedePlayback(on: provider.device)
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
-        let switched = await provider.switchInput(to: input)
-        return switched && session == inputSessionID && !Task.isCancelled
+        let result = await provider.switchInput(to: input)
+        guard session == inputSessionID, !Task.isCancelled else { return .unconfirmed }
+        return result
     }
 
     #if os(iOS)
@@ -893,9 +905,13 @@ final class AppModel: TVDriverDelegate {
         pendingTypeDelete = nil
     }
 
-    private func resetKeyboardPad() {
+    private func resetLiveTyping() {
         cancelPendingTypeDelete()
         liveText = ""
+    }
+
+    private func resetKeyboardPad() {
+        resetLiveTyping()
         keyboardDraft = ""
         transferKeyboardToInlineEditor()
     }
