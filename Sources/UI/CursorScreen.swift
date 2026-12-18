@@ -16,7 +16,8 @@ struct CursorScreen: View {
     var pageIsActive: () -> Bool = { true }
 
     var body: some View {
-        CursorControls(enabled: model.supportsCursor && model.remoteInputAvailable && pageIsActive(),
+        CursorControls(connected: model.state.isConnected,
+                       enabled: model.supportsCursor && model.remoteInputAvailable && pageIsActive(),
                        sessionID: model.currentID, compactHeight: compactHeight, wide: wide,
                        surfaceOnly: surfaceOnly, tabletop: tabletop, navigationPress: navigationPress,
                        scrollStripOnLeading: scrollStripOnLeading,
@@ -47,6 +48,7 @@ private struct CursorControls: View {
     @AppStorage("cursor.reverseScroll.v1") private var reverseScroll = false
     @State private var sender: CursorSender
     @State private var showingCursorSettings = false
+    let connected: Bool
     let enabled: Bool
     let sessionID: String?
     let compactHeight: Bool
@@ -61,13 +63,14 @@ private struct CursorControls: View {
 
     private var inputEnabled: Bool { enabled && scenePhase == .active && !showingCursorSettings }
 
-    init(enabled: Bool, sessionID: String?, compactHeight: Bool = false,
+    init(connected: Bool, enabled: Bool, sessionID: String?, compactHeight: Bool = false,
          wide: Bool = false, surfaceOnly: Bool = false, tabletop: Bool = false,
          navigationPress: RemoteNavigationPress? = nil,
          scrollStripOnLeading: Bool = false,
          swapSides: (() -> Void)? = nil,
          mode: Binding<RemoteControlMode> = .constant(.cursor), modes: [RemoteControlMode] = RemoteControlMode.allCases,
          send: @escaping (CursorCommand, RemoteInputRequest) async -> Bool) {
+        self.connected = connected
         self.enabled = enabled
         self.sessionID = sessionID
         self.compactHeight = compactHeight
@@ -261,7 +264,7 @@ private struct CursorControls: View {
     }
 
     private var status: String {
-        if !enabled { return String(localized: "Choose or reconnect to your TV above.") }
+        if !connected { return String(localized: "Choose or reconnect to your TV above.") }
         if sender.unavailable { return String(localized: "Cursor not ready. Try again, or reconnect above.") }
         return scrollHint
     }
@@ -309,7 +312,7 @@ private struct CursorControls: View {
 
     private var touchpadHint: some View {
         VStack(spacing: 5) {
-            if enabled && !sender.unavailable {
+            if connected && !sender.unavailable {
                 #if os(macOS)
                 let hint: LocalizedStringResource = "Click and drag to move · Click to select"
                 #else
@@ -590,6 +593,6 @@ private struct MacCursorTouchpad: View {
 #endif
 
 #Preview("LG cursor") {
-    CursorControls(enabled: true, sessionID: "preview") { _, _ in true }
+    CursorControls(connected: true, enabled: true, sessionID: "preview") { _, _ in true }
         .frame(width: 390, height: 844)
 }
