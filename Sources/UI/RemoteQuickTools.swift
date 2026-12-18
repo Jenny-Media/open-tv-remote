@@ -47,6 +47,7 @@ struct KeyboardInputPicker: View {
 
 struct RemoteToolActions {
     let keyboard: () -> Void
+    var keyboardSearch: (() -> Void)?
     var numbers: () -> Void
     var apps: () -> Void
     var watch: () -> Void

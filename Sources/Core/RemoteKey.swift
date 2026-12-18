@@ -15,7 +15,7 @@ enum RemoteKey: Hashable, Sendable {
 
     var isKeyboardNavigation: Bool {
         switch self {
-        case .up, .down, .left, .right, .select, .back, .home: true
+        case .up, .down, .left, .right, .select, .back, .home, .search: true
         default: false
         }
     }

@@ -588,6 +588,9 @@ struct RemoteScreen: View {
         actions.fullWidth = fullWidth
         actions.sidePanelOnLeft = tabletRemoteOnRight
         actions.activeTool = activeShortcut.map { ($0, closeTool) }
+        if keyboardNavigationIsActive && model.keyboardNavigationUsesSeparateTransport {
+            actions.keyboardSearch = { sendNativeKeyboardControl(.press(.search)) }
+        }
         actions.numbers = openNumbers
         actions.apps = openApps
         if showsTabletopWatchShortcut {
@@ -1621,6 +1624,7 @@ struct RemoteScreen: View {
     /// With the keyboard pad showing, typing goes to the TV instead of triggering shortcuts.
     private func typeKey(_ press: KeyPress) -> KeyPress.Result? {
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return nil }
+        let command: LiveKeyboardCommand
         switch press.key {
         case .return:
             #if os(iOS)
@@ -1629,16 +1633,23 @@ struct RemoteScreen: View {
                 return .handled
             }
             #endif
-            model.typeReturn()
+            command = .submit
         case .delete:
-            model.typeDelete()
+            command = .delete
         case .upArrow, .downArrow, .leftArrow, .rightArrow, .escape:
             return nil
         default:
             guard let c = press.characters.first, press.characters.count == 1, !c.isNewline,
                   c.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
-            model.type(press.characters)
+            command = .insert(press.characters)
         }
+        #if os(iOS)
+        if liveKeyboardInput.hasPending && model.typesLive && model.keyboardNavigationUsesSeparateTransport {
+            liveKeyboardInput.send(command, to: model, isActive: { keyboardNavigationIsActive })
+            return .handled
+        }
+        #endif
+        model.dispatchKeyboardInput(command)
         return .handled
     }
 }
@@ -1735,6 +1746,9 @@ private struct TVControls: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.remoteTools) private var tools
+    #endif
     var inputLocation: AppModel.InputPickerLocation = .sheet
     var content: Content = .all
     var showsSectionTitles = true
@@ -1898,6 +1912,12 @@ private struct TVControls: View {
             RemoteKeyButton(key: item.key, symbol: isOptions ? "asterisk" : item.symbol,
                             repeats: item.repeats, label: label) {
                 guard acceptsPress(item.key) else { return }
+                #if os(iOS)
+                if item.key == .search, let keyboardSearch = tools?.keyboardSearch {
+                    keyboardSearch()
+                    return
+                }
+                #endif
                 if isLGInput {
                     model.showInputs(in: inputLocation)
                 } else {

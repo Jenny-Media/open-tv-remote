@@ -668,7 +668,10 @@ final class AppModel: TVDriverDelegate {
     }
 
     func pressInteractively(_ key: RemoteKey, request: RemoteInputRequest) async {
-        guard inputPicker == nil, state == .connected, !request.isCancelled, !Task.isCancelled else { return }
+        // The Duo sheet has its own Volume buttons. A hold from the covered remote fails canDispatch.
+        let sheetVolume = inputPicker == .sheet && request.isRepeat && request.requiresCurrentConnection &&
+            (key == .volumeUp || key == .volumeDown)
+        guard inputPicker == nil || sheetVolume, state == .connected, request.canDispatch else { return }
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
@@ -702,9 +705,10 @@ final class AppModel: TVDriverDelegate {
     }
 
     func retryInputConnection(in session: UUID) {
-        guard session == inputSessionID, inputPicker != nil, canShowInputs, !state.isConnected else { return }
-        // The picker offers retry only after its connection wait expires or the socket fails.
-        if state == .connecting { driver?.disconnect() }
+        guard session == inputSessionID, inputPicker != nil, canShowInputs else { return }
+        // Reuse a responsive connection for an empty list or an explicit refusal.
+        if state.isConnected, (driver as? LGDriver)?.inputListTimedOut != true { return }
+        if state == .connecting || state.isConnected { driver?.disconnect() }
         reconnect()
     }
 
@@ -739,6 +743,7 @@ final class AppModel: TVDriverDelegate {
 
     #if os(iOS)
     var keyboardNavigationUsesSeparateTransport: Bool { driver is LGDriver }
+    #endif
 
     func dispatchKeyboardInput(_ command: LiveKeyboardCommand) {
         switch command {
@@ -750,8 +755,10 @@ final class AppModel: TVDriverDelegate {
         }
     }
 
+    #if os(iOS)
     func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
         guard remoteCommandsAvailable, !isConnectionPaused, let driver = driver as? LGDriver else { return false }
+        if key == .search { resetLiveTyping() }
         guard await driver.sendKeyboardNavigation(key, request: request), self.driver === driver,
               remoteCommandsAvailable, !isConnectionPaused else { return false }
         remoteActivity.noteInteraction()

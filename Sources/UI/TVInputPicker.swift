@@ -72,12 +72,12 @@ struct TVInputPicker: View {
                     .keyboardShortcut(.cancelAction)
             }
             #endif
+            if let switchError, !loading {
+                Text(switchError).foregroundStyle(Theme.power)
+            }
             if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let inputs, !inputs.isEmpty {
-                if let switchError {
-                    Text(switchError).foregroundStyle(Theme.power)
-                }
                 ScrollView {
                     VStack(spacing: 8) {
                         ForEach(inputs) { input in row(input) }
@@ -89,6 +89,7 @@ struct TVInputPicker: View {
                     Text(inputs == nil ? "Couldn’t load TV inputs." : "No inputs available.")
                         .foregroundStyle(Theme.secondary)
                     Button("Try again") {
+                        switchError = nil
                         model.retryInputConnection(in: session)
                         reload += 1
                     }
@@ -158,6 +159,7 @@ struct TVInputPicker: View {
                 if let index = inputs?.firstIndex(where: \.isCurrent) { inputs?[index].isCurrent = false }
                 let refreshed = await model.externalInputs(in: session)
                 guard !Task.isCancelled, session == model.inputSessionID else { return }
+                if let refreshed { inputs = refreshed }
                 if refreshed?.contains(where: { $0.id == input.id && $0.isCurrent }) != true {
                     switchError = "Couldn’t confirm the input. Check your TV."
                 }
