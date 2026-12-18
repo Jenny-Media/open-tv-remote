@@ -1657,19 +1657,21 @@ private struct RemotePaneControlsKey: PreferenceKey {
 struct TVControlsPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var inputTV: TVDevice?
     var showsHeader = false
     var usesSystemToolbar = false
 
     var body: some View {
         // Reuse the popover so presenting a second sheet cannot displace its anchor on Duo.
-        if let inputTV, inputTV.id == model.currentID {
-            TVInputPicker(tv: inputTV, session: model.inputSessionID, returnToControls: { self.inputTV = nil })
-                .id(model.inputSessionID)
-                .frame(idealHeight: 412)
-        } else {
-            controls.frame(idealHeight: showsHeader ? 330 : 290)
+        VStack {
+            if model.inputPicker == .controls, let tv = model.current {
+                TVInputPicker(tv: tv, session: model.inputSessionID, returnToControls: { model.closeInputs(in: .controls) })
+                    .id(model.inputSessionID)
+                    .frame(idealHeight: 412)
+            } else {
+                controls.frame(idealHeight: showsHeader ? 330 : 290)
+            }
         }
+        .onDisappear { model.closeInputs(in: .controls) }
     }
 
     private var controls: some View {
@@ -1695,7 +1697,7 @@ struct TVControlsPanel: View {
                         TopBar(powerOnRight: true)
                     }
                 }
-                TVControls(openInputs: { inputTV = $0 })
+                TVControls(inputLocation: .controls)
             }
             .foregroundStyle(Theme.label)
             .padding(.horizontal, 20)
@@ -1733,7 +1735,7 @@ private struct TVControls: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    var openInputs: ((TVDevice) -> Void)?
+    var inputLocation: AppModel.InputPickerLocation = .sheet
     var content: Content = .all
     var showsSectionTitles = true
     var blocksMenuAndInputDuringReconnect = false
@@ -1886,6 +1888,8 @@ private struct TVControls: View {
         ForEach(controls, id: \.key) { item in
             let isRoku = model.current?.brand == .roku
             let isOptions = isRoku && item.key == .info
+            let isLGInput = item.key == .input && model.current?.brand == .lg
+            let needsPairing = isLGInput && !model.canShowInputs
             let label: String? = switch item.key {
             case .info where isRoku: String(localized: "Options")
             case .input where isRoku: String(localized: "TV Tuner")
@@ -1894,14 +1898,14 @@ private struct TVControls: View {
             RemoteKeyButton(key: item.key, symbol: isOptions ? "asterisk" : item.symbol,
                             repeats: item.repeats, label: label) {
                 guard acceptsPress(item.key) else { return }
-                if item.key == .input, let tv = model.current, tv.brand == .lg {
-                    if !model.state.isConnected { model.reconnect() }
-                    if let openInputs { openInputs(tv) } else { model.inputTV = tv }
+                if isLGInput {
+                    model.showInputs(in: inputLocation)
                 } else {
                     model.press(item.key)
                 }
             }
-            .disabled(!acceptsPress(item.key))
+            .disabled(!acceptsPress(item.key) || needsPairing)
+            .opacity(needsPairing ? 0.45 : 1)
             .frame(minWidth: Self.minimumKeyWidth)
             .frame(height: height ?? 48 * controlScale)
         }

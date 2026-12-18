@@ -372,7 +372,9 @@ private struct RemoteTabs: View {
         .sheet(isPresented: $model.showingApps, onDismiss: model.presentPendingRemoteShortcut) {
             AppsSheet()
         }
-        .sheet(item: $model.inputTV, onDismiss: model.presentPendingRemoteShortcut) { tv in
+        .sheet(item: Binding(get: { model.inputSheetTV }, set: { tv in
+            if tv == nil { model.closeInputs(in: .sheet) }
+        }), onDismiss: model.presentPendingRemoteShortcut) { tv in
             TVInputPicker(tv: tv, session: model.inputSessionID)
                 .id(model.inputSessionID)
         }
@@ -466,7 +468,7 @@ private struct RemoteTabs: View {
     }
 
     private var mobileTabs: some View {
-        let coveredBySheet = model.showingApps || model.showingKeyboard || model.inputTV != nil
+        let coveredBySheet = model.showingApps || model.showingKeyboard || model.inputSheetTV != nil
         return ZStack {
             // RemoteScreen owns the two panes in Book and stays mounted across postures.
             remote

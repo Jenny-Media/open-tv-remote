@@ -27,6 +27,9 @@ struct TVInputPicker: View {
             .onChange(of: model.state) { _, state in
                 if !state.isConnected && state != .connecting { loading = false }
             }
+            .onChange(of: model.canShowInputs, initial: true) { _, available in
+                if !available { close() }
+            }
             .onDisappear { switchTask?.cancel() }
     }
 
@@ -66,11 +69,11 @@ struct TVInputPicker: View {
             if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let inputs, !inputs.isEmpty {
+                if switchFailed {
+                    Text("Couldn’t switch inputs. Try again.").foregroundStyle(Theme.power)
+                }
                 ScrollView {
                     VStack(spacing: 8) {
-                        if switchFailed {
-                            Text("Couldn’t switch inputs. Try again.").foregroundStyle(Theme.power)
-                        }
                         ForEach(inputs) { input in row(input) }
                     }
                 }

@@ -6,12 +6,14 @@ typealias WaitForJellyfinOpen = @MainActor () async -> ContinuousClock.Instant?
 @MainActor
 @Observable
 final class AppModel: TVDriverDelegate {
+    enum InputPickerLocation { case sheet, controls }
+
     private(set) var devices: [TVDevice]
     let hadLocalPairingAtLaunch: Bool
     private(set) var currentID: String? = DeviceStore.currentID {
         didSet {
             if currentID != oldValue {
-                inputTV = nil
+                inputPicker = nil
                 directLaunchID = nil
                 recentAppIDs.removeAll()
                 jellyfinRokuLaunchUnconfirmed = false
@@ -42,7 +44,8 @@ final class AppModel: TVDriverDelegate {
     var showingKeyboard = false
     private(set) var keyboardSheetContinuesPadEditing = false
     var showingApps = false
-    var inputTV: TVDevice?
+    private(set) var inputPicker: InputPickerLocation?
+    var inputSheetTV: TVDevice? { inputPicker == .sheet ? current : nil }
     var showingSettings = false
     var showingLibrarySetup = false
     var showingRemoteGuide = false
@@ -120,7 +123,7 @@ final class AppModel: TVDriverDelegate {
 
     private var inputAvailability: RemoteInputAvailability {
         RemoteInputAvailability(state: state, showingDevices: showingDevices,
-                                showingKeyboard: showingKeyboard, showingApps: showingApps || inputTV != nil,
+                                showingKeyboard: showingKeyboard, showingApps: showingApps || inputPicker != nil,
                                 showingSettings: showingSettings || showingRemoteGuide || showingLibrarySetup)
     }
 
@@ -204,7 +207,8 @@ final class AppModel: TVDriverDelegate {
         plex.reconcileTVs(changes)
     }
 
-    @ObservationIgnored private var driver: TVDriver? {
+    // A capability can change when the driver is replaced, even if the old driver stays silent.
+    private var driver: TVDriver? {
         didSet {
             inputSessionID = UUID()
             supportsCursor = driver?.supportsCursor == true
@@ -545,12 +549,12 @@ final class AppModel: TVDriverDelegate {
             return
         }
         pendingRemoteShortcut = url
-        let dismissing = showingDevices || showingKeyboard || showingApps || inputTV != nil ||
+        let dismissing = showingDevices || showingKeyboard || showingApps || inputSheetTV != nil ||
             showingSettings || showingRemoteGuide || showingLibrarySetup
         showingDevices = false
         showingKeyboard = false
         showingApps = false
-        inputTV = nil
+        inputPicker = nil
         showingSettings = false
         showingLibrarySetup = false
         showingRemoteGuide = false
@@ -561,7 +565,7 @@ final class AppModel: TVDriverDelegate {
     func presentPendingRemoteShortcut() {
         #if os(iOS)
         guard let url = pendingRemoteShortcut,
-              !showingDevices, !showingKeyboard, !showingApps, inputTV == nil,
+              !showingDevices, !showingKeyboard, !showingApps, inputPicker == nil,
               !showingSettings, !showingRemoteGuide, !showingLibrarySetup else { return }
         pendingRemoteShortcut = nil
         guard remoteActivity.accepts(url, selectedID: currentID) else { return }
@@ -678,6 +682,26 @@ final class AppModel: TVDriverDelegate {
 
     func supports(_ key: RemoteKey) -> Bool { driver?.supports(key) ?? true }
 
+    var canShowInputs: Bool {
+        guard let current, current.brand == .lg, current.hasCredentials else { return false }
+        switch state {
+        case .unpaired, .pairing: return false
+        default: return true
+        }
+    }
+
+    func showInputs(in location: InputPickerLocation) {
+        guard canShowInputs, remoteCommandsAvailable else { return }
+        // Cancel presses waiting for the pointer socket before the picker can switch sources.
+        for press in pendingCursorPresses { press.cancel() }
+        if !state.isConnected { reconnect() }
+        if canShowInputs { inputPicker = location }
+    }
+
+    func closeInputs(in location: InputPickerLocation) {
+        if inputPicker == location { inputPicker = nil }
+    }
+
     // A port ID such as HDMI_1 can belong to many TVs. Discard the list on reconnect.
     private(set) var inputSessionID = UUID()
 
@@ -723,9 +747,15 @@ final class AppModel: TVDriverDelegate {
     }
     #endif
 
+    @ObservationIgnored private var pendingCursorPresses: [RemoteInputRequest] = []
+
     func sendCursor(_ command: CursorCommand, request: RemoteInputRequest) async -> Bool {
         guard remoteInputAvailable, !isConnectionPaused, !request.isCancelled, !Task.isCancelled,
               let driver, driver.supportsCursor, navigationStyle == .cursor else { return false }
+        if !command.isContinuous { pendingCursorPresses.append(request) }
+        defer {
+            if !command.isContinuous { pendingCursorPresses.removeAll { $0 === request } }
+        }
         let sent = await driver.sendCursor(command, request: request)
         guard self.driver === driver, !request.isCancelled, !Task.isCancelled,
               remoteInputAvailable, navigationStyle == .cursor else { return false }
