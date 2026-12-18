@@ -6,11 +6,14 @@ typealias WaitForJellyfinOpen = @MainActor () async -> ContinuousClock.Instant?
 @MainActor
 @Observable
 final class AppModel: TVDriverDelegate {
+    enum InputPickerLocation { case sheet, controls }
+
     private(set) var devices: [TVDevice]
     let hadLocalPairingAtLaunch: Bool
     private(set) var currentID: String? = DeviceStore.currentID {
         didSet {
             if currentID != oldValue {
+                inputPicker = nil
                 directLaunchID = nil
                 recentAppIDs.removeAll()
                 jellyfinRokuLaunchUnconfirmed = false
@@ -22,10 +25,10 @@ final class AppModel: TVDriverDelegate {
     }
     private(set) var state: ConnectionState = .idle {
         didSet {
+            if oldValue.isConnected != state.isConnected { inputSessionID = UUID() }
             // After a disconnect the TV may have moved focus to another text field.
             if oldValue.isConnected && !state.isConnected {
-                cancelPendingTypeDelete()
-                liveText = ""
+                resetLiveTyping()
             }
         }
     }
@@ -40,6 +43,8 @@ final class AppModel: TVDriverDelegate {
     var showingKeyboard = false
     private(set) var keyboardSheetContinuesPadEditing = false
     var showingApps = false
+    private(set) var inputPicker: InputPickerLocation?
+    var inputSheetTV: TVDevice? { inputPicker == .sheet ? current : nil }
     var showingSettings = false
     var showingLibrarySetup = false
     var showingRemoteGuide = false
@@ -73,8 +78,7 @@ final class AppModel: TVDriverDelegate {
 
     func selectKeyboardMode(_ mode: KeyboardInputMode) {
         guard supportsLiveTyping, mode != keyboardInputMode else { return }
-        cancelPendingTypeDelete()
-        liveText = ""
+        resetLiveTyping()
         keyboardInputMode = mode
         remoteModes.setKeyboardMode(mode, for: keyboardPreferenceID)
     }
@@ -117,7 +121,7 @@ final class AppModel: TVDriverDelegate {
 
     private var inputAvailability: RemoteInputAvailability {
         RemoteInputAvailability(state: state, showingDevices: showingDevices,
-                                showingKeyboard: showingKeyboard, showingApps: showingApps,
+                                showingKeyboard: showingKeyboard, showingApps: showingApps || inputPicker != nil,
                                 showingSettings: showingSettings || showingRemoteGuide || showingLibrarySetup)
     }
 
@@ -201,8 +205,10 @@ final class AppModel: TVDriverDelegate {
         plex.reconcileTVs(changes)
     }
 
-    @ObservationIgnored private var driver: TVDriver? {
+    // A capability can change when the driver is replaced, even if the old driver stays silent.
+    private var driver: TVDriver? {
         didSet {
+            inputSessionID = UUID()
             supportsCursor = driver?.supportsCursor == true
             reportedForegroundApp = nil
         }
@@ -399,9 +405,8 @@ final class AppModel: TVDriverDelegate {
         // Only an existing session with this TV can keep its active tool and draft.
         let continuing = driver != nil && (isRelocation || currentID == device.id)
         if continuing {
-            cancelPendingTypeDelete()
             // A replacement driver cannot know which text field now has focus.
-            liveText = ""
+            resetLiveTyping()
         } else {
             resetKeyboardPad()
         }
@@ -541,10 +546,12 @@ final class AppModel: TVDriverDelegate {
             return
         }
         pendingRemoteShortcut = url
-        let dismissing = showingDevices || showingKeyboard || showingApps || showingSettings || showingRemoteGuide || showingLibrarySetup
+        let dismissing = showingDevices || showingKeyboard || showingApps || inputSheetTV != nil ||
+            showingSettings || showingRemoteGuide || showingLibrarySetup
         showingDevices = false
         showingKeyboard = false
         showingApps = false
+        inputPicker = nil
         showingSettings = false
         showingLibrarySetup = false
         showingRemoteGuide = false
@@ -555,7 +562,8 @@ final class AppModel: TVDriverDelegate {
     func presentPendingRemoteShortcut() {
         #if os(iOS)
         guard let url = pendingRemoteShortcut,
-              !showingDevices, !showingKeyboard, !showingApps, !showingSettings, !showingRemoteGuide, !showingLibrarySetup else { return }
+              !showingDevices, !showingKeyboard, !showingApps, inputPicker == nil,
+              !showingSettings, !showingRemoteGuide, !showingLibrarySetup else { return }
         pendingRemoteShortcut = nil
         guard remoteActivity.accepts(url, selectedID: currentID) else { return }
         if case .pairing = state { return }
@@ -648,6 +656,7 @@ final class AppModel: TVDriverDelegate {
     #endif
 
     func press(_ key: RemoteKey) {
+        if key == .search, current?.brand == .lg { resetLiveTyping() }
         if isConnectionPaused { reconnect() }
         #if os(iOS)
         remoteActivity.noteInteraction()
@@ -659,7 +668,10 @@ final class AppModel: TVDriverDelegate {
     }
 
     func pressInteractively(_ key: RemoteKey, request: RemoteInputRequest) async {
-        guard state == .connected, !request.isCancelled, !Task.isCancelled else { return }
+        // The Duo sheet has its own Volume buttons. A hold from the covered remote fails canDispatch.
+        let sheetVolume = inputPicker == .sheet && request.isRepeat && request.requiresCurrentConnection &&
+            (key == .volumeUp || key == .volumeDown)
+        guard inputPicker == nil || sheetVolume, state == .connected, request.canDispatch else { return }
         #if os(iOS)
         remoteActivity.noteInteraction()
         #endif
@@ -671,8 +683,67 @@ final class AppModel: TVDriverDelegate {
 
     func supports(_ key: RemoteKey) -> Bool { driver?.supports(key) ?? true }
 
+    var canShowInputs: Bool {
+        guard let current, current.brand == .lg, current.hasCredentials else { return false }
+        switch state {
+        case .unpaired, .pairing: return false
+        default: return true
+        }
+    }
+
+    func showInputs(in location: InputPickerLocation) {
+        guard canShowInputs, remoteCommandsAvailable else { return }
+        // Cancel presses waiting for the pointer socket before the picker can switch sources.
+        for press in pendingCursorPresses { press.cancel() }
+        (driver as? LGDriver)?.cancelPendingInput()
+        if !state.isConnected { reconnect() }
+        if canShowInputs { inputPicker = location }
+    }
+
+    func closeInputs(in location: InputPickerLocation) {
+        if inputPicker == location { inputPicker = nil }
+    }
+
+    func retryInputConnection(in session: UUID) {
+        guard session == inputSessionID, inputPicker != nil, canShowInputs else { return }
+        // Reuse a responsive connection for an empty list or an explicit refusal.
+        if state.isConnected, (driver as? LGDriver)?.inputListTimedOut != true { return }
+        if state == .connecting || state.isConnected { driver?.disconnect() }
+        reconnect()
+    }
+
+    // A port ID such as HDMI_1 can belong to many TVs. Discard the list on reconnect.
+    private(set) var inputSessionID = UUID()
+
+    private func inputProvider(for session: UUID) -> TVInputProvider? {
+        guard session == inputSessionID, current?.brand == .lg, driver?.device.id == currentID,
+              state.isConnected, !isConnectionPaused, !Task.isCancelled else { return nil }
+        return driver as? TVInputProvider
+    }
+
+    func externalInputs(in session: UUID) async -> [TVInput]? {
+        let inputs = await inputProvider(for: session)?.externalInputs()
+        return session == inputSessionID ? inputs : nil
+    }
+
+    func switchInput(to input: TVInput, in session: UUID) async -> TVInputSwitchResult {
+        guard let provider = inputProvider(for: session) else { return .rejected }
+        // Once dispatched, the TV can change focus even if the acknowledgement is lost.
+        resetLiveTyping()
+        directLaunchID = nil
+        jellyfin.supersedePlayback(on: provider.device)
+        plex.supersedePlayback(on: provider.device)
+        #if os(iOS)
+        remoteActivity.noteInteraction()
+        #endif
+        let result = await provider.switchInput(to: input)
+        guard session == inputSessionID, !Task.isCancelled else { return .unconfirmed }
+        return result
+    }
+
     #if os(iOS)
     var keyboardNavigationUsesSeparateTransport: Bool { driver is LGDriver }
+    #endif
 
     func dispatchKeyboardInput(_ command: LiveKeyboardCommand) {
         switch command {
@@ -684,8 +755,10 @@ final class AppModel: TVDriverDelegate {
         }
     }
 
+    #if os(iOS)
     func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
         guard remoteCommandsAvailable, !isConnectionPaused, let driver = driver as? LGDriver else { return false }
+        if key == .search { resetLiveTyping() }
         guard await driver.sendKeyboardNavigation(key, request: request), self.driver === driver,
               remoteCommandsAvailable, !isConnectionPaused else { return false }
         remoteActivity.noteInteraction()
@@ -693,9 +766,15 @@ final class AppModel: TVDriverDelegate {
     }
     #endif
 
+    @ObservationIgnored private var pendingCursorPresses: [RemoteInputRequest] = []
+
     func sendCursor(_ command: CursorCommand, request: RemoteInputRequest) async -> Bool {
         guard remoteInputAvailable, !isConnectionPaused, !request.isCancelled, !Task.isCancelled,
               let driver, driver.supportsCursor, navigationStyle == .cursor else { return false }
+        if !command.isContinuous { pendingCursorPresses.append(request) }
+        defer {
+            if !command.isContinuous { pendingCursorPresses.removeAll { $0 === request } }
+        }
         let sent = await driver.sendCursor(command, request: request)
         guard self.driver === driver, !request.isCancelled, !Task.isCancelled,
               remoteInputAvailable, navigationStyle == .cursor else { return false }
@@ -833,9 +912,13 @@ final class AppModel: TVDriverDelegate {
         pendingTypeDelete = nil
     }
 
-    private func resetKeyboardPad() {
+    private func resetLiveTyping() {
         cancelPendingTypeDelete()
         liveText = ""
+    }
+
+    private func resetKeyboardPad() {
+        resetLiveTyping()
         keyboardDraft = ""
         transferKeyboardToInlineEditor()
     }

@@ -47,6 +47,7 @@ struct KeyboardInputPicker: View {
 
 struct RemoteToolActions {
     let keyboard: () -> Void
+    var keyboardSearch: (() -> Void)?
     var numbers: () -> Void
     var apps: () -> Void
     var watch: () -> Void
@@ -182,7 +183,7 @@ struct RemoteToolsMenu: View {
         .accessibilityIdentifier("remoteToolsMenu")
         .popover(isPresented: $showingControls) {
             TVControlsPanel(showsHeader: actions.showPanelHeader, usesSystemToolbar: actions.usesSystemToolbar)
-                .frame(idealWidth: 340, idealHeight: actions.showPanelHeader ? 330 : 290)
+                .frame(idealWidth: 340)
                 .environment(\.remoteControlScale, 1)
                 .presentationCompactAdaptation(.popover)
         }
@@ -193,6 +194,7 @@ struct RemoteToolsMenu: View {
 struct ToolHeaderButton: View {
     let symbol: String
     let title: LocalizedStringResource
+    var diameter: CGFloat = 44
     let action: () -> Void
 
     var body: some View {
@@ -203,7 +205,7 @@ struct ToolHeaderButton: View {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.label)
-                .frame(width: 44, height: 44)
+                .frame(width: diameter, height: diameter)
                 .background(KeySurface(shape: Circle()))
                 .contentShape(Rectangle())
         }
@@ -230,6 +232,7 @@ struct RemoteToolHeader: View {
     let closeTitle: LocalizedStringResource
     var tvName: String?
     var expansion: Binding<Bool>?
+    var closeDiameter: CGFloat = 44
     let close: () -> Void
 
     var body: some View {
@@ -255,7 +258,7 @@ struct RemoteToolHeader: View {
                                    collapseTitle: "Show TV Apps side by side")
                     .accessibilityIdentifier("appsToggleWidth")
             }
-            ToolHeaderButton(symbol: "xmark", title: closeTitle, action: close)
+            ToolHeaderButton(symbol: "xmark", title: closeTitle, diameter: closeDiameter, action: close)
                 .accessibilityIdentifier("closeRemoteTool")
         }
     }

@@ -372,6 +372,12 @@ private struct RemoteTabs: View {
         .sheet(isPresented: $model.showingApps, onDismiss: model.presentPendingRemoteShortcut) {
             AppsSheet()
         }
+        .sheet(item: Binding(get: { model.inputSheetTV }, set: { tv in
+            if tv == nil { model.closeInputs(in: .sheet) }
+        }), onDismiss: model.presentPendingRemoteShortcut) { tv in
+            TVInputPicker(tv: tv, session: model.inputSessionID)
+                .id(model.inputSessionID)
+        }
         .onAppear {
             #if os(iOS)
             // Activation restores an explicit startup tool before these observers run.
@@ -462,7 +468,7 @@ private struct RemoteTabs: View {
     }
 
     private var mobileTabs: some View {
-        let coveredBySheet = model.showingApps || model.showingKeyboard
+        let coveredBySheet = model.showingApps || model.showingKeyboard || model.inputSheetTV != nil
         return ZStack {
             // RemoteScreen owns the two panes in Book and stays mounted across postures.
             remote
@@ -529,18 +535,20 @@ private struct DuoRemoteToolbar: ViewModifier {
     @available(iOS 27.1, *)
     @ToolbarContentBuilder
     private var actions: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            if model.supports(.powerOff) {
-                RemotePowerButton().frame(width: 44, height: 44)
-            } else {
-                Button(RemotePowerButton.title(for: model.current?.brand), systemImage: "power") {
-                    model.press(.power)
+        if model.supports(.power) {
+            ToolbarItem(placement: .topBarTrailing) {
+                if model.supports(.powerOff) {
+                    RemotePowerButton().frame(width: 44, height: 44)
+                } else {
+                    Button(RemotePowerButton.title(for: model.current?.brand), systemImage: "power") {
+                        model.press(.power)
+                    }
+                    .tint(Theme.power)
                 }
-                .tint(Theme.power)
             }
+            .axisBehavior(.verticalPreferred)
+            .visibilityPriority(.high)
         }
-        .axisBehavior(.verticalPreferred)
-        .visibilityPriority(.high)
 
         ToolbarItem(placement: .topBarTrailing) {
             Button("Settings", systemImage: "gearshape.fill") { model.showingSettings = true }

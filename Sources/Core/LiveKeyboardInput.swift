@@ -94,8 +94,13 @@ final class LiveKeyboardInput {
             return
         }
 
-        if session.isConnectionPaused { cancel() }
-        else { flush(to: session, isActive: isActive) }
+        // Search changes the target field. Withdraw any queued Send for the old field
+        // and keep subsequent typing behind the Search button on the pointer socket.
+        if session.isConnectionPaused || (command == .press(.search) && session.keyboardNavigationUsesSeparateTransport) {
+            cancel()
+        } else {
+            flush(to: session, isActive: isActive)
+        }
 
         if let pending {
             if pending.steps.count < 64 { self.pending?.steps.append(.command(command)) }

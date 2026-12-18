@@ -588,6 +588,9 @@ struct RemoteScreen: View {
         actions.fullWidth = fullWidth
         actions.sidePanelOnLeft = tabletRemoteOnRight
         actions.activeTool = activeShortcut.map { ($0, closeTool) }
+        if keyboardNavigationIsActive && model.keyboardNavigationUsesSeparateTransport {
+            actions.keyboardSearch = { sendNativeKeyboardControl(.press(.search)) }
+        }
         actions.numbers = openNumbers
         actions.apps = openApps
         if showsTabletopWatchShortcut {
@@ -1621,6 +1624,7 @@ struct RemoteScreen: View {
     /// With the keyboard pad showing, typing goes to the TV instead of triggering shortcuts.
     private func typeKey(_ press: KeyPress) -> KeyPress.Result? {
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return nil }
+        let command: LiveKeyboardCommand
         switch press.key {
         case .return:
             #if os(iOS)
@@ -1629,16 +1633,23 @@ struct RemoteScreen: View {
                 return .handled
             }
             #endif
-            model.typeReturn()
+            command = .submit
         case .delete:
-            model.typeDelete()
+            command = .delete
         case .upArrow, .downArrow, .leftArrow, .rightArrow, .escape:
             return nil
         default:
             guard let c = press.characters.first, press.characters.count == 1, !c.isNewline,
                   c.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return nil }
-            model.type(press.characters)
+            command = .insert(press.characters)
         }
+        #if os(iOS)
+        if liveKeyboardInput.hasPending && model.typesLive && model.keyboardNavigationUsesSeparateTransport {
+            liveKeyboardInput.send(command, to: model, isActive: { keyboardNavigationIsActive })
+            return .handled
+        }
+        #endif
+        model.dispatchKeyboardInput(command)
         return .handled
     }
 }
@@ -1655,11 +1666,26 @@ private struct RemotePaneControlsKey: PreferenceKey {
 #endif
 
 struct TVControlsPanel: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var showsHeader = false
     var usesSystemToolbar = false
 
     var body: some View {
+        // Reuse the popover so presenting a second sheet cannot displace its anchor on Duo.
+        VStack {
+            if model.inputPicker == .controls, let tv = model.current {
+                TVInputPicker(tv: tv, session: model.inputSessionID, returnToControls: { model.closeInputs(in: .controls) })
+                    .id(model.inputSessionID)
+                    .frame(idealHeight: 412)
+            } else {
+                controls.frame(idealHeight: showsHeader ? 330 : 290)
+            }
+        }
+        .onDisappear { model.closeInputs(in: .controls) }
+    }
+
+    private var controls: some View {
         ScrollView {
             VStack(spacing: 12) {
                 HStack {
@@ -1682,7 +1708,7 @@ struct TVControlsPanel: View {
                         TopBar(powerOnRight: true)
                     }
                 }
-                TVControls()
+                TVControls(inputLocation: .controls)
             }
             .foregroundStyle(Theme.label)
             .padding(.horizontal, 20)
@@ -1720,6 +1746,10 @@ private struct TVControls: View {
     @Environment(AppModel.self) private var model
     @Environment(\.remoteControlScale) private var controlScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #if os(iOS)
+    @Environment(\.remoteTools) private var tools
+    #endif
+    var inputLocation: AppModel.InputPickerLocation = .sheet
     var content: Content = .all
     var showsSectionTitles = true
     var blocksMenuAndInputDuringReconnect = false
@@ -1785,6 +1815,9 @@ private struct TVControls: View {
         let trailingUtilities = supported(Self.trailingUtilityColumn)
         let showsChannel = !supported(Self.channel).isEmpty
         let showsVolume = showsVolumeRocker && !supported(Self.volumeRocker).isEmpty
+        let needsTwoRows = twoRows || showsChannel || showsVolume
+            || max(leadingUtilities.count, trailingUtilities.count) > 1
+        let utilityHeight = needsTwoRows ? 96 * controlScale + gap : 48 * controlScale
         let bottomKeys = supported(Self.bottomRow)
         return VStack(spacing: gap) {
             if !leadingUtilities.isEmpty || !trailingUtilities.isEmpty || showsChannel || showsVolume ||
@@ -1799,8 +1832,8 @@ private struct TVControls: View {
                         }
                         .frame(minWidth: CGFloat(columns) * Self.minimumKeyWidth + CGFloat(max(0, columns - 1)) * gap)
                     } else {
-                        utilityColumn(leadingUtilities, spacing: gap)
-                        utilityColumn(trailingUtilities, spacing: gap)
+                        utilityColumn(leadingUtilities, height: utilityHeight)
+                        utilityColumn(trailingUtilities, height: utilityHeight)
                     }
                     if showsChannel {
                         Rocker(label: String(localized: "CH"), up: .channelUp, down: .channelDown, upSymbol: "chevron.up", downSymbol: "chevron.down")
@@ -1811,7 +1844,7 @@ private struct TVControls: View {
                             .frame(minWidth: Self.minimumKeyWidth, maxWidth: .infinity)
                     }
                 }
-                .frame(height: 96 * controlScale + gap)
+                .frame(height: utilityHeight)
             }
             if !twoRows && !bottomKeys.isEmpty {
                 HStack(spacing: gap) { buttons(bottomKeys) }
@@ -1819,10 +1852,13 @@ private struct TVControls: View {
         }
     }
 
-    @ViewBuilder private func utilityColumn(_ keys: [Control], spacing: CGFloat) -> some View {
+    @ViewBuilder private func utilityColumn(_ keys: [Control], height: CGFloat) -> some View {
         if !keys.isEmpty {
-            VStack(spacing: spacing) { buttons(keys) }
-                .frame(minWidth: Self.minimumKeyWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            let fillsColumn = keys.count == 1 && model.current?.brand == .roku
+            VStack(spacing: Self.gridSpacing) {
+                buttons(keys, height: fillsColumn ? height : nil)
+            }
+            .frame(minWidth: Self.minimumKeyWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -1864,11 +1900,32 @@ private struct TVControls: View {
 
     private func buttons(_ controls: [Control], height: CGFloat? = nil) -> some View {
         ForEach(controls, id: \.key) { item in
-            RemoteKeyButton(key: item.key, symbol: item.symbol, repeats: item.repeats,
-                            label: item.key == .input && model.current?.brand == .roku ? String(localized: "TV Tuner") : nil) {
-                if acceptsPress(item.key) { model.press(item.key) }
+            let isRoku = model.current?.brand == .roku
+            let isOptions = isRoku && item.key == .info
+            let isLGInput = item.key == .input && model.current?.brand == .lg
+            let needsPairing = isLGInput && !model.canShowInputs
+            let label: String? = switch item.key {
+            case .info where isRoku: String(localized: "Options")
+            case .input where isRoku: String(localized: "TV Tuner")
+            default: nil
             }
-            .disabled(!acceptsPress(item.key))
+            RemoteKeyButton(key: item.key, symbol: isOptions ? "asterisk" : item.symbol,
+                            repeats: item.repeats, label: label) {
+                guard acceptsPress(item.key) else { return }
+                #if os(iOS)
+                if item.key == .search, let keyboardSearch = tools?.keyboardSearch {
+                    keyboardSearch()
+                    return
+                }
+                #endif
+                if isLGInput {
+                    model.showInputs(in: inputLocation)
+                } else {
+                    model.press(item.key)
+                }
+            }
+            .disabled(!acceptsPress(item.key) || needsPairing)
+            .opacity(needsPairing ? 0.45 : 1)
             .frame(minWidth: Self.minimumKeyWidth)
             .frame(height: height ?? 48 * controlScale)
         }
@@ -1890,11 +1947,12 @@ private struct TopBar: View {
 
     var body: some View {
         let buttonSize = 48 * controlScale
+        let reservePowerSlot = showsTVSelection || model.supports(.power)
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         layout {
             if powerOnRight {
                 SettingsButton(diameter: buttonSize)
-            } else {
+            } else if reservePowerSlot {
                 RemotePowerButton().frame(width: buttonSize, height: buttonSize)
             }
 
@@ -1913,10 +1971,10 @@ private struct TopBar: View {
             .frame(width: buttonSize, height: buttonSize)
             .accessibilityIdentifier("remoteKeyboardShortcut")
             #endif
-            if powerOnRight {
-                RemotePowerButton().frame(width: buttonSize, height: buttonSize)
-            } else {
+            if !powerOnRight {
                 SettingsButton(diameter: buttonSize)
+            } else if reservePowerSlot {
+                RemotePowerButton().frame(width: buttonSize, height: buttonSize)
             }
         }
     }
@@ -1931,6 +1989,15 @@ struct RemotePowerButton: View {
     }
 
     var body: some View {
+        if model.supports(.power) {
+            powerKey
+        } else {
+            // Keep the TV name centered opposite Settings as Roku capabilities arrive.
+            Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    private var powerKey: some View {
         // Samsung TVs can use a separate full power-off command.
         KeyCap(shape: Circle(), tint: Theme.power, accessibilityLabel: Self.title(for: model.current?.brand),
                holdAction: model.supports(.powerOff) ? { model.press(.powerOff) } : nil,

@@ -9,7 +9,8 @@ struct JoystickScreen: View {
     var pageIsActive: () -> Bool = { true }
 
     var body: some View {
-        JoystickControls(tvName: model.current?.name ?? String(localized: "No TV selected"), enabled: model.remoteInputAvailable && pageIsActive(),
+        JoystickControls(tvName: model.current?.name ?? String(localized: "No TV selected"),
+                         connected: model.state.isConnected, enabled: model.remoteInputAvailable && pageIsActive(),
                          sessionID: model.currentID, inputLog: inputLog, compactHeight: compactHeight,
                          showsNavigation: showsNavigation,
                          navigationPress: navigationPress,
@@ -49,6 +50,7 @@ struct JoystickScreen: View {
 private struct JoystickControls: View {
     @Environment(\.scenePhase) private var scenePhase
     let tvName: String
+    let connected: Bool
     let enabled: Bool
     let sessionID: String?
     let inputLog: String?
@@ -62,11 +64,12 @@ private struct JoystickControls: View {
     @GestureState private var touching = false
     @State private var ignoreUntilLift = false
 
-    init(tvName: String, enabled: Bool, sessionID: String?, inputLog: String? = nil, compactHeight: Bool = false,
+    init(tvName: String, connected: Bool, enabled: Bool, sessionID: String?, inputLog: String? = nil, compactHeight: Bool = false,
          showsNavigation: Bool = true, navigationPress: RemoteNavigationPress? = nil,
          mode: Binding<RemoteControlMode> = .constant(.eyesFree), modes: [RemoteControlMode] = RemoteControlMode.allCases,
          send: @escaping (RemoteKey, RemoteInputRequest) async -> Void) {
         self.tvName = tvName
+        self.connected = connected
         self.enabled = enabled
         self.sessionID = sessionID
         self.inputLog = inputLog
@@ -154,7 +157,7 @@ private struct JoystickControls: View {
                     } else {
                         VStack(spacing: 8) {
                             Image(systemName: "hand.draw").font(.system(size: 48, weight: .light))
-                            Text(enabled ? movementHint : "Connect to a TV to start")
+                            Text(connected ? movementHint : "Connect to a TV to start")
                                 .font(.subheadline.weight(enabled ? .medium : .regular))
                                 .foregroundStyle(enabled ? Theme.label : Theme.secondary)
                                 .multilineTextAlignment(.center)
@@ -195,7 +198,8 @@ private struct JoystickControls: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Floating directional stick")
         .accessibilityHint(Text(movementAccessibilityHint))
-        .accessibilityValue(enabled ? (input.direction?.accessibilityName ?? String(localized: "Ready")) : String(localized: "Not connected"))
+        .accessibilityValue(connected ? (input.direction?.accessibilityName ?? String(localized: "Ready")) : String(localized: "Not connected"))
+        .accessibilityHidden(connected && !enabled)
         .accessibilityIdentifier("eyesFreeStick")
         .accessibilityAction { press(.select) }
         .accessibilityActions {
@@ -242,11 +246,11 @@ private struct JoystickControls: View {
 }
 
 #Preview("Eyes-free") {
-    JoystickControls(tvName: "Living Room TV", enabled: true, sessionID: "preview") { _, _ in }
+    JoystickControls(tvName: "Living Room TV", connected: true, enabled: true, sessionID: "preview") { _, _ in }
         .frame(width: 390, height: 844)
 }
 
 #Preview("Not connected") {
-    JoystickControls(tvName: "Living Room TV", enabled: false, sessionID: "preview") { _, _ in }
+    JoystickControls(tvName: "Living Room TV", connected: false, enabled: false, sessionID: "preview") { _, _ in }
         .frame(width: 390, height: 844)
 }

@@ -1286,6 +1286,120 @@ final class JoystickUITests: XCTestCase {
         }
     }
 
+    func testRokuOptionsAndDeviceSpecificControls() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { if original.isValidInterfaceOrientation { device.orientation = original } }
+        device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        for player in [false, true] {
+            launch(openMode: false, sideBySide: true, additionalArguments: [
+                "-padMode", "standard", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                player ? "-demoRokuPlayer" : "-demoRokuTV", "YES",
+            ])
+            let options = app.buttons["Options"]
+            XCTAssertTrue(options.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            XCTAssertEqual(app.buttons.matching(identifier: "Options").count, 1)
+            XCTAssertFalse(app.buttons["Menu"].exists)
+            XCTAssertFalse(app.buttons["Info"].exists)
+            XCTAssertTrue(app.buttons["Search"].isHittable)
+            for name in ["Power", "Channel up", "Channel down", "Volume up", "Volume down", "Mute", "TV Tuner"] {
+                XCTAssertEqual(app.buttons[name].exists, !player, name)
+            }
+            let search = app.buttons["Search"].frame
+            XCTAssertEqual(options.frame.maxY, search.maxY, accuracy: 1)
+            if !player {
+                XCTAssertEqual(options.frame.minY, app.buttons["TV Tuner"].frame.minY, accuracy: 1)
+            }
+            captureKeyboard(player ? "roku-player" : "roku-tv")
+            options.tap()
+            XCTAssertEqual(keyboardLog.label, "1:Info")
+            app.terminate()
+        }
+    }
+
+    func testLGSearchMatchesAndroidTVControlsAndSendsOnePress() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { if original.isValidInterfaceOrientation { device.orientation = original } }
+        device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        let arguments = ["-padMode", "standard", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        launch(openMode: false, logInput: false, sideBySide: true, additionalArguments: arguments + ["-demoLGCursor", "NO"])
+        XCTAssertTrue(app.buttons["Input"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        assertUtilityColumnAlignment()
+        let input = app.buttons["Input"].frame
+        let search = app.buttons["Search"].frame
+        captureKeyboard("android-controls")
+        app.terminate()
+
+        launch(openMode: false, logInput: true, sideBySide: true, additionalArguments: arguments + ["-demoLGCursor", "YES"])
+        XCTAssertTrue(app.buttons["Search"].wait(for: \.isHittable, toEqual: true, timeout: 6))
+        for (name, reference) in [("Input", input), ("Search", search)] {
+            let frame = app.buttons[name].frame
+            XCTAssertEqual(frame.width, reference.width, accuracy: 1)
+            XCTAssertEqual(frame.height, reference.height, accuracy: 1)
+        }
+        app.buttons["Search"].tap()
+        XCTAssertEqual(keyboardLog.label, "1:Search")
+        XCTAssertFalse(app.buttons["tvInput-HDMI_1"].exists)
+    }
+
+    func testLGInputPicker() {
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        defer { if original.isValidInterfaceOrientation { device.orientation = original } }
+        device.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        launch(openMode: false, logInput: false, sideBySide: true, additionalArguments: [
+            "-demoLGCursor", "YES", "-padMode", "standard", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+        ])
+        let input = app.buttons["Input"]
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        XCTAssertTrue(app.buttons["Menu"].isHittable)
+        XCTAssertTrue(app.buttons["Info"].isHittable)
+        assertUtilityColumnAlignment()
+        captureKeyboard("lg-controls")
+        input.tap()
+
+        let first = app.buttons["tvInput-HDMI_1"]
+        let second = app.buttons["tvInput-HDMI_2"]
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertTrue(first.label.contains("Apple TV"))
+        XCTAssertTrue(second.label.contains("HDMI 2"))
+        XCTAssertFalse(second.isSelected)
+        XCTAssertTrue(app.buttons["tvInput-HDMI_4"].isHittable)
+        assertToolHeader("Close TV Inputs")
+        captureKeyboard("lg-picker")
+        second.tap()
+        XCTAssertTrue(second.waitForNonExistence(timeout: 5))
+        input.tap()
+        XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertFalse(first.isSelected)
+        captureKeyboard("lg-switched")
+        app.buttons["closeRemoteTool"].tap()
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    func testLGInputPickerFromCursorTools() {
+        launch(openMode: false, logInput: false, additionalArguments: [
+            "-demoLGCursor", "YES", "-padMode", "cursor", "-demo.default.remote.fullWidth.cursor", "YES",
+        ])
+        XCTAssertTrue(app.buttons["lgCursorSettings"].waitForExistence(timeout: 5))
+        let input = app.buttons["Input"]
+        let usesPopover = !input.exists || !input.isHittable
+        if usesPopover { openTool("TV Controls") }
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        assertUtilityColumnAlignment()
+        captureKeyboard("lg-cursor-controls")
+        input.tap()
+        let first = app.buttons["tvInput-HDMI_1"]
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(first.isSelected)
+        captureKeyboard("lg-cursor")
+        app.buttons["closeRemoteTool"].tap()
+        XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if usesPopover { XCTAssertTrue(app.buttons["Close TV Controls"].isHittable) }
+    }
+
     func testCursorSettingsAreOnDemandAndTouchpadRemainsAvailable() {
         launch(openMode: false, additionalArguments: ["-demoLGCursor", "YES", "-padMode", "cursor"])
         let settings = app.buttons["lgCursorSettings"]
@@ -3489,17 +3603,29 @@ final class JoystickUITests: XCTestCase {
         XCTAssertLessThan(up.frame.midY, down.frame.midY, file: file, line: line)
     }
 
-    private func assertRemoteControlGrid(verticalToolbar: Bool = false) {
+    private func assertUtilityColumnAlignment() {
         let menu = app.buttons["Menu"]
         let input = app.buttons["Input"]
         let info = app.buttons["Info"]
+        let search = app.buttons["Search"]
+        XCTAssertTrue(search.isHittable)
+        XCTAssertEqual(menu.frame.midX, info.frame.midX, accuracy: 1)
+        XCTAssertEqual(input.frame.midX, search.frame.midX, accuracy: 1)
+        XCTAssertEqual(menu.frame.midY, input.frame.midY, accuracy: 1)
+        XCTAssertEqual(info.frame.midY, search.frame.midY, accuracy: 1)
+        for button in [input, search] {
+            XCTAssertEqual(button.frame.width, menu.frame.width, accuracy: 1)
+            XCTAssertEqual(button.frame.height, menu.frame.height, accuracy: 1)
+        }
+    }
+
+    private func assertRemoteControlGrid(verticalToolbar: Bool = false) {
         let volumeUp = app.buttons["Volume up"]
         let volumeDown = app.buttons["Volume down"]
         XCTAssertTrue(app.staticTexts["CH"].isHittable)
         if verticalToolbar { assertDuoVolume() }
         else { XCTAssertTrue(app.staticTexts["VOL"].isHittable) }
-        XCTAssertEqual(menu.frame.midY, input.frame.midY, accuracy: 1)
-        XCTAssertEqual(menu.frame.midX, info.frame.midX, accuracy: 1)
+        assertUtilityColumnAlignment()
         XCTAssertEqual(volumeUp.frame.midX, volumeDown.frame.midX, accuracy: 1)
         XCTAssertLessThan(volumeUp.frame.midY, volumeDown.frame.midY)
         XCTAssertEqual(app.buttons["Fast forward"].frame.midY, app.buttons["Mute"].frame.midY, accuracy: 1)
@@ -3657,8 +3783,18 @@ final class JoystickUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["TV Apps"].exists)
     }
 
-    func testPowerHoldSendsFullShutdownWithoutAShortPress() {
+    func testAndroidDemoPowerHasNoSeparateShutdownAction() {
         launch()
+        let power = app.buttons["Power"]
+        XCTAssertTrue(power.isHittable)
+        power.tap()
+        XCTAssertEqual(log.label, "1:Power")
+        power.press(forDuration: 1.1)
+        XCTAssertEqual(log.label, "2:Power")
+    }
+
+    func testPowerHoldSendsFullShutdownWithoutAShortPress() {
+        launch(additionalArguments: ["-demoSamsung", "YES"])
         let power = app.buttons["Power"]
         XCTAssertTrue(power.isHittable)
         power.tap()
@@ -3668,7 +3804,7 @@ final class JoystickUITests: XCTestCase {
     }
 
     func testMovingDuringPowerHoldSendsNoCommand() {
-        launch()
+        launch(additionalArguments: ["-demoSamsung", "YES"])
         let power = app.buttons["Power"]
         XCTAssertTrue(power.isHittable)
         let center = power.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

@@ -4,7 +4,7 @@ import Foundation
 /// Registration shows an Accept prompt on the TV once; afterwards we reuse the client key.
 /// Navigation buttons go over a second "pointer input" socket the TV hands us.
 @MainActor
-final class LGDriver: TVDriver {
+final class LGDriver: TVInputProvider {
     private(set) var device: TVDevice
     weak var delegate: TVDriverDelegate?
     private(set) var state: ConnectionState = .idle {
@@ -19,7 +19,11 @@ final class LGDriver: TVDriver {
     /// Presses made while (re)connecting or before the pointer socket is up.
     private var pendingKeys: [RemoteKey] = []
     private var pendingLaunch: TVAppLaunch?
-    private var pendingButtons: [String] = []
+    private var pendingButtons: [RemoteKey] = []
+    private var pendingSearchUntil: ContinuousClock.Instant?
+    private weak var keyboardSearch: RemoteInputRequest?
+    private(set) var inputListTimedOut = false
+    private var inputGeneration = 0
     private var requestingPointer = false
     private var pointerRequestID: String?
     private var pointerGeneration = 0
@@ -40,12 +44,26 @@ final class LGDriver: TVDriver {
     func pair() { open(secure: true, prompting: true) }
     func submitPairingCode(_ code: String) {}
 
+    /// A new source must not inherit keys waiting for registration or the pointer handshake.
+    func cancelPendingInput() {
+        inputGeneration += 1
+        cancelPendingSearch()
+        pendingKeys.removeAll()
+        pendingButtons.removeAll()
+    }
+
+    private func cancelPendingSearch() {
+        pendingSearchUntil = nil
+        keyboardSearch?.cancel()
+        keyboardSearch = nil
+    }
+
     func disconnect() {
         socket?.close()
         invalidatePointerChannel()
         socket = nil
         pointer = nil
-        callbacks = [:]
+        cancelRequests()
         pendingLaunch = nil
         pendingKeys = []
         pendingButtons = []
@@ -56,25 +74,30 @@ final class LGDriver: TVDriver {
     private func open(secure: Bool, prompting: Bool) {
         socket?.close()
         invalidatePointerChannel()
+        inputListTimedOut = false
+        cancelRequests()
         let url = URL(string: secure ? "wss://\(device.host):3001" : "ws://\(device.host):3000")!
         let ws = LocalWebSocket(url: url)
         state = .connecting
         var opened = false
-        ws.onOpen = { [weak self] in
+        ws.onOpen = { [weak self, weak ws] in
+            guard let self, let ws, self.socket === ws else { return }
             opened = true
-            self?.register(prompting: prompting)
+            self.register(prompting: prompting)
         }
-        ws.onText = { [weak self] text in
-            guard let self, let json = JSON.parse(text) else { return }
+        ws.onText = { [weak self, weak ws] text in
+            guard let self, let ws, self.socket === ws, let json = JSON.parse(text) else { return }
             if (json["id"] as? String) == "register_0" {
                 self.handleRegistration(json)
             } else if let id = json["id"] as? String, let callback = self.callbacks.removeValue(forKey: id) {
-                callback(json["payload"] as? [String: Any] ?? [:])
+                callback(json["type"] as? String == "error" ? ["returnValue": false] : json["payload"] as? [String: Any] ?? [:])
             }
         }
-        ws.onClose = { [weak self] _ in
-            guard let self else { return }
+        ws.onClose = { [weak self, weak ws] _ in
+            guard let self, let ws, self.socket === ws else { return }
             self.socket = nil
+            self.cancelPendingSearch()
+            self.cancelRequests()
             if !opened && secure {
                 // Older firmware only speaks plain ws on 3000.
                 self.open(secure: false, prompting: prompting)
@@ -133,6 +156,7 @@ final class LGDriver: TVDriver {
             }
             return true
         case "error":
+            cancelPendingSearch()
             if device.token != nil {
                 device.token = nil
                 delegate?.driver(self, didUpdateDevice: device)
@@ -161,7 +185,45 @@ final class LGDriver: TVDriver {
         return (id, ["type": "request", "id": id, "uri": uri, "payload": payload])
     }
 
+    private func cancelRequests() {
+        let pending = callbacks.values
+        callbacks.removeAll()
+        for complete in pending { complete([:]) }
+    }
+
+    private func read(_ uri: String, timeout: Duration = .seconds(4),
+                      onTimeout: (() -> Void)? = nil) async -> [String: Any]? {
+        guard let result = await reply(uri, timeout: timeout, onTimeout: onTimeout),
+              result["returnValue"] as? Bool != false else { return nil }
+        return result
+    }
+
+    /// Keep explicit rejections distinct from a missing acknowledgement.
+    private func reply(_ uri: String, _ payload: [String: Any] = [:],
+                       timeout: Duration = .seconds(4), onTimeout: (() -> Void)? = nil) async -> [String: Any]? {
+        guard state.isConnected, let socket, socket.isReady, !Task.isCancelled else { return nil }
+        let (id, message) = requestMessage(uri, payload)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let expiry = Task { [weak self] in
+                    do { try await Task.sleep(for: timeout) } catch { return }
+                    guard let complete = self?.callbacks.removeValue(forKey: id) else { return }
+                    onTimeout?()
+                    complete([:])
+                }
+                callbacks[id] = { result in
+                    expiry.cancel()
+                    continuation.resume(returning: result.isEmpty ? nil : result)
+                }
+                socket.send(json: message)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.callbacks.removeValue(forKey: id)?([:]) }
+        }
+    }
+
     private func invalidatePointerChannel() {
+        cancelPendingSearch()
         pointerGeneration += 1
         if let pointerRequestID { callbacks.removeValue(forKey: pointerRequestID) }
         pointerRequestID = nil
@@ -184,36 +246,54 @@ final class LGDriver: TVDriver {
             self.requestingPointer = false
             self.pointerRequestID = nil
             guard let path = payload["socketPath"] as? String, let url = URL(string: path) else {
+                self.cancelPendingSearch()
                 self.pointerAcquisitionStarted = nil
                 return
             }
             let ws = LocalWebSocket(url: url)
             ws.onOpen = { [weak self, weak ws] in
-                guard let self, self.pointer === ws else { return }
+                guard let self, let ws, self.pointer === ws, self.state.isConnected else { return }
                 self.pointerAcquisitionStarted = nil
+                if let deadline = self.pendingSearchUntil {
+                    self.pendingSearchUntil = nil
+                    if deadline > .now { self.send(.search) }
+                }
+                // Keep keys cancellable until the handshake completes.
+                let queued = self.pendingButtons
+                self.pendingButtons = []
+                queued.forEach(self.send)
             }
             ws.onClose = { [weak self, weak ws] _ in
                 guard let self, self.pointer === ws else { return }
                 self.pointer = nil
+                self.cancelPendingSearch()
                 self.pointerAcquisitionStarted = nil
+                self.pendingButtons = []
             }
             self.pointer = ws
             ws.start()
-            // URLSessionWebSocketTask holds sends until the handshake completes.
-            let queued = self.pendingButtons
-            self.pendingButtons = []
-            queued.forEach { ws.send("type:button\nname:\($0)\n\n") }
         }
     }
 
-    func supports(_ key: RemoteKey) -> Bool {
-        if case .search = key { return false }
-        if case .input = key { return false }
-        if case .powerOff = key { return false }
-        return true
-    }
+    static func supportsKey(_ key: RemoteKey) -> Bool { key != .powerOff }
+    func supports(_ key: RemoteKey) -> Bool { Self.supportsKey(key) }
 
     func send(_ key: RemoteKey) {
+        // Input opens a local picker. Never enqueue a source change across connections.
+        guard key != .input else { return }
+        // Search changes focus. Give it one bounded connection attempt, never the
+        // ordinary key queue that can resume on a later press.
+        if key == .search {
+            cancelPendingSearch()
+            if !state.isConnected || pointer?.isReady != true {
+                guard device.token != nil else { return }
+                if state.isConnected { openPointerSocket() }
+                else if socket == nil { open(secure: true, prompting: false) }
+                pendingSearchUntil = .now + .seconds(4)
+                return
+            }
+        }
+        if key == .backspace || key == .enter, waitingForSearch { return }
         guard state == .connected else {
             guard device.token != nil else { return }
             if pendingKeys.count < 10 { pendingKeys.append(key) }
@@ -224,17 +304,21 @@ final class LGDriver: TVDriver {
         case .power: request("ssap://system/turnOff")
         case .backspace: request("ssap://com.webos.service.ime/deleteCharacters", ["count": 1])
         case .enter: request("ssap://com.webos.service.ime/sendEnterKey")
-        case .playPause:
-            button(playing ? "PAUSE" : "PLAY")
-            playing.toggle()
         default:
-            if let name = Self.buttonName(key) { button(name) }
+            guard let name = key == .playPause ? (playing ? "PAUSE" : "PLAY") : Self.buttonName(key) else { return }
+            guard let pointer, pointer.isReady else {
+                openPointerSocket()
+                if pendingButtons.count < 10 { pendingButtons.append(key) }
+                return
+            }
+            pointer.send("type:button\nname:\(name)\n\n")
+            if key == .playPause { playing.toggle() }
         }
     }
 
     func sendInteractive(_ key: RemoteKey, request: RemoteInputRequest) async {
         if key == .backspace {
-            guard state == .connected, request.canDispatch, let controlSocket = socket else { return }
+            guard state == .connected, !waitingForSearch, request.canDispatch, let controlSocket = socket else { return }
             let (_, message) = requestMessage("ssap://com.webos.service.ime/deleteCharacters", ["count": 1])
             await controlSocket.sendAndWait(json: message, beginDispatch: request.beginDispatch)
             return
@@ -244,6 +328,13 @@ final class LGDriver: TVDriver {
 
     func sendKeyboardNavigation(_ key: RemoteKey, request: RemoteInputRequest) async -> Bool {
         guard key.isKeyboardNavigation else { return false }
+        if key == .search {
+            guard state.isConnected, request.canDispatch else { return false }
+            cancelPendingSearch()
+            openPointerSocket()
+            keyboardSearch = request
+        }
+        defer { if keyboardSearch === request { keyboardSearch = nil } }
         return await sendPointerButton(key, request: request, keyboardNavigation: true)
     }
 
@@ -262,7 +353,8 @@ final class LGDriver: TVDriver {
         enum Acquisition { case notAttempted, waiting, requested }
         var acquisition = Acquisition.notAttempted
         var discardRecoveryDirection = false
-        while state == .connected, socket === controlSocket, request.canDispatch {
+        let generation = inputGeneration
+        while state == .connected, socket === controlSocket, generation == inputGeneration, request.canDispatch {
             if let pointer, pointer.isReady {
                 guard !discardRecoveryDirection else { return false }
                 let sent = await pointer.sendReportingResult(packet, beginDispatch: request.beginDispatch)
@@ -338,22 +430,20 @@ final class LGDriver: TVDriver {
         String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), value)
     }
 
-    private func button(_ name: String) {
-        if let pointer {
-            pointer.send("type:button\nname:\(name)\n\n")
-        } else {
-            if pendingButtons.count < 10 { pendingButtons.append(name) }
-            openPointerSocket()
-        }
+    // Other editors can open while the remote's Search is still waiting for the pointer.
+    private var waitingForSearch: Bool {
+        (pendingSearchUntil.map { $0 > .now } ?? false) || keyboardSearch?.canDispatch == true
     }
 
     @discardableResult
     func sendText(_ text: String) -> Bool {
-        request("ssap://com.webos.service.ime/insertText", ["text": text, "replace": 0]) != nil
+        guard !waitingForSearch else { return false }
+        return request("ssap://com.webos.service.ime/insertText", ["text": text, "replace": 0]) != nil
     }
 
     func launch(_ launch: TVAppLaunch) {
         guard launch.isCurrent() else { return }
+        cancelPendingSearch()
         guard state == .connected else {
             guard device.token != nil else { return }
             pendingLaunch = launch
@@ -364,26 +454,61 @@ final class LGDriver: TVDriver {
         request("ssap://system.launcher/launch", ["id": launch.app.launchID])
     }
 
+    func externalInputs() async -> [TVInput]? {
+        inputListTimedOut = false
+        guard let control = socket,
+              let result = await read("ssap://tv/getExternalInputList", onTimeout: { [weak self] in
+                  self?.inputListTimedOut = true
+              }),
+              let devices = result["devices"] as? [[String: Any]], socket === control else { return nil }
+        // A connected cable does not mean that port is on screen. Some TVs omit app IDs.
+        var foreground: String?
+        if devices.contains(where: { $0["appId"] as? String != nil }) {
+            let info = await read("ssap://com.webos.applicationManager/getForegroundAppInfo",
+                                  timeout: .milliseconds(800))
+            foreground = info?["appId"] as? String
+        }
+        guard socket === control, !Task.isCancelled else { return nil }
+        return Self.parseInputs(devices, foreground: foreground)
+    }
+
+    static func parseInputs(_ devices: [[String: Any]], foreground: String?) -> [TVInput] {
+        var seen = Set<String>()
+        var matches = Set<String>()
+        var inputs: [TVInput] = []
+        for device in devices {
+            guard let id = device["id"] as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            if let foreground, !foreground.isEmpty, device["appId"] as? String == foreground { matches.insert(id) }
+            guard seen.insert(id).inserted else { continue }
+            var port = id.replacingOccurrences(of: "_", with: " ")
+            if port.hasPrefix("HDMI"), port.dropFirst(4).first?.isNumber == true {
+                port = "HDMI " + port.dropFirst(4)
+            }
+            let name = ["label", "deviceName"].compactMap { key in
+                (device[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            }.first { !$0.isEmpty && $0.caseInsensitiveCompare(port) != .orderedSame && $0 != id }
+            inputs.append(TVInput(id: id, port: port, name: name, isCurrent: false))
+        }
+        if matches.count == 1, let index = inputs.firstIndex(where: { matches.contains($0.id) }) {
+            inputs[index].isCurrent = true
+        }
+        return inputs
+    }
+
+    func switchInput(to input: TVInput) async -> TVInputSwitchResult {
+        guard state.isConnected, socket?.isReady == true, !Task.isCancelled else { return .rejected }
+        let result = await reply("ssap://tv/switchInput", ["inputId": input.id])
+        guard let accepted = result?["returnValue"] as? Bool else { return .unconfirmed }
+        return accepted ? .switched : .rejected
+    }
+
     func installedApps() async -> [TVApp]? {
-        guard state == .connected else { return nil }
-        return await withCheckedContinuation { continuation in
-            var resumed = false
-            request("ssap://com.webos.applicationManager/listLaunchPoints") { payload in
-                guard !resumed else { return }
-                resumed = true
-                let points = payload["launchPoints"] as? [[String: Any]] ?? []
-                continuation.resume(returning: points.compactMap { p in
-                    guard let id = p["id"] as? String, let title = p["title"] as? String else { return nil }
-                    let icon = (p["largeIcon"] as? String ?? p["icon"] as? String).flatMap(URL.init(string:))
-                    return TVApp(name: title, launchID: id, iconURL: icon)
-                })
-            }
-            Task {
-                try? await Task.sleep(for: .seconds(4))
-                guard !resumed else { return }
-                resumed = true
-                continuation.resume(returning: nil)
-            }
+        guard let payload = await read("ssap://com.webos.applicationManager/listLaunchPoints"),
+              let points = payload["launchPoints"] as? [[String: Any]] else { return nil }
+        return points.compactMap { p in
+            guard let id = p["id"] as? String, let title = p["title"] as? String else { return nil }
+            let icon = (p["largeIcon"] as? String ?? p["icon"] as? String).flatMap(URL.init(string:))
+            return TVApp(name: title, launchID: id, iconURL: icon)
         }
     }
 
@@ -398,6 +523,7 @@ final class LGDriver: TVDriver {
         case .home: "HOME"
         case .menu: "MENU"
         case .info: "INFO"
+        case .search: "SEARCH"
         case .exit: "EXIT"
         case .volumeUp: "VOLUMEUP"
         case .volumeDown: "VOLUMEDOWN"
