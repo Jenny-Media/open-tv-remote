@@ -131,6 +131,10 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
               resolveSession: JellyfinPlaySession) async throws -> WatchPlayReceipt {
         guard let session = await resolveSession() else { throw CancellationError() }
         try Task.checkCancellation()
+        // This fixture models a cold start that is interrupted by a second launch.
+        if scenario == .jellyfinSlowStartup, await DemoMode.jellyfinLaunchCount != 1 {
+            throw JellyfinAPI.Failure.status(404)
+        }
         if scenario == .jellyfinAcceptedWithoutPlayback { return .sent }
         if scenario == .jellyfinLostRestart { throw JellyfinAPI.Failure.unreachable }
         if scenario == .jellyfinIdleReceiverRejectsPlay { throw JellyfinAPI.Failure.status(404) }

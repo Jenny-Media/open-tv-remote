@@ -92,6 +92,7 @@ final class DemoDriver: TVInputProvider {
     func launch(_ request: TVAppLaunch) {
         guard state == .connected, request.beginDispatch() else { return }
         if request.app.launchID == CatalogApp.jellyfin?.launchID(for: device.brand) {
+            DemoMode.jellyfinLaunchCount += 1
             DemoMode.jellyfinOpenedAt = .now
         }
     }
@@ -99,6 +100,7 @@ final class DemoDriver: TVInputProvider {
 }
 
 enum DemoMode {
+    @MainActor static var jellyfinLaunchCount = 0
     @MainActor static var jellyfinOpenedAt: ContinuousClock.Instant?
 
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }

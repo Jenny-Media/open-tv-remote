@@ -506,6 +506,20 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertFalse(playingTitle(containing: "Last Light").exists)
     }
 
+    func testLatestEpisodeUsesTheSameJellyfinLaunch() {
+        openLibrary(provider: "jellyfin", scenario: "jellyfinSlowStartup", additionalArguments: [
+            "-jellyfin.explicitTargets.v3", "{}"
+        ])
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 5))
+        button(containing: "Low Tide", inside: episodes).tap()
+        XCTAssertTrue(element("watchPlaybackFeedback").buttons["Cancel"].waitForExistence(timeout: 4))
+        button(containing: "Last Light", inside: episodes).tap()
+        XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 15))
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 10))
+    }
+
     func testJellyfinStartupTimeoutOffersManualOpenWithoutClaimingDelivery() {
         openLibrary(provider: "jellyfin", scenario: "jellyfinNoPlayer", additionalArguments: [
             "-jellyfin.explicitTargets.v3", "{}"
@@ -564,6 +578,7 @@ final class WatchPlaybackUITests: XCTestCase {
         button(containing: "Last Light", inside: episodes).tap()
         XCTAssertTrue(app.buttons["Dismiss Jellyfin message"].waitForExistence(timeout: 5))
         XCTAssertTrue(open.isHittable)
+        XCTAssertFalse(element("watchChooseAlternatePlayer").exists)
     }
 
     func testPlayerPickerSurvivesReceiverDisappearing() {

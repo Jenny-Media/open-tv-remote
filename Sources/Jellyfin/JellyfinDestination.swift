@@ -116,6 +116,56 @@ struct JellyfinDestination {
 
 }
 
+/// One automatic launch can serve several successive title choices on the same TV.
+@MainActor
+final class JellyfinStartup {
+    enum State: Equatable {
+        case queued, opened(ContinuousClock.Instant), playerChanged, failed
+    }
+
+    let tv: TVDevice
+    let deadline: ContinuousClock.Instant
+    private let dispatchDeadline: ContinuousClock.Instant
+    private(set) var state: State = .queued
+
+    init(tv: TVDevice, deadline: ContinuousClock.Instant) {
+        self.tv = tv
+        self.deadline = deadline
+        dispatchDeadline = min(deadline, .now + .seconds(JellyfinAPI.requestTimeout))
+    }
+
+    func canJoin(on device: TVDevice?) -> Bool {
+        guard tv.id == device?.id, ContinuousClock.now < deadline else { return false }
+        switch state {
+        case .queued: return ContinuousClock.now < dispatchDeadline
+        case .opened: return true
+        case .playerChanged, .failed: return false
+        }
+    }
+
+    func observe(_ destination: JellyfinDestination, sessions: [WatchPlayer]) {
+        guard state == .queued else { return }
+        if destination.automaticLaunchApp(on: tv, in: sessions) == nil { state = .playerChanged }
+    }
+
+    func request(_ app: TVApp) -> TVAppLaunch {
+        TVAppLaunch(app: app, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return state == .queued && ContinuousClock.now < dispatchDeadline
+        }, onDispatch: { [weak self] in self?.state = .opened(.now) })
+    }
+
+    func cancel() { state = .failed }
+
+    func waitForDispatch() async -> State {
+        while state == .queued && ContinuousClock.now < dispatchDeadline {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return .failed }
+        }
+        if state == .queued { state = .failed }
+        return state
+    }
+}
+
 struct RokuPlayback {
     let tv: TVDevice
     private let provider: WatchProvider
