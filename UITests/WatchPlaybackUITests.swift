@@ -489,6 +489,23 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 10))
     }
 
+    func testJellyfinNextEpisodeOnlyFallsBackAfterSuccessfulEmptyLookup() {
+        openLibrary(provider: "jellyfin", scenario: "jellyfinNextUpRetry", additionalArguments: [
+            "-jellyfin.explicitTargets.v3", "{}"
+        ])
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let next = element("watchEpisodeList").buttons["Next episode"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Jellyfin returned an error (503)."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Play request sent"].exists)
+
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Opening Jellyfin on the TV…"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Play request sent"].waitForExistence(timeout: 10))
+        XCTAssertTrue(playingTitle(containing: "Low Tide").waitForExistence(timeout: 10))
+    }
+
     func testCancellingJellyfinWhileLGStartsPreventsLatePlay() {
         openLibrary(provider: "jellyfin", scenario: "jellyfinSlowStartup", additionalArguments: [
             "-demoLGCursor", "YES", "-jellyfin.explicitTargets.v3", "{}"

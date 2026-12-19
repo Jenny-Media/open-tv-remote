@@ -1039,12 +1039,10 @@ final class WatchLibraryStore {
                 next = try await api.nextUp(user: user, series: series.id)
             } catch {
                 guard !Task.isCancelled else { return }
-                if provider == .plex {
-                    rokuPlayback = nil
-                    playStatus = .failed(error.localizedDescription)
-                    return
-                }
-                next = nil
+                // A replacement request may still own a queued TV launch.
+                cancelPlayAttempt()
+                playStatus = .failed(error.localizedDescription)
+                return
             }
             guard !Task.isCancelled else { return }
             guard let next else {
