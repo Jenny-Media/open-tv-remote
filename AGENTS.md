@@ -1,19 +1,9 @@
 # AGENTS
 
-<!-- lane:protocol -->
-## Context memory
-
-- Before editing a file, read `.lane/memory/<path>/` if it exists, or run `lane why <path>`.
-- Record non-obvious findings with `lane note add <path> -a <anchor> "..."`.
-- Do not edit `.lane/` by hand; landing manages it.
-- Land with `lane merge`, or `lane push` where trunk is protected, then `lane prune` once it merges.
-- Detailed workflow lives in `.agents/skills/lane/SKILL.md`; run `lane install skill` if it is absent.
-<!-- /lane:protocol -->
-
 ## Workflow
 
 - Keep the fork's `main` branch synchronized with upstream `main` by fast-forwarding it. Use `release` as the base for product pull requests.
-- Work in a lane (`lane new <name>`), land with `lane push`, open a pull request against `release`, and let CI pass before merging.
+- Use a topic branch based on `release` for product changes. Push the branch and open a pull request against `release` when authorized. Wait for CI to pass on the current PR head before an authorized merge.
 - Bring upstream updates from the fork's `main` into `release` through a pull request with a merge commit so Git retains upstream ancestry.
 - Commits: `type(target): description`. Targets are folder names: `app`, `ui`, `core`, `net`, `drivers`, `discovery`, `tools`, `resources`, `repo`.
 - Pull request titles use the same format: the title becomes the squash commit and the release notes, so `gh pr create --fill` on a branch name isn't enough.
@@ -40,6 +30,6 @@
 - Keep `README.md` short: what this is, how to build it, and links to the other top-level files.
 - Contributor, help and policy docs are the standard top-level files (`CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `PRIVACY.md`). There is no wiki or website.
 - Never restate the code: no copies of ports, protocol details, key maps, file layouts or settings. Link to the source instead; copies drift.
-- A rule about a specific piece of code belongs in a lane note on that code, not in a doc.
+- Keep non-obvious constraints close to the affected code in a focused test or comment. Consult existing project notes when relevant.
 - No plans, design notes or "what we did" write-ups. Plans live in the issue or pull request; git keeps the history.
 - Do not edit docs as a side effect of an unrelated task. Update a doc only when what it says has stopped being true.
