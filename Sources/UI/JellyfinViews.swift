@@ -407,7 +407,8 @@ private struct LibraryGallery: View {
                             set: { browser.wrappedValue.queries[route] = $0 })
         let request = LoadRequest(search: query.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines), retryCount: retryCount)
         ScrollView {
-            if playbackGuidance != nil || library.canOpenJellyfinOnTV(model.current) {
+            if browserIsActive, path.wrappedValue.last == route,
+               playbackGuidance != nil || library.showsJellyfinOpenAction(for: model.current) {
                 WatchJellyfinPlaybackActions(guidance: playbackGuidance)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
@@ -818,6 +819,11 @@ private struct WatchItemRowLabel: View {
 }
 
 extension WatchLibraryStore.PlayStatus {
+    var isFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+
     var showsFeedback: Bool {
         switch self {
         case .openingApp, .starting, .sent, .requestSent, .failed: true
@@ -941,7 +947,6 @@ struct WatchJellyfinPlaybackActions: View {
         switch guidance {
         case nil: nil
         case .manualRoku: "Choose the video in Jellyfin on your Roku."
-        case .openOnTV: "Open Jellyfin on your TV, then choose a video here."
         case .choosePlayer:
             if !hasAlternatives {
                 "No Jellyfin player is available. Open Jellyfin on the device you want to use and make sure you're signed in."
@@ -958,7 +963,7 @@ struct WatchJellyfinPlaybackActions: View {
     }
 
     var body: some View {
-        let canOpen = library.canOpenJellyfinOnTV(model.current)
+        let canOpen = library.showsJellyfinOpenAction(for: model.current)
         if guidance != nil || canOpen {
             actions(canOpen: canOpen)
                 .padding(guidance == nil ? 0 : 12)
@@ -971,7 +976,7 @@ struct WatchJellyfinPlaybackActions: View {
     }
 
     private func actions(canOpen: Bool) -> some View {
-        let players = guidance == nil ? [] : library.jellyfinAlternatePlayers(for: model.current)
+        let players = guidance != nil || library.playStatus.isFailure ? library.jellyfinAlternatePlayers(for: model.current) : []
         return VStack(alignment: .leading, spacing: 6) {
             if let message = message(hasAlternatives: !players.isEmpty) {
                 Text(message)
@@ -1335,6 +1340,12 @@ private struct WatchPlaybackFeedback: View {
             } else {
                 message.lineLimit(2)
                 Spacer(minLength: 0)
+                if library.provider == .jellyfin && library.playStatus == .openingApp {
+                    Button("Cancel") { library.cancelPlayback() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.accent)
+                        .frame(minHeight: 44)
+                }
             }
         }
         .padding(.horizontal, 10)

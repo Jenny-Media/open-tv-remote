@@ -90,12 +90,17 @@ final class DemoDriver: TVInputProvider {
     }
     func sendText(_ text: String) -> Bool { state == .connected }
     func launch(_ request: TVAppLaunch) {
-        if state == .connected { _ = request.beginDispatch() }
+        guard state == .connected, request.beginDispatch() else { return }
+        if request.app.launchID == CatalogApp.jellyfin?.launchID(for: device.brand) {
+            DemoMode.jellyfinOpenedAt = .now
+        }
     }
     func installedApps() async -> [TVApp]? { DemoMode.artworkApps }
 }
 
 enum DemoMode {
+    @MainActor static var jellyfinOpenedAt: ContinuousClock.Instant?
+
     static var isEnabled: Bool { ProcessInfo.processInfo.arguments.contains("-demo") }
 
     static var devices: [TVDevice] {

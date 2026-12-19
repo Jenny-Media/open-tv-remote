@@ -29,6 +29,52 @@ struct JellyfinDestinationTests {
                            remoteControl: true, nowPlaying: playing ? movie : nil, playState: playState, userID: userID)
     }
 
+    @Test(arguments: TVBrand.allCases)
+    func automaticOpenRequiresPairedSupportedTVWithNoLocalPlayer(brand: TVBrand) {
+        let destination = JellyfinDestination(tvHost: livingRoom, selectedClient: nil, requiresUnambiguousLocalSession: true)
+        var tv = TVDevice(name: "Living Room", brand: brand, host: livingRoom)
+        #expect(destination.automaticLaunchApp(on: tv, in: []) == nil)
+        tv.token = "paired"
+        tv.isPaired = true
+        let other = client("Bedroom", host: bedroom)
+        let app = destination.automaticLaunchApp(on: tv, in: [other])
+        if brand == .lg || brand == .androidTV {
+            #expect(app?.launchID == CatalogApp.jellyfin?.launchID(for: brand))
+            #expect(app != nil)
+        } else {
+            #expect(app == nil)
+        }
+        let idle = client("Idle", host: livingRoom)
+        let active = client("Playing", host: "::ffff:" + livingRoom, playing: true)
+        for listing in [[idle], [active], [idle, active]] {
+            #expect(destination.automaticLaunchApp(on: tv, in: listing) == nil)
+        }
+        tv.host = bedroom
+        #expect(destination.automaticLaunchApp(on: tv, in: []) == nil)
+    }
+
+    @Test func automaticOpenRespectsSavedAccountAndLocation() throws {
+        let tv = TVDevice(name: "LG", brand: .lg, host: livingRoom, token: "paired")
+        let original = client("Old", host: livingRoom, device: "tv", userID: UUID().uuidString)
+        var destination = JellyfinDestination(tvHost: livingRoom, selectedClient: original.destinationID,
+                                              selectedOnTV: true, selectedSessionID: original.id,
+                                              requiresVerifiedSelection: true)
+        #expect(destination.automaticLaunchApp(on: tv, in: []) == nil)
+        destination.selectedReceiver = try #require(original.jellyfinReceiver)
+        #expect(destination.automaticLaunchApp(on: tv, in: []) != nil)
+        let sibling = client("Other account", host: livingRoom, device: "tv", userID: UUID().uuidString)
+        #expect(destination.automaticLaunchApp(on: tv, in: [sibling]) == nil)
+        #expect(destination.playableSession(in: [sibling]) == nil)
+        let renewed = client("New", host: livingRoom, device: "tv", userID: original.userID)
+        #expect(destination.playableSession(in: [sibling, renewed]) == renewed)
+        let relocated = client("Moved", host: bedroom, device: "tv", userID: original.userID)
+        #expect(destination.automaticLaunchApp(on: tv, in: [relocated]) == nil)
+        destination.selectedOnTV = false
+        #expect(destination.automaticLaunchApp(on: tv, in: []) == nil)
+        destination.selectedOnTV = nil
+        #expect(destination.automaticLaunchApp(on: tv, in: []) == nil)
+    }
+
     @Test func automaticSelectionNeverAdoptsAnotherRoomsOnlyClient() {
         let onlySession = client("Bedroom", host: bedroom)
         let selectedTV = JellyfinDestination(tvHost: livingRoom, selectedClient: nil)

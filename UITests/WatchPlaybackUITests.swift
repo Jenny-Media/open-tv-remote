@@ -468,22 +468,56 @@ final class WatchPlaybackUITests: XCTestCase {
         XCTAssertFalse(playingTitle(containing: "Last Light").exists)
     }
 
-    func testJellyfinWithNoPlayerOffersAnExplicitOpenAction() throws {
-        try requirePlacement("compact")
-        openLibrary(provider: "jellyfin", scenario: "jellyfinNoPlayer")
+    func testJellyfinOpensAndWaitsForSlowTVBeforeSendingPlay() {
+        openLibrary(provider: "jellyfin", scenario: "jellyfinSlowStartup", additionalArguments: [
+            "-jellyfin.explicitTargets.v3", "{}"
+        ])
         let grid = element("watchLibraryGrid")
-        XCTAssertTrue(element("watchJellyfinPlaybackNotice").waitForExistence(timeout: 5))
-        XCTAssertFalse(button(containing: "After the Rain", inside: grid).exists)
+        XCTAssertTrue(button(containing: "After the Rain", inside: grid).exists)
         button(containing: "Signal Fires", inside: grid).tap()
         let episodes = element("watchEpisodeList")
         XCTAssertTrue(episodes.waitForExistence(timeout: 5))
-        let open = episodes.buttons["watchOpenJellyfinOnTV"]
-        XCTAssertTrue(open.isHittable)
-        XCTAssertFalse(episodes.buttons["Shuffle"].exists)
-        open.tap()
-        XCTAssertTrue(open.exists)
-        XCTAssertFalse(app.staticTexts["Play request sent"].exists)
-        capture("jellyfin-explicit-open")
+        XCTAssertTrue(episodes.buttons["Shuffle"].isHittable)
+        XCTAssertTrue(episodes.buttons["Next episode"].isHittable)
+        XCTAssertFalse(episodes.buttons["watchOpenJellyfinOnTV"].exists)
+        button(containing: "Last Light", inside: episodes).tap()
+        XCTAssertTrue(app.staticTexts["Opening Jellyfin on the TV…"].waitForExistence(timeout: 4))
+        let receipt = app.staticTexts["Play request sent"]
+        XCTAssertFalse(receipt.exists)
+        capture("jellyfin-opening")
+        XCTAssertTrue(receipt.waitForExistence(timeout: 15))
+        XCTAssertTrue(playingTitle(containing: "Last Light").waitForExistence(timeout: 10))
+    }
+
+    func testCancellingJellyfinWhileLGStartsPreventsLatePlay() {
+        openLibrary(provider: "jellyfin", scenario: "jellyfinSlowStartup", additionalArguments: [
+            "-demoLGCursor", "YES", "-jellyfin.explicitTargets.v3", "{}"
+        ])
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let next = element("watchEpisodeList").buttons["Next episode"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        let feedback = element("watchPlaybackFeedback")
+        let cancel = feedback.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 4))
+        cancel.tap()
+        XCTAssertTrue(feedback.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["Play request sent"].waitForExistence(timeout: 12))
+        XCTAssertFalse(playingTitle(containing: "Last Light").exists)
+    }
+
+    func testJellyfinStartupTimeoutOffersManualOpenWithoutClaimingDelivery() {
+        openLibrary(provider: "jellyfin", scenario: "jellyfinNoPlayer", additionalArguments: [
+            "-jellyfin.explicitTargets.v3", "{}"
+        ])
+        button(containing: "Signal Fires", inside: element("watchLibraryGrid")).tap()
+        let episodes = element("watchEpisodeList")
+        XCTAssertTrue(episodes.waitForExistence(timeout: 5))
+        episodes.buttons["Shuffle"].tap()
+        XCTAssertTrue(app.staticTexts["Opening Jellyfin on the TV…"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["Play request sent"].waitForExistence(timeout: 45))
+        XCTAssertTrue(app.buttons["Dismiss Jellyfin message"].waitForExistence(timeout: 5))
+        XCTAssertTrue(episodes.buttons["watchOpenJellyfinOnTV"].isHittable)
     }
 
     func testRokuPlayRejectionKeepsTheSavedTargetUntilAnotherIsChosen() throws {
@@ -583,10 +617,9 @@ final class WatchPlaybackUITests: XCTestCase {
         let message = app.staticTexts["The selected Jellyfin player is unavailable."]
         XCTAssertTrue(message.waitForExistence(timeout: 8))
         capture("jellyfin-alternate-player-available")
-        // Home and the gallery can both offer recovery. Exercise the visible menu.
         let menus = app.descendants(matching: .any).matching(identifier: "watchChooseAlternatePlayer")
-        let menu = try XCTUnwrap(menus.allElementsBoundByIndex.first(where: \.isHittable))
-        menu.tap()
+        XCTAssertEqual(menus.count, 1)
+        menus.element.tap()
         let player = app.buttons["Living Room TV"]
         XCTAssertTrue(player.waitForExistence(timeout: 5))
         player.tap()

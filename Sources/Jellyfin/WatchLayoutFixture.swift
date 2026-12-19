@@ -4,7 +4,7 @@ import Foundation
 /// An offline library for exercising the same browser and playback paths as a connected server.
 actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
-        case jellyfinSessionRenews, jellyfinNoPlayer, jellyfinAcceptedWithoutPlayback
+        case jellyfinSessionRenews, jellyfinNoPlayer, jellyfinSlowStartup, jellyfinAcceptedWithoutPlayback
         case jellyfinLostReceipt, jellyfinLostRestart, jellyfinRejectedRokuPlayer
         case jellyfinIdleReceiverRejectsPlay, jellyfinAlternateDisappears, jellyfinAlternateDisappearsWhileChoosing
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
@@ -30,7 +30,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         self.provider = provider
         self.scenario = scenario
         let plexIsIdle = provider == .plex && (scenario == .plexIdle || scenario == .delayedPlayback)
-        let jellyfinIsIdle = provider == .jellyfin && scenario == .jellyfinIdleReceiverRejectsPlay
+        let jellyfinIsIdle = provider == .jellyfin && (scenario == .jellyfinIdleReceiverRejectsPlay || scenario == .jellyfinSlowStartup)
         current = plexIsIdle || jellyfinIsIdle ? nil : 1
     }
 
@@ -81,6 +81,10 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
 
     func sessions(user: String) async throws -> [WatchPlayer] {
         if provider == .jellyfin, scenario == .jellyfinNoPlayer { return [] }
+        if provider == .jellyfin, scenario == .jellyfinSlowStartup {
+            // A cold start can outlast a single server request.
+            guard let opened = await DemoMode.jellyfinOpenedAt, ContinuousClock.now >= opened + .seconds(9) else { return [] }
+        }
         if provider == .plex, scenario == .slowPlexListingAfterPause, paused {
             try await Task.sleep(for: .seconds(12))
         }

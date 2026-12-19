@@ -782,23 +782,30 @@ final class WatchLibraryStore {
         return player
     }
 
-    enum JellyfinPlaybackGuidance: Equatable { case openOnTV, manualRoku, choosePlayer }
+    enum JellyfinPlaybackGuidance: Equatable { case manualRoku, choosePlayer }
 
-    func canOpenJellyfinOnTV(_ tv: TVDevice?) -> Bool {
-        guard provider == .jellyfin, let tv, tv.hasCredentials, destination(for: tv).targetsSelectedTV else {
+    func showsJellyfinOpenAction(for tv: TVDevice?) -> Bool {
+        guard provider == .jellyfin, let tv, tv.hasCredentials, destination(for: tv).targetsSelectedTV,
+              CatalogApp.jellyfin?.tvApp(for: tv.brand) != nil else {
             return false
         }
-        return CatalogApp.jellyfin?.tvApp(for: tv.brand) != nil
+        if tv.brand == .roku { return true }
+        if case .failed = playStatus { return true }
+        // A backgrounded app can still be listed as an idle player.
+        return playStatus == .idle && hasSessionListing && target(for: tv)?.nowPlaying == nil
+            && destination(for: tv).automaticLaunchApp(on: tv, in: sessions) == nil
     }
 
     func jellyfinPlaybackGuidance(for tv: TVDevice?) -> JellyfinPlaybackGuidance? {
         guard provider == .jellyfin, hasSessionListing else { return nil }
         let destination = destination(for: tv)
-        guard jellyfinPlayTarget(destination, sessions: locatedSessions(for: tv), isRoku: tv?.brand == .roku) == nil else {
+        let players = locatedSessions(for: tv)
+        guard jellyfinPlayTarget(destination, sessions: players, isRoku: tv?.brand == .roku) == nil,
+              destination.automaticLaunchApp(on: tv, in: players) == nil else {
             return nil
         }
         if needsManualRokuPlayback(for: tv) { return .manualRoku }
-        return canOpenJellyfinOnTV(tv) ? .openOnTV : .choosePlayer
+        return .choosePlayer
     }
 
     private func isDepartedRokuSession(_ player: WatchPlayer, forTVID tvID: String?) -> Bool {
@@ -1005,7 +1012,7 @@ final class WatchLibraryStore {
         return playback
     }
 
-    /// Sends Play to the selected player. Plex may open its app first.
+    /// Sends Play to the selected player, opening the TV app first when needed.
     func play(_ item: WatchItem, resume: Bool, on tv: TVDevice?, launch: @escaping Launch) {
         let waitForOpen = preparePlaybackRequest(on: tv)
         perform(item, resume: resume, on: tv, launch: launch, waitForOpen: waitForOpen)
@@ -1088,7 +1095,7 @@ final class WatchLibraryStore {
                     }
                 }
                 await sendJellyfinPlay(item, command: command, startTicks: startTicks, on: tv,
-                                      api: api, openedAt: openedAt, isCurrent: isCurrent)
+                                      launch: launch, api: api, openedAt: openedAt, isCurrent: isCurrent)
             } else if let api = api as? any WatchQueuePlaybackAPI {
                 await startPlexPlayback(item, command: command, startTicks: startTicks, on: tv,
                                         launch: launch, api: api, isCurrent: isCurrent)
@@ -1096,31 +1103,69 @@ final class WatchLibraryStore {
         }
     }
 
+    private func openJellyfin(_ app: TVApp, launch: Launch, isCurrent: @escaping @MainActor () -> Bool,
+                              deadline: ContinuousClock.Instant) async -> ContinuousClock.Instant? {
+        let clock = ContinuousClock()
+        let dispatchDeadline = min(deadline, clock.now + .seconds(JellyfinAPI.requestTimeout))
+        var dispatchedAt: ContinuousClock.Instant?
+        let request = TVAppLaunch(app: app, isCurrent: {
+            isCurrent() && dispatchedAt == nil && clock.now < dispatchDeadline
+        }, onDispatch: { dispatchedAt = clock.now })
+        guard launch(request) else { return nil }
+        while request.isCurrent() {
+            do { try await clock.sleep(for: .milliseconds(50)) } catch { return nil }
+        }
+        return dispatchedAt
+    }
+
     private func sendJellyfinPlay(_ item: WatchItem, command: WatchPlayCommand, startTicks: Int64?,
-                                 on tv: TVDevice?, api: any WatchSessionPlaybackAPI,
+                                 on tv: TVDevice?, launch: Launch, api: any WatchSessionPlaybackAPI,
                                  openedAt: ContinuousClock.Instant?,
                                  isCurrent: @escaping @MainActor @Sendable () -> Bool) async {
         let clock = ContinuousClock()
-        let deadline = (openedAt ?? clock.now) + .seconds(JellyfinAPI.requestTimeout)
+        let start = openedAt ?? clock.now
+        let startupDeadline = start + .seconds(45)
         let isRoku = tv?.brand == .roku
-        let openedTVHost = openedAt.flatMap { _ in tv?.host }
-        if let openedAt {
-            // A native launch can leave the old idle receiver listed while the app starts.
-            do { try await clock.sleep(until: openedAt + .seconds(4)) } catch { return }
-        }
-
+        var openedAt = openedAt
         var destination = destination(for: tv)
         var refreshed = false
         var receiver: WatchPlayer?
-        while !Task.isCancelled, isCurrent(), clock.now < deadline {
+        if openedAt == nil {
             refreshed = await refreshSessions()
             guard !Task.isCancelled, isCurrent() else { return }
             destination = self.destination(for: tv)
-            receiver = jellyfinPlayTarget(destination, sessions: locatedSessions(for: tv), isRoku: isRoku)
-            if let openedTVHost, receiver?.isAt(openedTVHost) != true { receiver = nil }
-            guard openedAt != nil, refreshed, receiver == nil else { break }
-            do { try await clock.sleep(until: min(deadline, clock.now + .milliseconds(500))) }
-            catch { return }
+            let players = locatedSessions(for: tv)
+            receiver = jellyfinPlayTarget(destination, sessions: players, isRoku: isRoku)
+            if refreshed, receiver == nil, let tv, let app = destination.automaticLaunchApp(on: tv, in: players) {
+                playbackFeedbackTarget = tv.name
+                playStatus = .openingApp
+                openedAt = await openJellyfin(app, launch: launch, isCurrent: isCurrent, deadline: startupDeadline)
+                guard !Task.isCancelled, isCurrent() else { return }
+                guard openedAt != nil else {
+                    playStatus = .failed(String(localized: "Couldn't open Jellyfin on \(tv.name). Connect to the TV or open Jellyfin directly."))
+                    return
+                }
+            }
+        }
+
+        let deadline = openedAt == nil ? start + .seconds(JellyfinAPI.requestTimeout) : startupDeadline
+        if let openedAt, let tv {
+            // A queued launch can dispatch much later. Ignore pre-launch listings.
+            do { try await clock.sleep(until: min(deadline, openedAt + .seconds(4))) } catch { return }
+            // Retry only discovery. A lost Play response must never cause a second Play.
+            while !Task.isCancelled, isCurrent(), clock.now < deadline {
+                refreshed = await refreshSessions()
+                guard !Task.isCancelled, isCurrent() else { return }
+                destination = self.destination(for: tv)
+                let players = locatedSessions(for: tv)
+                if refreshed, let local = jellyfinPlayTarget(destination, sessions: players, isRoku: isRoku),
+                   local.isAt(tv.host) {
+                    receiver = local
+                    break
+                }
+                if refreshed, destination.selectedClient == nil, players.filter({ $0.isAt(tv.host) }).count > 1 { break }
+                do { try await clock.sleep(until: min(deadline, clock.now + .seconds(1.5))) } catch { return }
+            }
         }
         guard !Task.isCancelled, isCurrent() else { return }
         let tvName = destination.targetsSelectedTV ? tv?.name : nil

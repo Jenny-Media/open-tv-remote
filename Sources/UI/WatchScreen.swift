@@ -244,7 +244,7 @@ struct WatchScreen: View {
                         .pickerStyle(.segmented)
                         .accessibilityIdentifier("watchBrowseProvider")
                     }
-                    if let library {
+                    if isActive && watchPath.wrappedValue.isEmpty, let library {
                         WatchJellyfinPlaybackActions(guidance: playbackGuidance).environment(library)
                     }
                     if let library, !library.pins.isEmpty {

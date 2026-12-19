@@ -51,6 +51,16 @@ struct JellyfinDestination {
         return player
     }
 
+    /// Opening the TV app is only useful for a missing local player. Never interrupt
+    /// an existing session or guess between players sharing an address or device.
+    func automaticLaunchApp(on tv: TVDevice?, in sessions: [WatchPlayer]) -> TVApp? {
+        guard let tv, tv.brand == .androidTV || tv.brand == .lg, tv.hasCredentials,
+              tv.host == tvHost, !tv.host.isEmpty, targetsSelectedTV,
+              selectedClient == nil || hasVerifiedSelection,
+              !sessions.contains(where: { $0.isAt(tv.host) || $0.destinationID == selectedClient }) else { return nil }
+        return CatalogApp.jellyfin?.tvApp(for: tv.brand)
+    }
+
     func boundReceiver(in sessions: [WatchPlayer], matching matches: (WatchPlayer) -> Bool) -> WatchPlayer? {
         if selectedClient != nil {
             guard let chosen = session(in: sessions), matches(chosen) else { return nil }
