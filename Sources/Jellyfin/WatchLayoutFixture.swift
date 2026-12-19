@@ -4,8 +4,8 @@ import Foundation
 /// An offline library for exercising the same browser and playback paths as a connected server.
 actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     enum Scenario: String {
-        case jellyfinSessionRenews, jellyfinNoPlayer, jellyfinAcceptedWithoutPlayback
-        case jellyfinLostReceipt, jellyfinLostRestart, jellyfinRejectedRokuPlayer
+        case jellyfinSessionRenews, jellyfinNoPlayer, jellyfinSlowStartup, jellyfinAcceptedWithoutPlayback
+        case jellyfinNextUpRetry, jellyfinLostReceipt, jellyfinLostRestart, jellyfinRejectedRokuPlayer
         case jellyfinIdleReceiverRejectsPlay, jellyfinAlternateDisappears, jellyfinAlternateDisappearsWhileChoosing
         case plexIdle, delayedPlayback, veryDelayedPlayback, pausedReplay, switchPlayers, plexTargetChanges, staleSession
         case itemlessTimeline, itemlessAdvanceBeforeListing, slowPlexListingAfterPause
@@ -22,6 +22,7 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     private var otherPlexPlayerIsPlaying = false
     private var otherEpisode = 1
     private var jellyfinSessionRenewed = false
+    private var nextUpFailedOnce = false
     private var jellyfinAlternateExpiresAt: ContinuousClock.Instant?
     private var libraryReads = 0
     private var sessionReads = 0
@@ -30,7 +31,8 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
         self.provider = provider
         self.scenario = scenario
         let plexIsIdle = provider == .plex && (scenario == .plexIdle || scenario == .delayedPlayback)
-        let jellyfinIsIdle = provider == .jellyfin && scenario == .jellyfinIdleReceiverRejectsPlay
+        let jellyfinIsIdle = provider == .jellyfin && (scenario == .jellyfinIdleReceiverRejectsPlay
+            || scenario == .jellyfinSlowStartup || scenario == .jellyfinNextUpRetry)
         current = plexIsIdle || jellyfinIsIdle ? nil : 1
     }
 
@@ -57,7 +59,12 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
     }
 
     func resume(user: String) async throws -> [WatchItem] { [episode(current ?? 1)] }
-    func nextUp(user: String, series: String) async throws -> WatchItem? { episode(2) }
+    func nextUp(user: String, series: String) async throws -> WatchItem? {
+        guard provider == .jellyfin, scenario == .jellyfinNextUpRetry else { return episode(2) }
+        if nextUpFailedOnce { return nil }
+        nextUpFailedOnce = true
+        throw JellyfinAPI.Failure.status(503)
+    }
     func items(user: String, parent: String, search: String?) async throws -> [WatchItem] {
         if provider == .jellyfin && scenario == .jellyfinSessionRenews { jellyfinSessionRenewed = true }
         if provider == .jellyfin, jellyfinAlternateExpiresAt == nil {
@@ -81,6 +88,11 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
 
     func sessions(user: String) async throws -> [WatchPlayer] {
         if provider == .jellyfin, scenario == .jellyfinNoPlayer { return [] }
+        if provider == .jellyfin, scenario == .jellyfinNextUpRetry, await DemoMode.jellyfinOpenedAt == nil { return [] }
+        if provider == .jellyfin, scenario == .jellyfinSlowStartup {
+            // A cold start can outlast a single server request.
+            guard let opened = await DemoMode.jellyfinOpenedAt, ContinuousClock.now >= opened + .seconds(9) else { return [] }
+        }
         if provider == .plex, scenario == .slowPlexListingAfterPause, paused {
             try await Task.sleep(for: .seconds(12))
         }
@@ -127,6 +139,10 @@ actor WatchLayoutFixture: WatchQueuePlaybackAPI, WatchSessionPlaybackAPI {
               resolveSession: JellyfinPlaySession) async throws -> WatchPlayReceipt {
         guard let session = await resolveSession() else { throw CancellationError() }
         try Task.checkCancellation()
+        // This fixture models a cold start that is interrupted by a second launch.
+        if scenario == .jellyfinSlowStartup, await DemoMode.jellyfinLaunchCount != 1 {
+            throw JellyfinAPI.Failure.status(404)
+        }
         if scenario == .jellyfinAcceptedWithoutPlayback { return .sent }
         if scenario == .jellyfinLostRestart { throw JellyfinAPI.Failure.unreachable }
         if scenario == .jellyfinIdleReceiverRejectsPlay { throw JellyfinAPI.Failure.status(404) }

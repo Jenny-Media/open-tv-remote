@@ -526,6 +526,11 @@ final class AppModel: TVDriverDelegate {
     func disconnectRemoteSession() {
         guard let currentID else { return }
         remoteActivity.pauseConnection(currentID)
+        // A pending local Play must not reconnect the TV after Stop.
+        if let tv = current, tv.brand == .lg || tv.brand == .androidTV {
+            if jellyfinOpen != nil { directLaunchID = nil }
+            if jellyfin.destination(for: tv).targetsSelectedTV { jellyfin.cancelPlayback() }
+        }
         relocateTask?.cancel()
         relocateTask = nil
         isRelocating = false

@@ -51,6 +51,16 @@ struct JellyfinDestination {
         return player
     }
 
+    /// Opening the TV app is only useful for a missing local player. Never interrupt
+    /// an existing session or guess between players sharing an address or device.
+    func automaticLaunchApp(on tv: TVDevice?, in sessions: [WatchPlayer]) -> TVApp? {
+        guard let tv, tv.brand == .androidTV || tv.brand == .lg, tv.hasCredentials,
+              tv.host == tvHost, !tv.host.isEmpty, targetsSelectedTV,
+              selectedClient == nil || hasVerifiedSelection,
+              !sessions.contains(where: { $0.isAt(tv.host) || $0.destinationID == selectedClient }) else { return nil }
+        return CatalogApp.jellyfin?.tvApp(for: tv.brand)
+    }
+
     func boundReceiver(in sessions: [WatchPlayer], matching matches: (WatchPlayer) -> Bool) -> WatchPlayer? {
         if selectedClient != nil {
             guard let chosen = session(in: sessions), matches(chosen) else { return nil }
@@ -104,6 +114,56 @@ struct JellyfinDestination {
     }
 
 
+}
+
+/// One automatic launch can serve several successive title choices on the same TV.
+@MainActor
+final class JellyfinStartup {
+    enum State: Equatable {
+        case queued, opened(ContinuousClock.Instant), playerChanged, failed
+    }
+
+    let tv: TVDevice
+    let deadline: ContinuousClock.Instant
+    private let dispatchDeadline: ContinuousClock.Instant
+    private(set) var state: State = .queued
+
+    init(tv: TVDevice, deadline: ContinuousClock.Instant) {
+        self.tv = tv
+        self.deadline = deadline
+        dispatchDeadline = min(deadline, .now + .seconds(JellyfinAPI.requestTimeout))
+    }
+
+    func canJoin(on device: TVDevice?) -> Bool {
+        guard tv.id == device?.id, ContinuousClock.now < deadline else { return false }
+        switch state {
+        case .queued: return ContinuousClock.now < dispatchDeadline
+        case .opened: return true
+        case .playerChanged, .failed: return false
+        }
+    }
+
+    func observe(_ destination: JellyfinDestination, sessions: [WatchPlayer]) {
+        guard state == .queued else { return }
+        if destination.automaticLaunchApp(on: tv, in: sessions) == nil { state = .playerChanged }
+    }
+
+    func request(_ app: TVApp) -> TVAppLaunch {
+        TVAppLaunch(app: app, isCurrent: { [weak self] in
+            guard let self else { return false }
+            return state == .queued && ContinuousClock.now < dispatchDeadline
+        }, onDispatch: { [weak self] in self?.state = .opened(.now) })
+    }
+
+    func cancel() { state = .failed }
+
+    func waitForDispatch() async -> State {
+        while state == .queued && ContinuousClock.now < dispatchDeadline {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return .failed }
+        }
+        if state == .queued { state = .failed }
+        return state
+    }
 }
 
 struct RokuPlayback {
